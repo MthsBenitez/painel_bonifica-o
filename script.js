@@ -515,18 +515,41 @@ storage: {
                     appId: "1:96589923224:web:c81d609302104c62f9a1ed"
                 },
                 
+                _saveLocalUsersBackup(usersArr) {
+                    if (!Array.isArray(usersArr) || usersArr.length === 0) return;
+                    try {
+                        localStorage.setItem("soft_users_backup", JSON.stringify(usersArr));
+                    } catch (e) {
+                        // Se fotos base64 excederem 5MB do localStorage, salva versao compacta como contingencia e preserva fotos no IndexedDB
+                        try {
+                            const compact = usersArr.map(u => {
+                                if (!u || typeof u !== 'object') return u;
+                                const clone = Object.assign({}, u);
+                                if (clone.foto && String(clone.foto).length > 8000) delete clone.foto;
+                                return clone;
+                            });
+                            localStorage.setItem("soft_users_backup", JSON.stringify(compact));
+                        } catch (e2) {}
+                    }
+                    try {
+                        if (typeof localforage !== 'undefined' && typeof localforage.setItem === 'function') {
+                            localforage.setItem('soft_users_backup_idb', usersArr).catch(() => {});
+                        }
+                    } catch (e) {}
+                },
+
                 _fetchFirebaseNodeFast(nodePath, restDelayMs = 600, timeoutMs = 20000) {
                     return new Promise((resolve) => {
                         let settled = false;
                         let timerDelay = null;
                         let timerAbort = null;
                         let controller = null;
-                        const finish = (val, ok) => {
+                        const finish = (val, ok, extra = {}) => {
                             if (settled) return;
                             settled = true;
                             if (timerDelay) clearTimeout(timerDelay);
                             if (timerAbort) clearTimeout(timerAbort);
-                            resolve({ val, ok });
+                            resolve({ val, ok, ...extra });
                         };
 
                         const startRest = () => {
@@ -543,10 +566,15 @@ storage: {
                                     cache: 'no-store',
                                     signal: controller ? controller.signal : undefined
                                 }).then(resp => {
+                                    if (resp.status === 401 || resp.status === 403) {
+                                        this._lastFirebasePermissionError = `HTTP ${resp.status} (Permission denied) em ${nodePath}`;
+                                        finish(null, false, { permDenied: true, status: resp.status });
+                                        return null;
+                                    }
                                     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
                                     return resp.json();
                                 }).then(json => {
-                                    finish(json, true);
+                                    if (json !== null || !settled) finish(json, true);
                                 }).catch(() => {});
                             } catch (e) {}
                         };
@@ -556,6 +584,12 @@ storage: {
                                 finish(snap.val(), true);
                             }).catch(err => {
                                 console.warn("Aviso SDK ao carregar nó " + nodePath + ":", err);
+                                const msg = String(err && (err.code || err.message) || '');
+                                if (/permission_denied|permission denied/i.test(msg)) {
+                                    this._lastFirebasePermissionError = msg;
+                                    finish(null, false, { permDenied: true, error: msg });
+                                    return;
+                                }
                                 startRest();
                             });
                         } catch (e) {
@@ -810,6 +844,15 @@ storage: {
                                 if (prevLoc && Number(prevLoc.operacoesUpdatedAt || 0) > Number(u.operacoesUpdatedAt || 0)) {
                                     u.operacoes = Array.isArray(prevLoc.operacoes) ? [...prevLoc.operacoes] : [];
                                     u.operacoesUpdatedAt = prevLoc.operacoesUpdatedAt;
+                                } else if (prevLoc && this._userSaveInFlight > 0 && Array.isArray(prevLoc.operacoes) && prevLoc.operacoes.length > 0 && u.operacoes.length === 0) {
+                                    u.operacoes = [...prevLoc.operacoes];
+                                }
+                                if (prevLoc && Number(prevLoc.fotoUpdatedAt || 0) > Number(u.fotoUpdatedAt || 0) && prevLoc.foto) {
+                                    u.foto = prevLoc.foto;
+                                    u.fotoUpdatedAt = prevLoc.fotoUpdatedAt;
+                                } else if (prevLoc && !u.foto && prevLoc.foto && this._userSaveInFlight > 0) {
+                                    u.foto = prevLoc.foto;
+                                    if (prevLoc.fotoUpdatedAt) u.fotoUpdatedAt = prevLoc.fotoUpdatedAt;
                                 }
                                 if (u.senha && app.utils && typeof app.utils.encryptPassword === 'function') {
                                     if (!String(u.senha).startsWith('enc$v1$') && mKey) {
@@ -829,7 +872,7 @@ storage: {
                                 }
                                 app.users.push(u);
                             });
-                            try { if (app.users && app.users.length > 0) localStorage.setItem("soft_users_backup", JSON.stringify(app.users)); } catch(e) {}
+                            this._saveLocalUsersBackup(app.users);
                         } else if (!Array.isArray(app.users) || app.users.length === 0) {
                             this._userKeyMap = new Map();
                             app.users = [];
@@ -1320,19 +1363,33 @@ storage: {
                             this._fetchFirebaseNodeFast('sistema_bonificacao/' + k, restDelayMs, timeoutMs).then(res => ({
                                 key: k,
                                 val: res.ok ? res.val : undefined,
-                                ok: res.ok
+                                ok: res.ok,
+                                permDenied: Boolean(res && res.permDenied),
+                                status: res && res.status
                             }))
                         );
                         const results = await Promise.all(promises);
                         const out = {};
+                        let permDeniedCount = 0;
                         results.forEach(r => {
                             if (r.ok) out[r.key] = r.val;
+                            if (r.permDenied) permDeniedCount++;
                         });
+                        if (permDeniedCount > 0 && Object.keys(out).length === 0) {
+                            const errPerm = new Error(this._lastFirebasePermissionError || 'Permissão negada no Firebase (HTTP 401 Permission denied). Verifique as regras do Realtime Database.');
+                            errPerm.isPermissionDenied = true;
+                            throw errPerm;
+                        }
                         return out;
                     };
 
                     if (typeof localforage !== 'undefined') {
                         localforage.removeItem('soft_core_cache_hd').catch(() => {});
+                        localforage.getItem('soft_users_backup_idb').then(idbUsers => {
+                            if (!app._phase1Loaded && Array.isArray(idbUsers) && idbUsers.length >= 5) {
+                                app.users = idbUsers;
+                            }
+                        }).catch(() => {});
                     }
 
                     const urlParamsBoot = new URLSearchParams(window.location.search);
@@ -1681,15 +1738,23 @@ storage: {
                     }
                     const maxRoleTs = Math.max(exExplicitRoleTs, locExplicitRoleTs);
                     if (maxRoleTs > 0) merged.roleUpdatedAt = maxRoleTs;
-                    // Proteção de Operações / Span: preserva alteração mais recente pelo timestamp operacoesUpdatedAt
+                    // Proteção de Operações / Span: preserva alteração mais recente pelo timestamp operacoesUpdatedAt e nunca zera operações existentes com lista vazia obsoleta
+                    const exOpsArr = Array.isArray(existing?.operacoes) ? existing.operacoes.filter(Boolean) : [];
+                    const locOpsArr = Array.isArray(localU?.operacoes) ? localU.operacoes.filter(Boolean) : [];
                     const exOpsTs = Number(existing?.operacoesUpdatedAt || 0);
                     const locOpsTs = Number(localU?.operacoesUpdatedAt || 0);
                     if (exOpsTs > locOpsTs) {
-                        merged.operacoes = Array.isArray(existing.operacoes) ? [...existing.operacoes] : [];
+                        merged.operacoes = [...exOpsArr];
                         merged.operacoesUpdatedAt = exOpsTs;
                     } else if (locOpsTs > exOpsTs) {
-                        merged.operacoes = Array.isArray(localU.operacoes) ? [...localU.operacoes] : [];
+                        merged.operacoes = [...locOpsArr];
                         merged.operacoesUpdatedAt = locOpsTs;
+                    } else if (exOpsArr.length > 0 && locOpsArr.length === 0) {
+                        merged.operacoes = [...exOpsArr];
+                        if (exOpsTs > 0) merged.operacoesUpdatedAt = exOpsTs;
+                    } else if (locOpsArr.length > 0 && exOpsArr.length === 0) {
+                        merged.operacoes = [...locOpsArr];
+                        if (locOpsTs > 0) merged.operacoesUpdatedAt = locOpsTs;
                     } else if (Math.max(exOpsTs, locOpsTs) > 0) {
                         merged.operacoesUpdatedAt = Math.max(exOpsTs, locOpsTs);
                     }
@@ -1772,9 +1837,7 @@ storage: {
                         });
                     }
                     this.invalidateCoreCache();
-                    try {
-                        localStorage.setItem("soft_users_backup", JSON.stringify(app.users));
-                    } catch(e) {}
+                    this._saveLocalUsersBackup(app.users);
 
                     if (!window.__TEST_MODE__ && !window.__DISABLE_FIREBASE_WRITE__) {
                         return this._enqueueUserSave(() => {
@@ -1826,9 +1889,7 @@ storage: {
                                     }
                                 });
 
-                                try {
-                                    localStorage.setItem("soft_users_backup", JSON.stringify(app.users));
-                                } catch(e) {}
+                                this._saveLocalUsersBackup(app.users);
 
                                 return this._writeFirebaseNodeFast('sistema_bonificacao/users', mergedUsers, 'PUT', 25000);
                             }).catch(err => {
@@ -1870,11 +1931,9 @@ storage: {
                     }
 
                     this.invalidateCoreCache();
-                    try {
-                        if (Array.isArray(app.users) && app.users.length > 0) {
-                            localStorage.setItem("soft_users_backup", JSON.stringify(app.users));
-                        }
-                    } catch(e) {}
+                    if (Array.isArray(app.users) && app.users.length > 0) {
+                        this._saveLocalUsersBackup(app.users);
+                    }
 
                     if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__) {
                         console.warn("Ambiente de teste detectado: escrita em banco de produção bloqueada.");
@@ -1957,11 +2016,9 @@ storage: {
                 commitMultiPathWithUsersResults(updates, touchedUsers, opts = {}) {
                     const safeUpdates = Object.assign({}, updates || {});
                     this.invalidateCoreCache();
-                    try {
-                        if (Array.isArray(app.users) && app.users.length > 0) {
-                            localStorage.setItem("soft_users_backup", JSON.stringify(app.users));
-                        }
-                    } catch(e) {}
+                    if (Array.isArray(app.users) && app.users.length > 0) {
+                        this._saveLocalUsersBackup(app.users);
+                    }
 
                     if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__) {
                         return Promise.resolve();
@@ -35696,7 +35753,8 @@ storage: {
                             return;
                         }
                     }
-                    const rankingArray = state.ranking || []; 
+                    const isOpMat = (mat) => Boolean(app.admin && typeof app.admin._isMatriculaOperador === 'function' && app.admin._isMatriculaOperador(mat));
+                    const rankingArray = (state.ranking || []).filter(r => r && !isOpMat(r.matricula)); 
                     const wd = app.utils.getWorkingDays(app.currentMonth);
                     
                     const monthLabel = this.formatMonthLabel ? this.formatMonthLabel(app.currentMonth) : app.currentMonth;
@@ -35814,13 +35872,14 @@ storage: {
 
                         linhasDoDia.forEach(l => {
                             const mat = l.matriculaMonitor;
-                            if (mat && rankingDiaMap[mat]) {
+                            if (!mat || isOpMat(mat)) return;
+                            if (rankingDiaMap[mat]) {
                                 rankingDiaMap[mat].totalDia++;
                                 if (app.isNotaFeedback(l.nota)) {
                                     const isAplicado = String(l.status).toLowerCase().includes('feedback_aplicado') || String(l.status).toLowerCase().includes('feedback aplicado');
                                     if (!isAplicado) rankingDiaMap[mat].pendenteFbDia++;
                                 }
-                            } else if (mat) {
+                            } else {
                                 if (!rankingDiaMap[mat]) {
                                     rankingDiaMap[mat] = {
                                         matricula: mat,
@@ -36189,7 +36248,8 @@ storage: {
                                 agg = { monSum: 0, monCnt: 0, outSum: 0, outCnt: 0 };
                                 statsPorOp.set(linha.operador, agg);
                             }
-                            if (linha.isRegisteredMonitor) {
+                            const isRealMon = Boolean(linha.isRegisteredMonitor && !(app.admin && typeof app.admin._isMatriculaOperador === 'function' && app.admin._isMatriculaOperador(linha.matriculaMonitor)));
+                            if (isRealMon) {
                                 agg.monSum += linha.nota;
                                 agg.monCnt++;
                             } else {
@@ -36385,7 +36445,8 @@ storage: {
                 },
                 renderView_RankingMonitorias(container) {
                     const state = app.monitoriasData || {};
-                    const rankingArray = state.ranking || []; 
+                    const isOpMat = (mat) => Boolean(app.admin && typeof app.admin._isMatriculaOperador === 'function' && app.admin._isMatriculaOperador(mat));
+                    const rankingArray = (state.ranking || []).filter(r => r && !isOpMat(r.matricula)); 
                     const userMatricula = app.currentUser ? app.currentUser.matricula : '';
                     
                     const monthLabel = this.formatMonthLabel ? this.formatMonthLabel(app.currentMonth) : app.currentMonth;
@@ -41580,6 +41641,297 @@ storage: {
                     this.renderTab('analise_csv_dinamico', true);
                 },
 
+                analiseFotoTituloFiltro: 'TODOS',
+                _acoesCarouselRafId: null,
+                _acoesCarouselCleanup: null,
+
+                collectAcoesFotosList(acoesSelArr) {
+                    const arr = Array.isArray(acoesSelArr) ? acoesSelArr : [];
+                    const monitoresAcaoMap = {};
+                    const todasFotos = [];
+                    const titulosCountsMap = new Map();
+                    let opsImpactados = 0;
+
+                    arr.forEach(idAct => {
+                        const act = app.actionsList ? app.actionsList[idAct] : null;
+                        if (!act) return;
+                        opsImpactados += parseInt(act.operadores) || 0;
+                        if (!monitoresAcaoMap[act.matricula]) {
+                            const u = (app.users || []).find(x => x.matricula === act.matricula);
+                            monitoresAcaoMap[act.matricula] = {
+                                nome: u && u.nome ? String(u.nome).split(' ')[0] : (act.nome || 'Monitor'),
+                                foto: u && u.foto ? u.foto : `https://ui-avatars.com/api/?name=${encodeURIComponent(act.nome || 'M')}&background=cbd5e1&color=ffffff`
+                            };
+                        }
+                        const tituloAcao = String(act.titulo || act.objetivo || 'Ação Presencial').trim() || 'Ação Presencial';
+                        const dataFmt = act.dataAcao ? String(act.dataAcao).split('-').reverse().join('/') : '';
+                        const rawFotos = act.photos || (act.photo ? [act.photo] : []);
+                        const fotos = Array.isArray(rawFotos) ? rawFotos : (rawFotos && typeof rawFotos === 'object' ? Object.values(rawFotos) : []);
+                        fotos.forEach(f => {
+                            if (f && typeof f === 'string' && !f.startsWith('data:application/pdf')) {
+                                todasFotos.push({
+                                    src: f,
+                                    titulo: tituloAcao,
+                                    tema: act.objetivo || tituloAcao,
+                                    autor: monitoresAcaoMap[act.matricula]?.nome || act.nome || '',
+                                    data: dataFmt,
+                                    id: act.id
+                                });
+                                titulosCountsMap.set(tituloAcao, (titulosCountsMap.get(tituloAcao) || 0) + 1);
+                            }
+                        });
+                    });
+
+                    const titulosList = Array.from(titulosCountsMap.entries()).map(([titulo, count]) => ({ titulo, count }));
+                    return { totalAcoes: arr.length, opsImpactados, monitoresAcaoMap, todasFotos, titulosList };
+                },
+
+                renderAcoesFotosGalleryHtml(fotosInfo, filterTitulo = 'TODOS') {
+                    const esc = (app.utils && typeof app.utils.escapeHtml === 'function')
+                        ? app.utils.escapeHtml
+                        : (v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+                    const todasFotos = Array.isArray(fotosInfo?.todasFotos) ? fotosInfo.todasFotos : [];
+                    const titulosList = Array.isArray(fotosInfo?.titulosList) ? fotosInfo.titulosList : [];
+                    if (todasFotos.length === 0) {
+                        return '<div class="text-center text-slate-400 py-10 border-dashed border-2 rounded-2xl bg-slate-50 dark:bg-slate-900/50">Nenhuma imagem cadastrada nestas ações.</div>';
+                    }
+
+                    const activeFilter = (filterTitulo && filterTitulo !== 'TODOS' && titulosList.some(t => t.titulo === filterTitulo))
+                        ? filterTitulo
+                        : 'TODOS';
+                    if (activeFilter !== filterTitulo) {
+                        this.analiseFotoTituloFiltro = activeFilter;
+                    }
+                    const fotosFiltradas = activeFilter === 'TODOS'
+                        ? todasFotos
+                        : todasFotos.filter(f => f.titulo === activeFilter);
+
+                    const renderTrackCard = (f, isDup = false) => `
+                        <div class="analise-foto-card shrink-0 w-64 h-48 rounded-2xl overflow-hidden relative shadow-md border border-slate-200 dark:border-slate-700 mx-2 hover:scale-[1.02] transition-transform cursor-pointer select-none" data-acao-id="${esc(f.id)}" ${isDup ? 'data-loop-dup="true"' : ''}>
+                            <img src="${f.src}" draggable="false" loading="lazy" decoding="async" class="w-full h-full object-cover pointer-events-none select-none">
+                            <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-3 pt-10 pointer-events-none">
+                                <p class="text-white text-[11px] font-extrabold leading-tight line-clamp-2">${esc(f.titulo)}</p>
+                                ${(f.autor || f.data) ? `<p class="text-slate-200/90 text-[9px] font-semibold mt-0.5 truncate">${esc([f.autor, f.data].filter(Boolean).join(' • '))}</p>` : ''}
+                            </div>
+                        </div>
+                    `;
+
+                    const trackBase = fotosFiltradas.map(f => renderTrackCard(f, false)).join('');
+                    const trackLoop = fotosFiltradas.length > 1
+                        ? (trackBase + fotosFiltradas.map(f => renderTrackCard(f, true)).join(''))
+                        : trackBase;
+
+                    const filterBarHtml = titulosList.length > 0 ? `
+                        <div class="mb-4 flex flex-wrap items-center gap-2 hidden-in-print">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1"><i class="fa-solid fa-filter mr-1 text-teal-500"></i>Filtrar Fotos por Título:</span>
+                            <button type="button" onclick="app.ui.setAnaliseFotoFiltro('TODOS')" class="px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${activeFilter === 'TODOS' ? 'bg-teal-600 text-white border-teal-600 shadow-sm' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400'}">Todas (${todasFotos.length})</button>
+                            ${titulosList.map(t => {
+                                const isOn = activeFilter === t.titulo;
+                                const encTit = encodeURIComponent(t.titulo);
+                                return `<button type="button" onclick="app.ui.setAnaliseFotoFiltro('${encTit}')" class="px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer max-w-[260px] truncate ${isOn ? 'bg-teal-600 text-white border-teal-600 shadow-sm' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400'}" title="${esc(t.titulo)}">${esc(t.titulo)} (${t.count})</button>`;
+                            }).join('')}
+                        </div>
+                    ` : '';
+
+                    const screenGalleryHtml = `
+                        <div class="analise-fotos-screen-only hidden-in-print w-full bg-slate-50 dark:bg-slate-900/50 rounded-3xl border border-slate-200 dark:border-slate-700 py-5 relative shadow-inner">
+                            <div class="absolute inset-y-0 left-0 w-12 bg-gradient-to-r from-slate-50 dark:from-slate-900 to-transparent z-10 pointer-events-none rounded-l-3xl"></div>
+                            <div class="absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-slate-50 dark:from-slate-900 to-transparent z-10 pointer-events-none rounded-r-3xl"></div>
+                            <button type="button" onclick="app.ui.nudgeAcoesCarousel(-1)" class="hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-white/95 dark:bg-slate-800/95 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 shadow-md hover:scale-105 transition-transform absolute left-3 top-1/2 -translate-y-4 z-20 cursor-pointer" title="Rolar para esquerda"><i class="fa-solid fa-chevron-left text-xs"></i></button>
+                            <button type="button" onclick="app.ui.nudgeAcoesCarousel(1)" class="hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-white/95 dark:bg-slate-800/95 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 shadow-md hover:scale-105 transition-transform absolute right-3 top-1/2 -translate-y-4 z-20 cursor-pointer" title="Rolar para direita"><i class="fa-solid fa-chevron-right text-xs"></i></button>
+                            <div id="analise-acoes-marquee-viewport" class="w-full overflow-x-auto cursor-grab active:cursor-grabbing px-2 select-none" style="scrollbar-width: none; -ms-overflow-style: none; touch-action: pan-y;">
+                                <div id="analise-acoes-marquee-track" class="flex w-max items-center">
+                                    ${trackLoop}
+                                </div>
+                            </div>
+                            <div class="text-center mt-3 text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center justify-center gap-3">
+                                <span><i class="fa-solid fa-arrows-left-right mr-1"></i> Arraste para navegar ou passe o mouse para pausar</span>
+                                <span class="text-teal-600 dark:text-teal-400">(${fotosFiltradas.length} foto${fotosFiltradas.length === 1 ? '' : 's'})</span>
+                            </div>
+                        </div>
+                    `;
+
+                    const mosaicTilesHtml = fotosFiltradas.map(f => `
+                        <div class="analise-fotos-pdf-tile rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-xs flex flex-col">
+                            <div class="w-full h-44 overflow-hidden bg-slate-100">
+                                <img src="${f.src}" decoding="sync" class="w-full h-full object-cover">
+                            </div>
+                            <div class="p-2.5 bg-white border-t border-slate-100">
+                                <div class="text-[11px] font-black text-slate-800 leading-tight line-clamp-2">${esc(f.titulo)}</div>
+                                ${(f.autor || f.data) ? `<div class="text-[9px] font-semibold text-slate-500 mt-0.5">${esc([f.autor, f.data].filter(Boolean).join(' • '))}</div>` : ''}
+                            </div>
+                        </div>
+                    `).join('');
+
+                    const pdfMosaicHtml = `
+                        <div class="analise-fotos-pdf-mosaic hidden">
+                            ${mosaicTilesHtml}
+                        </div>
+                    `;
+
+                    return filterBarHtml + screenGalleryHtml + pdfMosaicHtml;
+                },
+
+                setAnaliseFotoFiltro(encodedTitulo) {
+                    this.analiseFotoTituloFiltro = encodedTitulo && encodedTitulo !== 'TODOS'
+                        ? decodeURIComponent(encodedTitulo)
+                        : 'TODOS';
+                    const wrap = document.getElementById('analise-acoes-galeria-container');
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    if (!wrap || !data) {
+                        this._refreshComMemoriaDeScroll();
+                        return;
+                    }
+                    const acoesSelArr = Array.isArray(data.acoesSelecionadas)
+                        ? data.acoesSelecionadas
+                        : (data.acoesSelecionadas && typeof data.acoesSelecionadas === 'object' ? Object.values(data.acoesSelecionadas) : []);
+                    const fotosInfo = this.collectAcoesFotosList(acoesSelArr);
+                    wrap.innerHTML = this.renderAcoesFotosGalleryHtml(fotosInfo, this.analiseFotoTituloFiltro);
+                    this.initAcoesFotosCarousel();
+                },
+
+                nudgeAcoesCarousel(dir) {
+                    const vp = document.getElementById('analise-acoes-marquee-viewport');
+                    if (!vp) return;
+                    const half = vp.scrollWidth / 2;
+                    let nextLeft = vp.scrollLeft + (dir * 300);
+                    if (half > 0) {
+                        if (nextLeft < 0) nextLeft += half;
+                        else if (nextLeft >= half) nextLeft -= half;
+                    }
+                    vp.scrollTo({ left: nextLeft, behavior: 'smooth' });
+                },
+
+                initAcoesFotosCarousel() {
+                    if (this._acoesCarouselRafId) {
+                        cancelAnimationFrame(this._acoesCarouselRafId);
+                        this._acoesCarouselRafId = null;
+                    }
+                    if (typeof this._acoesCarouselCleanup === 'function') {
+                        try { this._acoesCarouselCleanup(); } catch (e) {}
+                        this._acoesCarouselCleanup = null;
+                    }
+
+                    const vp = document.getElementById('analise-acoes-marquee-viewport');
+                    const track = document.getElementById('analise-acoes-marquee-track');
+                    if (!vp || !track) return;
+
+                    const hasLoop = Boolean(track.querySelector('[data-loop-dup="true"]'));
+                    let isHovered = false;
+                    let isDragging = false;
+                    let startX = 0;
+                    let startScrollLeft = 0;
+                    let draggedDist = 0;
+                    let lastTs = 0;
+
+                    const onEnter = () => { isHovered = true; };
+                    const onLeave = () => { isHovered = false; };
+                    const onPointerDown = (e) => {
+                        if (e.button !== undefined && e.button !== 0) return;
+                        isDragging = true;
+                        draggedDist = 0;
+                        startX = e.clientX;
+                        startScrollLeft = vp.scrollLeft;
+                        vp.classList.add('cursor-grabbing');
+                    };
+                    const onPointerMove = (e) => {
+                        if (!isDragging) return;
+                        const dx = e.clientX - startX;
+                        draggedDist = Math.max(draggedDist, Math.abs(dx));
+                        if (draggedDist > 4) e.preventDefault();
+                        let next = startScrollLeft - dx;
+                        if (hasLoop) {
+                            const half = track.scrollWidth / 2;
+                            if (half > 0) {
+                                while (next < 0) next += half;
+                                while (next >= half) next -= half;
+                            }
+                        }
+                        vp.scrollLeft = next;
+                    };
+                    const onPointerUp = () => {
+                        if (!isDragging) return;
+                        isDragging = false;
+                        vp.classList.remove('cursor-grabbing');
+                    };
+                    const onClickCapture = (e) => {
+                        const card = e.target && e.target.closest ? e.target.closest('.analise-foto-card') : null;
+                        if (!card) return;
+                        if (draggedDist > 6) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            draggedDist = 0;
+                            return;
+                        }
+                        const actId = card.getAttribute('data-acao-id');
+                        if (actId && app.admin && typeof app.admin.showAcaoCompleta === 'function') {
+                            app.admin.showAcaoCompleta(actId);
+                        }
+                    };
+                    const onWheel = (e) => {
+                        if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.shiftKey) {
+                            e.preventDefault();
+                            vp.scrollLeft += e.deltaY;
+                        }
+                    };
+
+                    vp.addEventListener('mouseenter', onEnter);
+                    vp.addEventListener('mouseleave', onLeave);
+                    vp.addEventListener('mousedown', onPointerDown);
+                    window.addEventListener('mousemove', onPointerMove);
+                    window.addEventListener('mouseup', onPointerUp);
+                    vp.addEventListener('touchstart', (e) => { if (e.touches?.[0]) onPointerDown({ clientX: e.touches[0].clientX, button: 0 }); }, { passive: true });
+                    vp.addEventListener('touchmove', (e) => {
+                        if (!isDragging || !e.touches?.[0]) return;
+                        const dx = e.touches[0].clientX - startX;
+                        draggedDist = Math.max(draggedDist, Math.abs(dx));
+                        let next = startScrollLeft - dx;
+                        if (hasLoop) {
+                            const half = track.scrollWidth / 2;
+                            if (half > 0) {
+                                while (next < 0) next += half;
+                                while (next >= half) next -= half;
+                            }
+                        }
+                        vp.scrollLeft = next;
+                    }, { passive: true });
+                    vp.addEventListener('touchend', onPointerUp, { passive: true });
+                    vp.addEventListener('click', onClickCapture, true);
+                    vp.addEventListener('wheel', onWheel, { passive: false });
+
+                    this._acoesCarouselCleanup = () => {
+                        vp.removeEventListener('mouseenter', onEnter);
+                        vp.removeEventListener('mouseleave', onLeave);
+                        vp.removeEventListener('mousedown', onPointerDown);
+                        window.removeEventListener('mousemove', onPointerMove);
+                        window.removeEventListener('mouseup', onPointerUp);
+                        vp.removeEventListener('click', onClickCapture, true);
+                        vp.removeEventListener('wheel', onWheel);
+                    };
+
+                    const step = (ts) => {
+                        if (!document.body.contains(vp)) {
+                            this._acoesCarouselRafId = null;
+                            return;
+                        }
+                        if (lastTs > 0 && hasLoop && !isHovered && !isDragging) {
+                            const areaEl = document.getElementById('view-container-analise_csv_dinamico');
+                            if (!areaEl || !areaEl.classList.contains('pdf-clean-mode')) {
+                                const dt = Math.min(80, ts - lastTs);
+                                const half = track.scrollWidth / 2;
+                                if (half > 20) {
+                                    let nextPos = vp.scrollLeft + (dt * 0.048);
+                                    if (nextPos >= half) nextPos -= half;
+                                    vp.scrollLeft = nextPos;
+                                }
+                            }
+                        }
+                        lastTs = ts;
+                        this._acoesCarouselRafId = requestAnimationFrame(step);
+                    };
+                    this._acoesCarouselRafId = requestAnimationFrame(step);
+                },
+
                 renderView_AnaliseCSVDinamico(container) {
                     // Carregamento de Persistência Assíncrona do IndexedDB (Evita perder dados no F5)
                     // ADICIONADA TRAVA DE SEGURANÇA (!this.hasTriedToFetchAnaliseData) PARA EVITAR LOOP INFINITO
@@ -42165,9 +42517,6 @@ storage: {
                         const hasComment = commentText && commentText.trim() !== '';
                         return `
                             <div class="group w-full min-h-[140px] h-[140px] relative">
-                                <!-- Botão Flutuante de Comentário Isolado -->
-                                ${!this.analiseEditMode ? `<button onclick="event.stopPropagation(); app.ui.openCardCommentModal('${id}')" class="absolute -top-3 -right-2 z-[99] text-slate-400 hover:text-blue-500 bg-white dark:bg-slate-800 w-8 h-8 rounded-full shadow-lg border border-slate-200 dark:border-slate-700 hover:scale-110 transition-all opacity-0 group-hover:opacity-100 flex items-center justify-center pointer-events-auto" title="Adicionar Comentário"><i class="fa-solid fa-comment-medical"></i></button>` : ''}
-
                                 <div class="w-full h-full bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col justify-center overflow-hidden hover:border-blue-400 hover:shadow-md transition-all cursor-pointer relative" onclick="app.ui.openCardChartModal('${id}', '${title}')" title="Clique para ver o gráfico de evolução">
                                     <div class="absolute right-0 top-0 w-16 h-16 ${colorClass}/10 rounded-bl-full pointer-events-none z-0"></div>
                                     
@@ -42484,7 +42833,6 @@ storage: {
                                     <i class="fa-solid fa-chevron-down text-slate-400 group-open:rotate-180 transition-transform"></i>
                                 </summary>
                                 <div class="px-6 md:px-8 pb-6 md:pb-8 pt-4">
-                                    ${!this.analiseEditMode ? `<button onclick="event.stopPropagation(); app.ui.openCardCommentModal('boxDesvios')" class="absolute top-4 right-14 z-[60] text-slate-400 hover:text-blue-500 bg-white dark:bg-slate-800 w-8 h-8 rounded-full shadow-md border border-slate-200 dark:border-slate-700 hover:scale-110 transition-all opacity-0 group-hover:opacity-100 flex items-center justify-center"><i class="fa-solid fa-comment-medical"></i></button>` : ''}
                                     ${data.comments?.boxDesvios ? `
                                     <div class="absolute top-4 right-24 z-50 group/tooltip">
                                         <div class="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shadow-sm border border-blue-200 dark:border-blue-700 cursor-help animate-pulse"><i class="fa-solid fa-info text-[12px]"></i></div>
@@ -42518,7 +42866,6 @@ storage: {
                                     <i class="fa-solid fa-chevron-down text-slate-400 group-open:rotate-180 transition-transform"></i>
                                 </summary>
                                 <div class="px-6 md:px-8 pb-6 md:pb-8 pt-4">
-                                    ${!this.analiseEditMode ? `<button onclick="event.stopPropagation(); app.ui.openCardCommentModal('boxCriticas')" class="absolute top-4 right-14 z-[60] text-slate-400 hover:text-blue-500 bg-white dark:bg-slate-800 w-8 h-8 rounded-full shadow-md border border-slate-200 dark:border-slate-700 hover:scale-110 transition-all opacity-0 group-hover:opacity-100 flex items-center justify-center"><i class="fa-solid fa-comment-medical"></i></button>` : ''}
                                     ${data.comments?.boxCriticas ? `
                                     <div class="absolute top-4 right-24 z-50 group/tooltip">
                                         <div class="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shadow-sm border border-blue-200 dark:border-blue-700 cursor-help animate-pulse"><i class="fa-solid fa-info text-[12px]"></i></div>
@@ -42992,34 +43339,8 @@ storage: {
                     let acoesDinamicasHtml = '';
                         const acoesSelArr = Array.isArray(data.acoesSelecionadas) ? data.acoesSelecionadas : (data.acoesSelecionadas && typeof data.acoesSelecionadas === 'object' ? Object.values(data.acoesSelecionadas) : []);
                         if (acoesSelArr.length > 0) {
-                            let totalAcoes = acoesSelArr.length;
-                            let opsImpactados = 0;
-                            let monitoresAcaoMap = {};
-                            let todasFotos = [];
-
-                            acoesSelArr.forEach(idAct => {
-                                const act = app.actionsList ? app.actionsList[idAct] : null;
-                                if(act) {
-                                    opsImpactados += parseInt(act.operadores) || 0;
-                                    if(!monitoresAcaoMap[act.matricula]) {
-                                        const u = (app.users || []).find(x => x.matricula === act.matricula);
-                                        monitoresAcaoMap[act.matricula] = {
-                                            nome: u && u.nome ? String(u.nome).split(' ')[0] : (act.nome || 'Monitor'),
-                                            foto: u && u.foto ? u.foto : `https://ui-avatars.com/api/?name=${encodeURIComponent(act.nome || 'M')}&background=cbd5e1&color=ffffff`
-                                        };
-                                    }
-                                    const rawFotos = act.photos || (act.photo ? [act.photo] : []);
-                                    const fotos = Array.isArray(rawFotos) ? rawFotos : (rawFotos && typeof rawFotos === 'object' ? Object.values(rawFotos) : []);
-                                    fotos.forEach(f => {
-                                        if(f && typeof f === 'string' && !f.startsWith('data:application/pdf')) {
-                                            todasFotos.push({ src: f, tema: act.objetivo || 'Ação Presencial', id: act.id });
-                                        }
-                                    });
-                                }
-                            });
-
-                            // Embaralhar as fotos para o carrossel ficar vivo e orgânico
-                            todasFotos.sort(() => Math.random() - 0.5);
+                            const fotosInfo = this.collectAcoesFotosList(acoesSelArr);
+                            const { totalAcoes, monitoresAcaoMap } = fotosInfo;
 
                             let monitoresHtml = Object.values(monitoresAcaoMap).map(m => `
                                 <div class="flex items-center gap-3 bg-white dark:bg-slate-800 p-2 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm transition-transform hover:-translate-y-1">
@@ -43034,30 +43355,15 @@ storage: {
                                 </div>
                             `).join('');
 
-                            // Gera as imagens do Track (Slide Infinito Otimizado) - Clique Ajustado para app.admin
-                            const fotosAmpla = todasFotos.slice(0, 16);
-                            let trackHtml = fotosAmpla.map(f => `
-                                <div class="shrink-0 w-64 h-48 rounded-2xl overflow-hidden relative shadow-md border border-slate-200 dark:border-slate-700 mx-2 hover:scale-[1.02] transition-transform cursor-pointer" onclick="app.admin.showAcaoCompleta('${f.id}')">
-                                    <img src="${f.src}" loading="lazy" decoding="async" class="w-full h-full object-cover pointer-events-none">
-                                    <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 to-transparent p-3 pt-8 pointer-events-none">
-                                        <p class="text-white text-[10px] font-bold truncate">${f.tema}</p>
-                                    </div>
-                                </div>
-                            `).join('');
-                            trackHtml += trackHtml; // Duplica para o scroll ficar infinito e liso
+                            const galleryHtml = this.renderAcoesFotosGalleryHtml(fotosInfo, this.analiseFotoTituloFiltro || 'TODOS');
 
                             acoesDinamicasHtml = `
-                                <style>
-                                    @keyframes slideMarquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
-                                    .animate-marquee { display: flex; width: max-content; will-change: transform; transform: translateZ(0); contain: layout paint; animation: slideMarquee ${Math.max(20, fotosAmpla.length * 4)}s linear infinite; }
-                                    .animate-marquee:hover { animation-play-state: paused; }
-                                </style>
-                                <div class="glass-card p-6 md:p-8 rounded-3xl mb-8 relative border-t-4 border-t-teal-500 shadow-lg animate-fade-in overflow-hidden">
+                                <div class="glass-card analise-acoes-card p-6 md:p-8 rounded-3xl mb-8 relative border-t-4 border-t-teal-500 shadow-lg animate-fade-in overflow-hidden">
                                     ${btnHideCode}
                                     <h3 class="text-xl font-black text-slate-800 dark:text-white uppercase tracking-widest mb-6 flex items-center gap-3"><i class="fa-solid fa-camera-retro text-teal-500"></i> Ações & Intervenções em Qualidade</h3>
                                     
                                     <!-- Resumo Dashboard -->
-                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8 cursor-pointer" onclick="app.admin.openAcoesSelectorModal()" title="Clique para expandir as ações e ver os detalhes">
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6 cursor-pointer" onclick="app.admin.openAcoesSelectorModal()" title="Clique para expandir as ações e ver os detalhes">
                                         <div class="bg-gradient-to-br from-teal-50 to-teal-100 dark:from-teal-900/30 dark:to-teal-800/40 rounded-3xl p-6 border border-teal-200 dark:border-teal-700 flex items-center gap-5 shadow-sm hover:shadow-lg transform hover:-translate-y-1 transition-all group magnetic-btn relative overflow-hidden">
                                             <div class="absolute -right-4 -bottom-4 text-teal-500/10 text-7xl pointer-events-none group-hover:scale-110 transition-transform"><i class="fa-solid fa-layer-group"></i></div>
                                             <div class="w-14 h-14 bg-teal-500 text-white rounded-2xl flex items-center justify-center text-2xl shadow-[0_5px_15px_rgba(20,184,166,0.4)] z-10"><i class="fa-solid fa-layer-group"></i></div>
@@ -43075,17 +43381,10 @@ storage: {
                                         </div>
                                     </div>
 
-                                    <!-- Slide / Marquee de Fotos -->
-                                    ${todasFotos.length > 0 ? `
-                                    <div class="w-full overflow-hidden bg-slate-50 dark:bg-slate-900/50 rounded-3xl border border-slate-200 dark:border-slate-700 py-6 relative shadow-inner">
-                                        <div class="absolute inset-y-0 left-0 w-16 bg-gradient-to-r from-slate-50 dark:from-slate-900 to-transparent z-10 pointer-events-none"></div>
-                                        <div class="absolute inset-y-0 right-0 w-16 bg-gradient-to-l from-slate-50 dark:from-slate-900 to-transparent z-10 pointer-events-none"></div>
-                                        <div class="animate-marquee cursor-ew-resize">
-                                            ${trackHtml}
-                                        </div>
-                                        <div class="text-center mt-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest"><i class="fa-solid fa-pause"></i> Passe o mouse na área para pausar</div>
+                                    <!-- Galeria de Fotos (Carrossel interativo em tela + Mosaico no PDF) -->
+                                    <div id="analise-acoes-galeria-container">
+                                        ${galleryHtml}
                                     </div>
-                                    ` : '<div class="text-center text-slate-400 py-10 border-dashed border-2 rounded-2xl bg-slate-50 dark:bg-slate-900/50">Nenhuma imagem cadastrada nestas ações.</div>'}
                                 </div>
                             `;
                         }
@@ -43113,6 +43412,9 @@ storage: {
                         html += ``; // Reabertura da variável para finalizar
                 
                     container.innerHTML = html;
+                    if (typeof this.initAcoesFotosCarousel === 'function') {
+                        requestAnimationFrame(() => this.initAcoesFotosCarousel());
+                    }
 
                     // CARREGAMENTO SEGURO DOS GRÁFICOS
                     setTimeout(() => {
@@ -46301,9 +46603,9 @@ storage: {
                     const reader = new FileReader();
                     reader.onload = (e) => {
                         try {
-                            const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', raw: true });
+                            const workbook = this._readMonitoriaWorkbook(e.target.result, file.name);
                             const firstSheet = workbook.SheetNames[0];
+                            const worksheet = workbook.Sheets[firstSheet];
                             
                             // Aqui extraímos todos os dados da aba 1
                             const jsonData = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
@@ -46667,8 +46969,7 @@ storage: {
                     const reader = new FileReader();
                     reader.onload = (e) => {
                         try {
-                            const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', raw: true });
+                            const workbook = this._readMonitoriaWorkbook(e.target.result, file.name);
                             const firstSheet = workbook.SheetNames[0];
                             const worksheet = workbook.Sheets[firstSheet];
                             const jsonData = XLSX.utils.sheet_to_json(worksheet, { defval: 0 });
@@ -47372,10 +47673,18 @@ storage: {
                     input.value = ''; 
                 },
                 
-                extractRowMonth(dataRaw, defaultMonth = app.currentMonth) {
+                extractRowMonth(dataRaw, defaultMonth = app.currentMonth, dateOrder = 'DMY') {
                     if (dataRaw === null || dataRaw === undefined || dataRaw === '') return defaultMonth;
-                    if (typeof dataRaw === 'number' && dataRaw > 20000 && dataRaw < 80000) {
-                        const dt = new Date(Math.round((dataRaw - 25569) * 86400 * 1000));
+                    if (dataRaw instanceof Date && !isNaN(dataRaw.getTime())) {
+                        const y = dataRaw.getUTCFullYear();
+                        const m = String(dataRaw.getUTCMonth() + 1).padStart(2, '0');
+                        if (y >= 2020 && y <= 2035) return `${y}-${m}`;
+                    }
+                    const numVal = (typeof dataRaw === 'number')
+                        ? dataRaw
+                        : (/^\d{5}([.,]\d+)?$/.test(String(dataRaw).trim()) ? parseFloat(String(dataRaw).trim().replace(',', '.')) : NaN);
+                    if (Number.isFinite(numVal) && numVal > 20000 && numVal < 80000) {
+                        const dt = new Date(Math.round((numVal - 25569) * 86400 * 1000));
                         if (!isNaN(dt.getTime())) {
                             const y = dt.getUTCFullYear();
                             const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
@@ -47383,11 +47692,64 @@ storage: {
                         }
                     }
                     const s = String(dataRaw).trim();
-                    const matchIso = s.match(/\b(20\d{2})[-/](0[1-9]|1[0-2])\b/);
-                    if (matchIso) return `${matchIso[1]}-${matchIso[2]}`;
-                    const matchBr = s.match(/\b(0?[1-9]|[12]\d|3[01])[-/](0?[1-9]|1[0-2])[-/](20\d{2})\b/);
-                    if (matchBr) return `${matchBr[3]}-${matchBr[2].padStart(2, '0')}`;
+                    const matchIso = s.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])(?:[-/]\d{1,2})?\b/);
+                    if (matchIso) return `${matchIso[1]}-${String(matchIso[2]).padStart(2, '0')}`;
+                    const matchSlash = s.match(/\b(\d{1,2})[-/](\d{1,2})[-/]((?:20)?\d{2})\b/);
+                    if (matchSlash) {
+                        const p1 = parseInt(matchSlash[1], 10);
+                        const p2 = parseInt(matchSlash[2], 10);
+                        const yrRaw = matchSlash[3];
+                        const yyyy = yrRaw.length === 2 ? `20${yrRaw}` : yrRaw;
+                        let monthNum = null;
+                        if (dateOrder === 'MDY') {
+                            if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) monthNum = p1;
+                            else if (p2 >= 1 && p2 <= 12 && p1 >= 1 && p1 <= 31) monthNum = p2;
+                        } else {
+                            if (p2 >= 1 && p2 <= 12 && p1 >= 1 && p1 <= 31) monthNum = p2;
+                            else if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) monthNum = p1;
+                        }
+                        if (monthNum !== null) return `${yyyy}-${String(monthNum).padStart(2, '0')}`;
+                    }
                     return defaultMonth;
+                },
+
+                _detectDateOrderFromRows(rows, getDateFn) {
+                    let seenDayGt12InFirst = false;
+                    let seenDayGt12InSecond = false;
+                    const limit = Math.min(Array.isArray(rows) ? rows.length : 0, 500);
+                    for (let i = 0; i < limit; i++) {
+                        const v = getDateFn(rows[i]);
+                        if (v === undefined || v === null || typeof v === 'number' || v instanceof Date) continue;
+                        const m = String(v).trim().match(/\b(\d{1,2})[-/](\d{1,2})[-/](?:20)?\d{2}\b/);
+                        if (!m) continue;
+                        const p1 = parseInt(m[1], 10);
+                        const p2 = parseInt(m[2], 10);
+                        if (p1 > 12 && p2 >= 1 && p2 <= 12) seenDayGt12InFirst = true;
+                        if (p2 > 12 && p1 >= 1 && p1 <= 12) seenDayGt12InSecond = true;
+                    }
+                    if (seenDayGt12InSecond && !seenDayGt12InFirst) return 'MDY';
+                    return 'DMY';
+                },
+
+                _readMonitoriaWorkbook(arrayBuffer, fileName = '') {
+                    const data = new Uint8Array(arrayBuffer);
+                    const isCsv = /\.(csv|txt)$/i.test(String(fileName || ''));
+                    if (isCsv && typeof TextDecoder !== 'undefined') {
+                        let txt = '';
+                        try {
+                            txt = new TextDecoder('utf-8', { fatal: true }).decode(data);
+                        } catch (e) {
+                            try {
+                                txt = new TextDecoder('windows-1252').decode(data);
+                            } catch (e2) {
+                                txt = '';
+                            }
+                        }
+                        if (txt) {
+                            return XLSX.read(txt, { type: 'string', raw: true });
+                        }
+                    }
+                    return XLSX.read(data, { type: 'array', raw: true });
                 },
 
                 calcularBasePlanilhaPorMatricula(matricula, linhasOverride = null) {
@@ -47423,7 +47785,7 @@ storage: {
                     }
                     const rankingAtual = Array.isArray(app.monitoriasData.ranking) ? app.monitoriasData.ranking : [];
                     rankingAtual.forEach(r => {
-                        if (!r || !r.matricula) return;
+                        if (!r || !r.matricula || this._isMatriculaOperador(r.matricula)) return;
                         const jaTemManual = app.monitoriasData.lancamentosManuais[r.matricula];
 
                         // Preserva APENAS lançamentos manuais autênticos marcados explicitamente pelo usuário
@@ -47520,7 +47882,7 @@ storage: {
                             <div><label class="block text-[11px] font-bold text-slate-500 uppercase mb-1">Colaborador</label>
                                 <select id="man-matr" ${matriculaEdit ? 'disabled' : ''} onchange="app.admin.atualizarResumoModalMonitoriaManual(this.value)" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none text-sm dark:text-white cursor-pointer">
                                     <option value="">Selecione...</option>
-                                    ${app.users.map(u => `<option value="${u.matricula}" ${u.matricula === matr ? 'selected' : ''}>${u.nome}</option>`).join('')}
+                                    ${(app.users || []).filter(u => u && !(typeof app.isUserOperador === 'function' && app.isUserOperador(u))).map(u => `<option value="${u.matricula}" ${u.matricula === matr ? 'selected' : ''}>${u.nome}</option>`).join('')}
                                 </select>
                             </div>
 
@@ -47787,6 +48149,7 @@ storage: {
                         }
                     });
                     
+                    if (!app.allMonitorias || typeof app.allMonitorias !== 'object') app.allMonitorias = {};
                     app.allMonitorias[app.currentMonth] = app.monitoriasData; // Salva na gaveta do mês
                     // ATUALIZAÇÃO ATÔMICA: Salva apenas monitorias e results de usuários (sem sobrescrever senhas)
                     app.storage.commitMultiPathWithUsersResults({
@@ -47820,6 +48183,16 @@ storage: {
                         return (nomeDepoisDaVirgula || sobrenomeAntesDaVirgula).replace(/\s+/g, ' ').trim();
                     }
                     return limpo.replace(/\s+/g, ' ').trim();
+                },
+
+                _isMatriculaOperador(mat) {
+                    const normFn = (app.storage && typeof app.storage._normalizeMat === 'function')
+                        ? (v) => app.storage._normalizeMat(v)
+                        : (v) => String(v || '').trim().toUpperCase();
+                    const mKey = normFn(mat);
+                    if (!mKey) return false;
+                    const u = (app.users || []).find(x => x && normFn(x.matricula) === mKey);
+                    return Boolean(u && typeof app.isUserOperador === 'function' && app.isUserOperador(u));
                 },
 
                 inverterEConectarAvaliadorBase(avaliadorRaw) {
@@ -47880,7 +48253,7 @@ storage: {
                         }
                     }
 
-                    const listaUsuarios = Array.isArray(app.users) ? app.users : [];
+                    const listaUsuarios = (Array.isArray(app.users) ? app.users : []).filter(u => u && !(typeof app.isUserOperador === 'function' && app.isUserOperador(u)));
                     let monitorObj = null;
 
                     // 1. Busca por alias salvo ou matrícula explícita
@@ -47983,10 +48356,15 @@ storage: {
                     // Garante que qualquer lançamento manual pré-existente em app.monitoriasData.ranking seja preservado em lancamentosManuais
                     this.sincronizarLancamentosManuaisExistentes(linhasGlobais);
 
-                    // Aplica inversão de "Sobrenome, Nome" e conexão inteligente com app.users + app.config.aliases sobre as linhas em memória
+                    // Aplica inversão de "Sobrenome, Nome" e conexão inteligente com equipe elegível (exclui Operadores)
                     linhasGlobais.forEach(linha => {
+                        if (linha.isRegisteredMonitor && this._isMatriculaOperador(linha.matriculaMonitor)) {
+                            linha.isRegisteredMonitor = false;
+                            linha.matriculaMonitor = null;
+                            if (linha.rawMonitorOriginal) linha.monitor = linha.rawMonitorOriginal;
+                        }
                         if (linha.monitor) {
-                            // Se o nome ainda tiver vírgula ou não estiver conectado, inverte e tenta conectar com a base de usuários
+                            // Se o nome ainda tiver vírgula ou não estiver conectado, inverte e tenta conectar com a base de avaliadores elegíveis
                             if (!linha.isRegisteredMonitor || String(linha.monitor).includes(',')) {
                                 const resMatch = this.inverterEConectarAvaliadorBase(linha.rawMonitorOriginal || linha.monitor);
                                 if (resMatch.isRegistered && resMatch.monitorObj) {
@@ -48007,8 +48385,9 @@ storage: {
                     let somaNotas = 0;
                     let countNotas = 0;
             
-                    // Pré-popula as monitoras cadastradas no sistema
-                    app.users.forEach(u => {
+                    // Pré-popula apenas avaliadores elegíveis (nunca inclui Operadores na produtividade de monitorias)
+                    (app.users || []).forEach(u => {
+                        if (!u || (typeof app.isUserOperador === 'function' && app.isUserOperador(u))) return;
                         rankingMap[u.matricula] = {
                             nome: u.nome, matricula: u.matricula, total: 0, totalPlanilha: 0, totalManual: 0, falta: 400, pendenteFeedback: 0, 
                             pendenteFeedbackPlanilha: 0, pendenteFeedbackManual: 0,
@@ -48019,7 +48398,7 @@ storage: {
             
                     linhasGlobais.forEach(linha => {
                         if (linha.source === 'MANUAL') return;
-                        if (linha.isRegisteredMonitor && linha.matriculaMonitor) {
+                        if (linha.isRegisteredMonitor && linha.matriculaMonitor && !this._isMatriculaOperador(linha.matriculaMonitor)) {
                             if (!rankingMap[linha.matriculaMonitor]) {
                                 rankingMap[linha.matriculaMonitor] = {
                                     nome: linha.monitor, matricula: linha.matriculaMonitor, total: 0, totalPlanilha: 0, totalManual: 0, falta: 400, pendenteFeedback: 0, 
@@ -48058,7 +48437,7 @@ storage: {
                     // SOMA AUTOMÁTICA DOS LANÇAMENTOS MANUAIS FIXOS (NUNCA SE PERDEM AO ATUALIZAR RELATÓRIOS!)
                     const lancamentosManuais = (app.monitoriasData && app.monitoriasData.lancamentosManuais) ? app.monitoriasData.lancamentosManuais : {};
                     Object.values(lancamentosManuais).forEach(man => {
-                        if (!man || !man.matricula) return;
+                        if (!man || !man.matricula || this._isMatriculaOperador(man.matricula)) return;
                         const tMan = parseInt(man.totalManual) || 0;
                         const fbMan = parseInt(man.fbsManual) || 0;
                         if (tMan <= 0 && fbMan <= 0) return;
@@ -48143,6 +48522,7 @@ storage: {
                         }
                     });
             
+                    if (!app.allMonitorias || typeof app.allMonitorias !== 'object') app.allMonitorias = {};
                     app.allMonitorias[app.currentMonth] = app.monitoriasData; // Salva na gaveta do mês
                     // ATUALIZAÇÃO ATÔMICA: Salva monitorias e apenas g1/g2 sem sobrescrever g3 (atas), g4 (ações) nem senhas
                     app.storage.commitMultiPathWithUsersResults({
@@ -48227,23 +48607,45 @@ storage: {
                         return matrix;
                     };
 
+                    const scoreHeaderRow = (rowArr) => {
+                        if (!Array.isArray(rowArr)) return { hits: 0, hasCore: false };
+                        let hits = 0;
+                        let hasCore = false;
+                        rowArr.forEach(cell => {
+                            const nc = normHeader(cell);
+                            if (!nc) return;
+                            if (['AVALIADOR', 'MONITOR', 'AUDITOR'].includes(nc) || nc.includes('AVALIADOR') || nc.includes('MONITOR') || nc.includes('AUDITOR') || nc === 'HORA DE INICIO' || nc === 'FUNCIONARIO' || nc === 'ORGANIZACOES/GRUPOS') {
+                                hits++;
+                                if (nc.includes('AVALIADOR') || nc.includes('MONITOR') || nc.includes('AUDITOR') || nc === 'HORA DE INICIO' || nc === 'FUNCIONARIO') hasCore = true;
+                            } else if (nc === 'NOTA' || nc === 'PONTUACAO' || nc.includes('PONTUACAO') || nc === 'OPERADOR' || nc.includes('OPERADOR') || nc === 'DATA' || nc.includes('STATUS')) {
+                                hits++;
+                            }
+                        });
+                        return { hits, hasCore };
+                    };
+
                     const findHeaderIdx = (matrix) => {
-                        for (let rIdx = 0; rIdx < Math.min(15, matrix.length); rIdx++) {
-                            const rowArr = Array.isArray(matrix[rIdx]) ? matrix[rIdx] : [];
-                            if (rowArr.some(cell => {
-                                const nc = normHeader(cell);
-                                return nc === 'AVALIADOR' || nc === 'MONITOR' || nc === 'AUDITOR' || nc === 'HORA DE INICIO' || nc === 'FUNCIONARIO' || nc === 'ORGANIZACOES/GRUPOS';
-                            })) {
-                                return rIdx;
+                        let bestIdx = -1;
+                        let bestScore = 0;
+                        const scanRows = Math.min(25, matrix.length);
+                        for (let rIdx = 0; rIdx < scanRows; rIdx++) {
+                            const { hits, hasCore } = scoreHeaderRow(matrix[rIdx]);
+                            if (hasCore && hits > bestScore) {
+                                bestScore = hits;
+                                bestIdx = rIdx;
                             }
                         }
-                        return -1;
+                        return bestIdx;
                     };
 
                     const buildObjectsFromMatrix = (matrix, headerRowIdx) => {
+                        const usedHeaders = new Map();
                         const rawHeaders = (matrix[headerRowIdx] || []).map((h, idx) => {
-                            const cleaned = app.utils.fixEncoding(String(h ?? '')).replace(/[\r\n\t]+/g, ' ').trim();
-                            return cleaned || `COL_${idx + 1}`;
+                            let cleaned = app.utils.fixEncoding(String(h ?? '')).replace(/[\r\n\t]+/g, ' ').trim();
+                            if (!cleaned) cleaned = `COL_${idx + 1}`;
+                            const cnt = (usedHeaders.get(cleaned) || 0) + 1;
+                            usedHeaders.set(cleaned, cnt);
+                            return cnt > 1 ? `${cleaned}_${cnt}` : cleaned;
                         });
                         const rows = [];
                         for (let r = headerRowIdx + 1; r < matrix.length; r++) {
@@ -48258,6 +48660,7 @@ storage: {
                         return { jsonData: rows, headers: rawHeaders };
                     };
 
+                    const candidates = [];
                     for (const sName of orderedSheets) {
                         const sheet = workbook.Sheets[sName];
                         if (!sheet) continue;
@@ -48267,9 +48670,23 @@ storage: {
                         if (headerRowIdx >= 0) {
                             const built = buildObjectsFromMatrix(matrix, headerRowIdx);
                             if (built.jsonData.length > 0) {
-                                return { ...built, sheetName: sName };
+                                candidates.push({
+                                    ...built,
+                                    sheetName: sName,
+                                    isAvaliadorSheet: normHeader(sName).includes('AVALIADOR')
+                                });
                             }
                         }
+                    }
+
+                    if (candidates.length > 0) {
+                        const maxRows = Math.max(...candidates.map(c => c.jsonData.length));
+                        if (opts.preferAvaliadorSheet) {
+                            const pref = candidates.find(c => c.isAvaliadorSheet && c.jsonData.length >= Math.max(10, Math.floor(maxRows * 0.5)));
+                            if (pref) return { jsonData: pref.jsonData, headers: pref.headers, sheetName: pref.sheetName };
+                        }
+                        const biggest = candidates.reduce((best, cur) => (cur.jsonData.length > best.jsonData.length ? cur : best), candidates[0]);
+                        return { jsonData: biggest.jsonData, headers: biggest.headers, sheetName: biggest.sheetName };
                     }
 
                     if (sheetNames.length > 0) {
@@ -48298,8 +48715,6 @@ storage: {
                         if (exactKey !== undefined && row[exactKey] !== undefined && String(row[exactKey]).trim() !== '') {
                             return row[exactKey];
                         }
-                    }
-                    for (const kw of keywords) {
                         const partialKey = keys.find(k => {
                             const nk = normHeader(k);
                             if (excludes.length > 0 && excludes.some(ex => nk.includes(ex))) return false;
@@ -48312,10 +48727,21 @@ storage: {
                     return undefined;
                 },
 
-                _formatMonitoriaDateCell(dataRaw, fallbackDateStr = null) {
+                _formatMonitoriaDateCell(dataRaw, fallbackDateStr = null, dateOrder = 'DMY') {
                     const fallback = fallbackDateStr || new Date().toLocaleDateString('pt-BR');
-                    if (typeof dataRaw === 'number' && dataRaw > 20000 && dataRaw < 80000) {
-                        const ms = Math.round((dataRaw - 25569) * 86400 * 1000);
+                    if (dataRaw instanceof Date && !isNaN(dataRaw.getTime())) {
+                        const dd = String(dataRaw.getUTCDate()).padStart(2, '0');
+                        const mm = String(dataRaw.getUTCMonth() + 1).padStart(2, '0');
+                        const yyyy = dataRaw.getUTCFullYear();
+                        const hh = String(dataRaw.getUTCHours()).padStart(2, '0');
+                        const mi = String(dataRaw.getUTCMinutes()).padStart(2, '0');
+                        return (hh !== '00' || mi !== '00') ? `${dd}/${mm}/${yyyy} ${hh}:${mi}` : `${dd}/${mm}/${yyyy}`;
+                    }
+                    const numVal = (typeof dataRaw === 'number')
+                        ? dataRaw
+                        : (/^\d{5}([.,]\d+)?$/.test(String(dataRaw ?? '').trim()) ? parseFloat(String(dataRaw).trim().replace(',', '.')) : NaN);
+                    if (Number.isFinite(numVal) && numVal > 20000 && numVal < 80000) {
+                        const ms = Math.round((numVal - 25569) * 86400 * 1000);
                         const dt = new Date(ms);
                         if (!isNaN(dt.getTime())) {
                             const dd = String(dt.getUTCDate()).padStart(2, '0');
@@ -48327,7 +48753,17 @@ storage: {
                         }
                     }
                     if (dataRaw !== undefined && dataRaw !== null && String(dataRaw).trim() !== '') {
-                        return String(dataRaw).trim();
+                        const s = String(dataRaw).trim();
+                        if (dateOrder === 'MDY') {
+                            const m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/]((?:20)?\d{2})(.*)$/);
+                            if (m) {
+                                const mm = m[1].padStart(2, '0');
+                                const dd = m[2].padStart(2, '0');
+                                const yyyy = m[3].length === 2 ? `20${m[3]}` : m[3];
+                                return `${dd}/${mm}/${yyyy}${m[4] || ''}`.trim();
+                            }
+                        }
+                        return s;
                     }
                     return fallback;
                 },
@@ -48340,13 +48776,12 @@ storage: {
                     const reader = new FileReader();
                     reader.onload = (e) => {
                         try {
-                            const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', raw: true });
+                            const workbook = this._readMonitoriaWorkbook(e.target.result, file.name);
                             const normHeader = (s) => app.utils.fixEncoding(String(s || '')).replace(/[\r\n\t]+/g, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
-                            const { jsonData } = this._extractNormalizedWorkbookRows(workbook, { preferAvaliadorSheet: true });
-            
+                            const { jsonData, sheetName } = this._extractNormalizedWorkbookRows(workbook, { preferAvaliadorSheet: true });
+
                             if (jsonData.length === 0) return app.ui.showAlert("Aviso", "O arquivo da Amil está vazio.", "error");
-            
+
                             let linhasAtuais = [];
                             if (app.monitoriasData && app.monitoriasData.detalhes && app.monitoriasData.detalhes.linhas) {
                                 linhasAtuais = app.monitoriasData.detalhes.linhas;
@@ -48354,12 +48789,14 @@ storage: {
 
                             // Preserva lançamentos manuais antes de substituir as linhas da planilha
                             this.sincronizarLancamentosManuaisExistentes(linhasAtuais);
-            
+
                             // ETIQUETA: Mantém as Padrão, deleta as Amil antigas
                             let linhasMantidas = linhasAtuais.filter(l => l.source !== 'AMIL');
                             let linhasNovas = [];
                             let matchCount = 0;
+                            let ignoredOtherMonth = 0;
                             const getValByKeyword = (row, kw, ex = '') => this._getWorkbookValByKeyword(row, kw, ex);
+                            const amilDateOrder = this._detectDateOrderFromRows(jsonData, r => getValByKeyword(r, 'HORA DE INICIO|HORA INICIO|INICIO|DATA|GRAVACAO', 'DURACAO|ESPERA|TIPO|INDICADOR|STATUS'));
             
                             jsonData.forEach(row => {
                                 // Amil: coluna exatamente "Avaliador" em formato invertido ("Sobrenome, Nome")
@@ -48391,12 +48828,13 @@ storage: {
                                 let statusLido = String(getValByKeyword(row, 'STATUS DA AVALIACAO|STATUS|SITUACAO|FEEDBACK') || 'Importação Amil').trim();
                                 // Amil: Data vem em "Hora de Início" no formato "23/11/2026 09:22"
                                 let dataRaw = getValByKeyword(row, 'HORA DE INICIO|HORA INICIO|INICIO|DATA|GRAVACAO', 'DURACAO|ESPERA|TIPO|INDICADOR|STATUS');
-                                const rowMonth = this.extractRowMonth(dataRaw, app.currentMonth);
+                                const rowMonth = this.extractRowMonth(dataRaw, app.currentMonth, amilDateOrder);
                                 if (rowMonth && rowMonth !== app.currentMonth) {
+                                    ignoredOtherMonth++;
                                     return; // Isolamento rigoroso: ignora linhas de outros meses para não somar competências
                                 }
 
-                                const dataFmt = this._formatMonitoriaDateCell(dataRaw);
+                                const dataFmt = this._formatMonitoriaDateCell(dataRaw, null, amilDateOrder);
                                 // Amil: Operação vem em "Organizações/Grupos"
                                 const operacaoRaw = getValByKeyword(row, 'ORGANIZACOES/GRUPOS|ORGANIZACOES|GRUPOS|OPERACAO|CAMPANHA|SETOR');
                                 const operacaoFmt = app.utils.fixEncoding(String(operacaoRaw || '').trim()).toUpperCase() || 'AMIL';
@@ -48424,7 +48862,10 @@ storage: {
                             
                             // Consolida
                             app.monitoriasData.detalhes.linhas = [...linhasMantidas, ...linhasNovas];
-                            this.recalcularPainelMonitorias(matchCount === 0);
+                            const amilMsg = matchCount === 0
+                                ? null
+                                : `Amil importado (${linhasNovas.length} avaliação(ões) lida(s) da aba "${sheetName || '1'}"${ignoredOtherMonth > 0 ? ` • ${ignoredOtherMonth} de outro mês ignorada(s)` : ''}).`;
+                            this.recalcularPainelMonitorias(matchCount === 0, amilMsg);
             
                         } catch (err) {
                             console.error(err);
@@ -48445,10 +48886,9 @@ storage: {
                     const reader = new FileReader();
                     reader.onload = (e) => {
                         try {
-                            const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', raw: true });
+                            const workbook = this._readMonitoriaWorkbook(e.target.result, file.name);
                             const normHeader = (s) => app.utils.fixEncoding(String(s || '')).replace(/[\r\n\t]+/g, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
-                            const { jsonData, headers } = this._extractNormalizedWorkbookRows(workbook, { preferAvaliadorSheet: false });
+                            const { jsonData, headers, sheetName } = this._extractNormalizedWorkbookRows(workbook, { preferAvaliadorSheet: false });
             
                             if (jsonData.length === 0) return app.ui.showAlert("Aviso", "A planilha está vazia.", "error");
             
@@ -48465,7 +48905,9 @@ storage: {
                             let linhasMantidas = linhasAtuais.filter(l => l.source !== sourceTag);
                             let linhasNovas = [];
                             let matchCount = 0;
+                            let ignoredOtherMonth = 0;
                             const getValByKeyword = (row, kw, ex = '') => this._getWorkbookValByKeyword(row, kw, ex);
+                            const padraoDateOrder = this._detectDateOrderFromRows(jsonData, r => getValByKeyword(r, 'HORA DE INICIO|HORA INICIO|DATA|GRAVACAO|GRAVAÇÃO', 'DURACAO|ESPERA|TIPO|INDICADOR|STATUS'));
              
                             let periodoAnalisado = new Date().toLocaleDateString('pt-BR');
              
@@ -48508,12 +48950,13 @@ storage: {
                                 let opNomeDetalhe = opNomeRaw.includes(',') ? this.inverterNomeVirgula(opNomeRaw) : opNomeRaw;
                                 
                                 let dataRaw = getValByKeyword(row, 'HORA DE INICIO|HORA INICIO|DATA|GRAVACAO|GRAVAÇÃO', 'DURACAO|ESPERA|TIPO|INDICADOR|STATUS');
-                                const rowMonth = this.extractRowMonth(dataRaw, app.currentMonth);
+                                const rowMonth = this.extractRowMonth(dataRaw, app.currentMonth, padraoDateOrder);
                                 if (rowMonth && rowMonth !== app.currentMonth) {
+                                    ignoredOtherMonth++;
                                     return; // Isolamento rigoroso: ignora linhas de outros meses para não somar competências
                                 }
 
-                                const dataFmt = this._formatMonitoriaDateCell(dataRaw, periodoAnalisado);
+                                const dataFmt = this._formatMonitoriaDateCell(dataRaw, periodoAnalisado, padraoDateOrder);
                                 const assuntoVal = String(getValByKeyword(row, 'FORMULARIO|ASSUNTO|MOTIVO|SUBMOTIVO|TEMA', 'PONTUACAO') || '').trim();
             
                                 linhasNovas.push({
@@ -48538,8 +48981,10 @@ storage: {
                             
                             app.monitoriasData.periodo = periodoAnalisado;
                             app.monitoriasData.detalhes.linhas = [...linhasMantidas, ...linhasNovas];
-                            
-                            this.recalcularPainelMonitorias(matchCount === 0);
+                            const padraoMsg = matchCount === 0
+                                ? null
+                                : `Relatório integrado (${linhasNovas.length} avaliação(ões) lida(s) da aba "${sheetName || '1'}"${ignoredOtherMonth > 0 ? ` • ${ignoredOtherMonth} de outro mês ignorada(s)` : ''}; lançamentos manuais mantidos).`;
+                            this.recalcularPainelMonitorias(matchCount === 0, padraoMsg);
             
                         } catch (err) {
                             console.error("Erro importação Padrão:", err);
@@ -48555,9 +49000,22 @@ storage: {
                     const reader = new FileReader();
                     reader.onload = (e) => {
                         try {
-                            const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', raw: true });
-                            const { jsonData, headers, sheetName } = this._extractNormalizedWorkbookRows(workbook, { preferAvaliadorSheet: true });
+                            const esc = (app.utils && typeof app.utils.escapeHtml === 'function')
+                                ? app.utils.escapeHtml
+                                : (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                            const workbook = this._readMonitoriaWorkbook(e.target.result, file.name);
+                            const sheetSummary = (workbook.SheetNames || []).map(sName => {
+                                const sh = workbook.Sheets[sName];
+                                let totalRows = 0;
+                                try {
+                                    const mx = XLSX.utils.sheet_to_json(sh, { header: 1, defval: '' }) || [];
+                                    totalRows = mx.filter(r => Array.isArray(r) && r.some(c => String(c ?? '').trim() !== '')).length;
+                                } catch (ex) {}
+                                return { sName, totalRows };
+                            });
+
+                            // Usa exatamente a mesma escolha de aba da importação Padrão
+                            const { jsonData, headers, sheetName } = this._extractNormalizedWorkbookRows(workbook, { preferAvaliadorSheet: false });
 
                             if (jsonData.length === 0) {
                                 return app.ui.showAlert("Debug Relatório", "A planilha está vazia (0 linhas detectadas).", "warning");
@@ -48574,8 +49032,6 @@ storage: {
                                         return nh === kw;
                                     });
                                     if (ex) return ex;
-                                }
-                                for (const kw of kws) {
                                     const part = headers.find(h => {
                                         const nh = normalize(h);
                                         if (exs.length > 0 && exs.some(x => nh.includes(x))) return false;
@@ -48596,30 +49052,197 @@ storage: {
                             const colOperacao = findCol('ORGANIZACOES/GRUPOS|OPERACAO|CAMPANHA|SETOR|ORGANIZACOES|GRUPOS');
                             const colStatus = findCol('STATUS DA AVALIACAO|STATUS|SITUACAO|FEEDBACK');
                             const colAssunto = findCol('FORMULARIO|ASSUNTO|MOTIVO|SUBMOTIVO|TEMA', 'PONTUACAO');
+                            const colQtdConsolidada = findCol('QTD|QUANTIDADE|TOTAL DE MONITORIAS|MONITORIAS REALIZADAS|REALIZADAS', 'NOTA|PONTUACAO|TEMPO|DURACAO');
 
-                            let validas = 0, pareadas = 0, naoPareadasSet = new Set();
-                            jsonData.forEach(r => {
-                                const mRaw = colMonitor ? String(r[colMonitor] || '').trim() : '';
-                                if (!mRaw) return;
+                            const isAmilSchema = headers.some(h => normalize(h).includes('ORGANIZACOES/GRUPOS')) || headers.some(h => normalize(h) === 'HORA DE INICIO');
+                            const detectedDateOrder = colData ? this._detectDateOrderFromRows(jsonData, r => r[colData]) : 'DMY';
+
+                            const normMatFn = (app.storage && typeof app.storage._normalizeMat === 'function')
+                                ? (v) => app.storage._normalizeMat(v)
+                                : (v) => String(v || '').trim().toUpperCase();
+                            const findAllUserByNameOrMat = (rawTxt) => {
+                                const resMatch = this.inverterEConectarAvaliadorBase(rawTxt);
+                                if (resMatch && resMatch.isRegistered && resMatch.monitorObj) return { resMatch, blockedOp: null };
+                                const brutoInv = this.inverterNomeVirgula(rawTxt);
+                                const normTxt = (s) => normalize(s);
+                                const hitOp = (app.users || []).find(u => u && app.isUserOperador(u) && (normTxt(u.nome) === normTxt(brutoInv) || normTxt(u.nome) === normTxt(rawTxt) || normMatFn(u.matricula) === normMatFn(resMatch?.matricula)));
+                                return { resMatch, blockedOp: hitOp || null };
+                            };
+
+                            let validas = 0, semMonitor = 0, aceitasMes = 0, ignoradasMes = 0, pareadasAceitas = 0;
+                            const naoPareadasSet = new Set();
+                            const monthCounts = {};
+                            const dateSamples = [];
+                            const monitorStatsMap = {};
+                            let somaColQtdGlobal = 0;
+
+                            jsonData.forEach((r, rowIdx) => {
+                                const mRaw = colMonitor ? String(r[colMonitor] ?? '').trim() : '';
+                                const dRaw = colData ? r[colData] : '';
+                                const rowMonth = this.extractRowMonth(dRaw, app.currentMonth, detectedDateOrder);
+                                const hasExplicitDate = dRaw !== undefined && dRaw !== null && String(dRaw).trim() !== '';
+                                const monthKeyLabel = hasExplicitDate ? (rowMonth || 'Invalida') : 'Sem data (usa mes atual)';
+                                monthCounts[monthKeyLabel] = (monthCounts[monthKeyLabel] || 0) + 1;
+
+                                if (hasExplicitDate && dateSamples.length < 5) {
+                                    const fmt = this._formatMonitoriaDateCell(dRaw, null, detectedDateOrder);
+                                    dateSamples.push(`"${String(dRaw).trim()}" -> ${fmt} (${rowMonth})`);
+                                }
+
+                                const ignoredByMonth = Boolean(rowMonth && rowMonth !== app.currentMonth);
+                                if (ignoredByMonth) ignoradasMes++;
+                                else aceitasMes++;
+
+                                const qVal = colQtdConsolidada ? (parseFloat(String(r[colQtdConsolidada] ?? '0').replace(',', '.')) || 0) : 0;
+                                if (colQtdConsolidada && Number.isFinite(qVal)) somaColQtdGlobal += qVal;
+
+                                if (!mRaw) {
+                                    semMonitor++;
+                                    return;
+                                }
                                 validas++;
-                                const resMatch = this.inverterEConectarAvaliadorBase(mRaw);
-                                if (resMatch && resMatch.isRegistered) pareadas++;
-                                else naoPareadasSet.add(resMatch?.nomeFormatado || app.utils.fixEncoding(mRaw).trim());
+
+                                const { resMatch, blockedOp } = findAllUserByNameOrMat(mRaw);
+                                const keyMon = normalize(mRaw) || mRaw;
+                                if (!monitorStatsMap[keyMon]) {
+                                    let statusTipo = 'sem_vinculo';
+                                    let destinoLabel = resMatch?.nomeFormatado || app.utils.fixEncoding(mRaw);
+                                    if (resMatch && resMatch.isRegistered && resMatch.monitorObj) {
+                                        statusTipo = 'pareado';
+                                        const roleStr = resMatch.monitorObj.tipoAcesso || 'Qualidade';
+                                        destinoLabel = `${resMatch.monitorObj.nome} (${roleStr} • #${resMatch.monitorObj.matricula})`;
+                                    } else if (blockedOp) {
+                                        statusTipo = 'operador_bloqueado';
+                                        destinoLabel = `${blockedOp.nome} (Operador • #${blockedOp.matricula})`;
+                                    } else {
+                                        naoPareadasSet.add(resMatch?.nomeFormatado || app.utils.fixEncoding(mRaw).trim());
+                                    }
+                                    monitorStatsMap[keyMon] = {
+                                        rawName: app.utils.fixEncoding(mRaw),
+                                        statusTipo,
+                                        destinoLabel,
+                                        totalNoArquivo: 0,
+                                        aceitasNoMes: 0,
+                                        ignoradasOutroMes: 0,
+                                        somaQtdCol: 0
+                                    };
+                                }
+                                monitorStatsMap[keyMon].totalNoArquivo++;
+                                if (ignoredByMonth) monitorStatsMap[keyMon].ignoradasOutroMes++;
+                                else {
+                                    monitorStatsMap[keyMon].aceitasNoMes++;
+                                    if (resMatch && resMatch.isRegistered) pareadasAceitas++;
+                                }
+                                if (colQtdConsolidada && Number.isFinite(qVal)) {
+                                    monitorStatsMap[keyMon].somaQtdCol += qVal;
+                                }
                             });
 
-                            const badge = (col) => col ? `<span class="text-emerald-600 font-black"><i class="fa-solid fa-check mr-1"></i>"${app.utils.fixEncoding(col)}"</span>` : `<span class="text-red-500 font-black">Não encontrada</span>`;
+                            const monitorStatsList = Object.values(monitorStatsMap).sort((a, b) => b.totalNoArquivo - a.totalNoArquivo);
+                            const sampleRows = jsonData.slice(0, 3).map((r, idx) => ({
+                                linha: idx + 1,
+                                monitor: colMonitor ? r[colMonitor] : '-',
+                                operador: colOperador ? r[colOperador] : '-',
+                                nota: colNota ? r[colNota] : '-',
+                                data: colData ? r[colData] : '-',
+                                operacao: colOperacao ? r[colOperacao] : '-'
+                            }));
 
-                            document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-bug text-amber-500"></i> Diagnóstico do Relatório (Padrão / Amil)`;
+                            const diagPlainLines = [
+                                `DEBUG RELATORIO MONITORIAS`,
+                                `Arquivo: ${file.name} | Tipo: ${isAmilSchema ? 'AMIL' : 'PADRAO'} | Aba Lida: ${sheetName} | Ordem Data: ${detectedDateOrder}`,
+                                `Mes Ativo no Portal: ${app.currentMonth}`,
+                                `Abas no Excel: ${sheetSummary.map(s => `${s.sName}(${s.totalRows} lin)`).join(', ')}`,
+                                `Totais: ${jsonData.length} linhas | Com Monitor: ${validas} | Sem Monitor: ${semMonitor} | Aceitas no mes: ${aceitasMes} (${pareadasAceitas} pareadas) | Ignoradas outro mes: ${ignoradasMes}`,
+                                `Meses encontrados nas datas: ${Object.entries(monthCounts).map(([m, q]) => `${m}:${q}`).join(' | ')}`,
+                                `Colunas mapeadas -> Monitor="${colMonitor || '-'}", Nota="${colNota || '-'}", Operador="${colOperador || '-'}", Operacao="${colOperacao || '-'}", Data="${colData || '-'}", Status="${colStatus || '-'}"`,
+                                colQtdConsolidada ? `ALERTA COLUNA QUANTITATIVA "${colQtdConsolidada}" detectada (soma=${somaColQtdGlobal}) — o portal conta 1 linha = 1 monitoria.` : '',
+                                `Top Monitores/Avaliadores no arquivo:`,
+                                ...monitorStatsList.slice(0, 25).map(m => `- ${m.rawName} -> ${m.destinoLabel} [${m.statusTipo}] | Arq=${m.totalNoArquivo} | Aceitas=${m.aceitasNoMes} | OutroMes=${m.ignoradasOutroMes}${colQtdConsolidada ? ` | ColQtd=${m.somaQtdCol}` : ''}`),
+                                `Amostra 3 linhas:`,
+                                ...sampleRows.map(sr => `L${sr.linha}: mon="${sr.monitor}" | op="${sr.operador}" | nota="${sr.nota}" | data="${sr.data}" | setor="${sr.operacao}"`)
+                            ].filter(Boolean);
+                            window.__lastDebugMonitoriaText = diagPlainLines.join('\n');
+
+                            const badge = (col) => col ? `<span class="text-emerald-600 dark:text-emerald-400 font-black"><i class="fa-solid fa-check mr-1"></i>"${esc(app.utils.fixEncoding(col))}"</span>` : `<span class="text-red-500 font-black">Não encontrada</span>`;
+
+                            document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-bug text-amber-500"></i> Diagnóstico Completo do Relatório (Padrão / Amil)`;
                             document.getElementById('modal-content').innerHTML = `
-                                <div class="space-y-4 text-left text-xs">
-                                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 grid grid-cols-2 gap-2">
-                                        <div><b>Arquivo:</b> ${file.name}</div>
-                                        <div><b>Aba Lida:</b> ${sheetName}</div>
-                                        <div><b>Total de Linhas:</b> ${jsonData.length}</div>
-                                        <div><b>Linhas c/ Monitor:</b> ${validas} (${pareadas} reconhecidas na equipe)</div>
+                                <div class="space-y-3.5 text-left text-xs">
+                                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 gap-2 tabular-nums">
+                                        <div><b>Arquivo:</b> ${esc(file.name)}</div>
+                                        <div><b>Aba Selecionada:</b> <span class="text-indigo-600 dark:text-indigo-400 font-black">${esc(sheetName)}</span> (${isAmilSchema ? 'Layout Amil' : 'Layout Padrão'})</div>
+                                        <div><b>Mês Ativo Portal:</b> <span class="font-black text-blue-600 dark:text-blue-400">${esc(app.currentMonth)}</span> • Data: <b>${detectedDateOrder}</b></div>
+                                        <div><b>Linhas na Aba:</b> ${jsonData.length} | <b>Aceitas no Mês:</b> <span class="text-emerald-600 font-black">${aceitasMes}</span> (${pareadasAceitas} pareadas)</div>
+                                        <div><b>Com Monitor / Sem Monitor:</b> ${validas} / ${semMonitor}</div>
+                                        <div><b>Ignoradas (Outro Mês):</b> <span class="${ignoradasMes > 0 ? 'text-red-600 font-black' : 'text-slate-500'}">${ignoradasMes}</span></div>
                                     </div>
 
-                                    <div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                                    ${sheetSummary.length > 1 ? `
+                                        <div class="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60">
+                                            <div class="font-black uppercase text-[10px] text-indigo-700 dark:text-indigo-300 mb-1">Abas Encontradas no Excel (${sheetSummary.length})</div>
+                                            <div class="flex flex-wrap gap-1.5 tabular-nums">
+                                                ${sheetSummary.map(s => `<span class="px-2 py-0.5 rounded-lg border text-[11px] font-bold ${s.sName === sheetName ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-indigo-200 dark:border-indigo-800'}">${esc(s.sName)} (${s.totalRows} lin.)</span>`).join('')}
+                                            </div>
+                                        </div>
+                                    ` : ''}
+
+                                    ${colQtdConsolidada && somaColQtdGlobal > jsonData.length ? `
+                                        <div class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200">
+                                            <div class="font-black text-xs mb-0.5"><i class="fa-solid fa-circle-exclamation mr-1"></i> Possível Planilha Consolidada Detectada</div>
+                                            <div class="text-[11px]">Foi encontrada a coluna numérica <b>"${esc(app.utils.fixEncoding(colQtdConsolidada))}"</b> (soma total = <b>${somaColQtdGlobal}</b>), mas a aba possui apenas <b>${jsonData.length} linha(s)</b>. O Controle de Monitorias conta <b>1 linha = 1 monitoria individual</b> (base analítica).</div>
+                                        </div>
+                                    ` : ''}
+
+                                    <div class="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 tabular-nums">
+                                        <div class="font-black uppercase text-[10px] text-amber-800 dark:text-amber-300 mb-1"><i class="fa-regular fa-calendar mr-1"></i> Distribuição das Datas Encontradas vs Mês ${esc(app.currentMonth)}</div>
+                                        <div class="flex flex-wrap gap-1.5 mb-1.5">
+                                            ${Object.entries(monthCounts).map(([m, q]) => `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold border ${m === app.currentMonth || m.startsWith('Sem data') ? 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-red-100 text-red-700 border-red-300 dark:bg-red-950/50 dark:text-red-300'}">${esc(m)}: ${q}</span>`).join('')}
+                                        </div>
+                                        ${dateSamples.length > 0 ? `<div class="text-[10px] text-slate-600 dark:text-slate-400"><b>Amostra de datas:</b> ${dateSamples.map(d => esc(d)).join(' | ')}</div>` : ''}
+                                    </div>
+
+                                    <div class="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                                        <div class="px-3 py-2 bg-slate-100 dark:bg-slate-800 font-black uppercase text-[10px] text-slate-600 dark:text-slate-300 flex justify-between items-center">
+                                            <span>Contagem por Avaliador / Monitor no Arquivo (${monitorStatsList.length})</span>
+                                            <span>Portal usa "Aceitas no Mês"</span>
+                                        </div>
+                                        <div class="max-h-52 overflow-y-auto custom-scrollbar">
+                                            <table class="w-full text-left text-[11px] tabular-nums">
+                                                <thead class="bg-slate-50 dark:bg-slate-900 text-[10px] uppercase text-slate-500 sticky top-0">
+                                                    <tr>
+                                                        <th class="p-2">Nome na Planilha</th>
+                                                        <th class="p-2">Vínculo / Motivo</th>
+                                                        <th class="p-2 text-center">No Arquivo</th>
+                                                        <th class="p-2 text-center">No Mês (${esc(app.currentMonth)})</th>
+                                                        <th class="p-2 text-center">Outro Mês</th>
+                                                        ${colQtdConsolidada ? '<th class="p-2 text-center">Soma Col. Qtd</th>' : ''}
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                                    ${monitorStatsList.map(m => {
+                                                        const statusTag = m.statusTipo === 'pareado'
+                                                            ? `<span class="text-emerald-600 dark:text-emerald-400 font-bold">${esc(m.destinoLabel)}</span>`
+                                                            : (m.statusTipo === 'operador_bloqueado'
+                                                                ? `<span class="text-rose-600 font-black"><i class="fa-solid fa-ban mr-1"></i>Bloqueado (Operador): ${esc(m.destinoLabel)}</span>`
+                                                                : `<span class="text-amber-600 font-bold"><i class="fa-solid fa-link-slash mr-1"></i>Sem vínculo (${esc(m.destinoLabel)})</span>`);
+                                                        return `
+                                                            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                                                                <td class="p-2 font-bold text-slate-800 dark:text-slate-100">${esc(m.rawName)}</td>
+                                                                <td class="p-2">${statusTag}</td>
+                                                                <td class="p-2 text-center font-bold">${m.totalNoArquivo}</td>
+                                                                <td class="p-2 text-center font-black ${m.aceitasNoMes > 0 ? 'text-blue-600 dark:text-blue-400' : 'text-red-500'}">${m.aceitasNoMes}</td>
+                                                                <td class="p-2 text-center ${m.ignoradasOutroMes > 0 ? 'text-red-500 font-bold' : 'text-slate-400'}">${m.ignoradasOutroMes}</td>
+                                                                ${colQtdConsolidada ? `<td class="p-2 text-center font-bold text-purple-600">${m.somaQtdCol}</td>` : ''}
+                                                            </tr>
+                                                        `;
+                                                    }).join('')}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+
+                                    <div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-1">
                                         <div class="font-black uppercase text-[10px] text-slate-400 mb-1">Mapeamento de Colunas Obrigatórias e Opcionais</div>
                                         <div>• <b>Monitor / Avaliador (Obrigatório):</b> ${badge(colMonitor)}</div>
                                         <div>• <b>Nota / Resultado:</b> ${badge(colNota)}</div>
@@ -48630,23 +49253,24 @@ storage: {
                                         <div>• <b>Assunto:</b> ${badge(colAssunto)}</div>
                                     </div>
 
-                                    ${naoPareadasSet.size > 0 ? `
-                                        <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
-                                            <div class="font-black text-amber-700 dark:text-amber-400 mb-1"><i class="fa-solid fa-triangle-exclamation"></i> ${naoPareadasSet.size} Nome(s) de Monitor sem vínculo na Equipe:</div>
-                                            <div class="max-h-24 overflow-y-auto text-[11px] text-amber-800 dark:text-amber-300 tabular-nums">${Array.from(naoPareadasSet).join(' | ')}</div>
+                                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                                        <div class="font-black uppercase text-[10px] text-slate-500 mb-1.5">Amostra das 3 Primeiras Linhas Lidas</div>
+                                        <div class="space-y-1 text-[10px] text-slate-700 dark:text-slate-300 tabular-nums">
+                                            ${sampleRows.map(sr => `<div><b>L${sr.linha}:</b> Mon=${esc(sr.monitor)} | Op=${esc(sr.operador)} | Nota=${esc(sr.nota)} | Data=${esc(sr.data)} | Setor=${esc(sr.operacao)}</div>`).join('')}
                                         </div>
-                                    ` : ''}
+                                    </div>
 
                                     <div>
                                         <div class="font-black uppercase text-[10px] text-slate-400 mb-1">Todas as Colunas Encontradas no Cabeçalho (${headers.length}):</div>
-                                        <div class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 tabular-nums text-[10px] max-h-28 overflow-y-auto text-slate-700 dark:text-slate-300">
-                                            ${headers.map(h => `<span class="inline-block bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 rounded m-0.5">${app.utils.fixEncoding(h)}</span>`).join('')}
+                                        <div class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 tabular-nums text-[10px] max-h-24 overflow-y-auto text-slate-700 dark:text-slate-300">
+                                            ${headers.map(h => `<span class="inline-block bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 rounded m-0.5">${esc(app.utils.fixEncoding(h))}</span>`).join('')}
                                         </div>
                                     </div>
                                 </div>
                             `;
                             document.getElementById('modal-actions').innerHTML = `
-                                <button onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-white rounded-xl font-bold text-sm">Fechar</button>
+                                <button type="button" onclick="if(window.__lastDebugMonitoriaText && navigator.clipboard){ navigator.clipboard.writeText(window.__lastDebugMonitoriaText).then(()=>app.ui.showToast?.('Diagnóstico copiado!','success')); }" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-sm flex items-center gap-1.5 cursor-pointer"><i class="fa-regular fa-copy"></i> Copiar Diagnóstico</button>
+                                <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-white rounded-xl font-bold text-sm cursor-pointer">Fechar</button>
                             `;
                             document.getElementById('global-modal').classList.remove('hidden');
                         } catch (err) {
@@ -48701,9 +49325,10 @@ storage: {
             
                     // Constrói o Radar de Nomes
                     let diagHtml = '';
+                    const elegiveisAlias = (app.users || []).filter(u => u && !(typeof app.isUserOperador === 'function' && app.isUserOperador(u)));
                     if(unmatched.size > 0) {
                         const userOptions = '<option value="">Atribuir a...</option>' + 
-                            app.users.map(u => `<option value="${u.matricula}">${u.nome}</option>`).join('');
+                            elegiveisAlias.map(u => `<option value="${u.matricula}">${u.nome}</option>`).join('');
             
                         diagHtml = `
                             <div class="mb-6 bg-orange-50 dark:bg-orange-900/20 p-4 rounded-xl border border-orange-200 dark:border-orange-800">
@@ -48734,7 +49359,7 @@ storage: {
                     // Popular Modal Manual
                     const sel = document.getElementById('alias-correct-user');
                     if(sel) {
-                        sel.innerHTML = '<option value="">Selecione o colaborador correto...</option>' + app.users.map(u => `<option value="${u.matricula}">${u.nome}</option>`).join('');
+                        sel.innerHTML = '<option value="">Selecione o colaborador correto...</option>' + elegiveisAlias.map(u => `<option value="${u.matricula}">${u.nome}</option>`).join('');
                     }
                     this.renderAliasList();
                     modal.classList.remove('hidden');
@@ -49535,8 +50160,7 @@ storage: {
                     const reader = new FileReader();
                     reader.onload = (e) => {
                         try {
-                            const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', raw: true });
+                            const workbook = this._readMonitoriaWorkbook(e.target.result, file.name);
                             const firstSheet = workbook.SheetNames[0];
                             const rows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: "" });
 
@@ -52037,7 +52661,8 @@ storage: {
                                         </div>
                                         <div class="flex-1 min-w-0 flex flex-col justify-center">
                                             <div class="text-[9px] font-black uppercase text-teal-600 mb-0.5">${esc(dtLabel)} | ${esc(act.codigoOpe || '-')}</div>
-                                            <div class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate leading-tight mb-1" title="${esc(act.objetivo || '')}">${esc(act.objetivo || 'Ação Presencial')}</div>
+                                            <div class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate leading-tight mb-1" title="${esc(act.titulo || act.objetivo || '')}">${esc(act.titulo || act.objetivo || 'Ação Presencial')}</div>
+                                            ${act.titulo && act.objetivo && act.titulo !== act.objetivo ? `<div class="text-[10px] text-slate-500 truncate mb-0.5">${esc(act.objetivo)}</div>` : ''}
                                             <div class="text-[10px] text-slate-500 truncate"><i class="fa-solid fa-user text-slate-400"></i> ${esc(act.nome || '-')}</div>
                                         </div>
                                     </div>
@@ -52224,16 +52849,37 @@ storage: {
                                     page-break-after: avoid !important;
                                     break-after: avoid !important;
                                 }
-                                .pdf-clean-mode div[class*="grid-cols-"]:not(:has(table)):not(:has(details)),
-                                .pdf-clean-mode .glass-card,
-                                .pdf-clean-mode .rounded-2xl,
-                                .pdf-clean-mode .rounded-3xl,
+                                .pdf-clean-mode div[class*="grid-cols-"]:not(:has(table)):not(:has(details)):not(.analise-fotos-pdf-mosaic),
+                                .pdf-clean-mode .glass-card:not(.analise-acoes-card),
+                                .pdf-clean-mode .rounded-2xl:not(.analise-acoes-card),
+                                .pdf-clean-mode .rounded-3xl:not(.analise-acoes-card),
                                 .pdf-clean-mode details,
                                 .pdf-clean-mode table tr,
                                 .pdf-clean-mode img.pdf-canvas-snap {
                                     box-shadow: none !important;
                                     page-break-inside: avoid !important;
                                     break-inside: avoid !important;
+                                }
+                                .pdf-clean-mode .analise-acoes-card {
+                                    overflow: visible !important;
+                                    box-shadow: none !important;
+                                    page-break-inside: auto !important;
+                                    break-inside: auto !important;
+                                }
+                                .pdf-clean-mode .analise-fotos-screen-only {
+                                    display: none !important;
+                                }
+                                .pdf-clean-mode .analise-fotos-pdf-mosaic {
+                                    display: grid !important;
+                                    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+                                    gap: 12px !important;
+                                    width: 100% !important;
+                                    overflow: visible !important;
+                                }
+                                .pdf-clean-mode .analise-fotos-pdf-tile {
+                                    page-break-inside: avoid !important;
+                                    break-inside: avoid !important;
+                                    box-shadow: none !important;
                                 }
                                 .pdf-clean-mode canvas {
                                     max-width: 100% !important;
@@ -55002,9 +55648,9 @@ storage: {
                     const reader = new FileReader();
                     reader.onload = (e) => {
                         try {
-                            const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', raw: true });
+                            const workbook = this._readMonitoriaWorkbook(e.target.result, file.name);
                             const firstSheet = workbook.SheetNames[0];
+                            const worksheet = workbook.Sheets[firstSheet];
                             const jsonData = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
                             
                             if (jsonData.length === 0) return app.ui.showAlert("Aviso", "A planilha está vazia.", "error");
@@ -72873,7 +73519,7 @@ app.pdcaTeste = {
                     });
                 }
                 if (si < sources.length - 1) {
-                    await new Promise(r => setTimeout(r, 0));
+                    await new Promise(r => setTimeout(r, 16));
                 }
             }
 
@@ -73260,7 +73906,7 @@ app.pdcaTeste = {
     _renderArrowDivider() {
         return `
             <div class="hidden lg:flex items-center justify-center select-none pointer-events-none">
-                <div class="w-8 h-8 rounded-full bg-white/70 dark:bg-slate-800/70 backdrop-blur-md border border-white/80 dark:border-white/10 shadow-sm flex items-center justify-center text-slate-400 dark:text-slate-500">
+                <div class="w-8 h-8 rounded-full bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-white/10 shadow-sm flex items-center justify-center text-slate-400 dark:text-slate-500">
                     <i class="fa-solid fa-arrow-right text-xs"></i>
                 </div>
             </div>
@@ -73625,8 +74271,8 @@ app.pdcaTeste = {
         const m = this.modalState;
         const opsList = this._getOperacoesExistentes();
         return `
-            <div class="fixed inset-0 z-[120] bg-slate-950/55 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 overflow-y-auto" onmousedown="this._mdTarget=event.target" onclick="if(event.target===this && this._mdTarget===this && !event.ctrlKey && !event.shiftKey) app.pdcaTeste.closeModal()">
-                <form onsubmit="app.pdcaTeste.salvarModal(event)" class="w-full max-w-3xl rounded-[28px] bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl border border-white/90 dark:border-white/15 shadow-2xl p-6 sm:p-8 space-y-5 my-auto">
+            <div class="fixed inset-0 z-[120] bg-slate-950/65 flex items-center justify-center p-4 sm:p-6 overflow-y-auto" onmousedown="this._mdTarget=event.target" onclick="if(event.target===this && this._mdTarget===this && !event.ctrlKey && !event.shiftKey) app.pdcaTeste.closeModal()">
+                <form onsubmit="app.pdcaTeste.salvarModal(event)" class="w-full max-w-3xl rounded-[28px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 shadow-2xl p-6 sm:p-8 space-y-5 my-auto">
                     <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/10">
                         <div class="flex items-center gap-3.5">
                             <div class="w-11 h-11 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center shadow-md shrink-0">
@@ -73797,15 +74443,9 @@ app.pdcaTeste = {
             : (this._lastCloudSyncLabel ? `Nuvem • ${this._lastCloudSyncLabel}` : 'Nuvem ativa');
 
         container.innerHTML = `
-            <div class="relative w-full max-w-[1680px] mx-auto pb-8 animate-fade-in">
-                <!-- Halo suave de fundo para efeito Glassmorphism -->
-                <div class="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-                    <div class="absolute -top-24 left-1/4 w-96 h-96 rounded-full bg-blue-400/15 dark:bg-blue-600/10 blur-3xl"></div>
-                    <div class="absolute top-32 right-1/4 w-96 h-96 rounded-full bg-emerald-400/15 dark:bg-emerald-600/10 blur-3xl"></div>
-                </div>
-
+            <div class="relative w-full max-w-[1680px] mx-auto pb-8">
                 <!-- HEADER ULTRA CLEAN & NEUTRO -->
-                <div class="relative z-30 rounded-[24px] bg-white/80 dark:bg-slate-900/75 backdrop-blur-2xl border border-slate-200/80 dark:border-white/10 shadow-[0_10px_30px_-14px_rgba(15,23,42,0.1)] p-4 mb-5">
+                <div class="relative z-30 rounded-[24px] bg-white/95 dark:bg-slate-900/95 border border-slate-200/80 dark:border-white/10 shadow-[0_10px_30px_-14px_rgba(15,23,42,0.1)] p-4 mb-5">
                     <!-- Linha 1: Título + Ponte Neutra + Controles Alinhados -->
                     <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
                         <div class="flex items-center gap-3 min-w-0">
@@ -73848,7 +74488,7 @@ app.pdcaTeste = {
                                 </button>
 
                                 ${this.sourceDropdownOpen ? `
-                                    <div class="absolute right-0 mt-2 w-[340px] sm:w-[420px] rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl border border-slate-200/80 dark:border-white/15 shadow-2xl p-3 z-[100]">
+                                    <div class="absolute right-0 mt-2 w-[340px] sm:w-[420px] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-white/15 shadow-2xl p-3 z-[100]">
                                         <div class="relative mb-2.5">
                                             <i class="fa-solid fa-magnifying-glass text-xs text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
                                             <input id="pdca-source-search" type="text" value="${esc(this.sourceSearch)}" oninput="app.pdcaTeste.filterSourceList(this.value)" placeholder="Buscar por setor, mês/nome, criador ou data..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-slate-400">
@@ -73988,7 +74628,7 @@ app.pdcaTeste = {
                     ${this._stages.map((st, idx) => {
                         const cards = byStage[st.key];
                         const colHtml = `
-                            <div class="min-w-0 rounded-[24px] bg-gradient-to-b ${st.softBg} bg-white/45 dark:bg-slate-900/45 backdrop-blur-xl border ${st.border} p-3 min-h-[420px] flex flex-col">
+                            <div class="min-w-0 rounded-[24px] bg-gradient-to-b ${st.softBg} bg-white/90 dark:bg-slate-900/90 border ${st.border} p-3 min-h-[420px] flex flex-col">
                                 <!-- Topo da Coluna -->
                                 <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-white/60 dark:border-white/10">
                                     <div class="flex items-center gap-2.5">
@@ -74018,12 +74658,12 @@ app.pdcaTeste = {
                                                 </div>
                                             `;
                                         }
-                                        const limit = (this._stageLimits && this._stageLimits[st.key]) ? this._stageLimits[st.key] : 50;
+                                        const limit = (this._stageLimits && this._stageLimits[st.key]) ? this._stageLimits[st.key] : 20;
                                         const visibleCards = cards.slice(0, limit);
                                         const rest = cards.length - visibleCards.length;
                                         return visibleCards.map(c => this._renderCard(c, st.key, pdcaRenderCtx)).join('') + (rest > 0 ? `
-                                            <button type="button" onclick="app.pdcaTeste._stageLimits['${st.key}']=(app.pdcaTeste._stageLimits['${st.key}']||50)+50; app.pdcaTeste.renderView()" class="w-full py-2.5 px-3 rounded-xl bg-white/90 hover:bg-white dark:bg-slate-800/80 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-white/10 text-xs font-black text-slate-700 dark:text-slate-200 shadow-xs transition-all cursor-pointer">
-                                                Mostrar mais (+${Math.min(50, rest)} de ${rest} restantes)
+                                            <button type="button" onclick="app.pdcaTeste._stageLimits['${st.key}']=(app.pdcaTeste._stageLimits['${st.key}']||20)+30; app.pdcaTeste.renderView()" class="w-full py-2.5 px-3 rounded-xl bg-white/90 hover:bg-white dark:bg-slate-800/80 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-white/10 text-xs font-black text-slate-700 dark:text-slate-200 shadow-xs transition-all cursor-pointer">
+                                                Mostrar mais (+${Math.min(30, rest)} de ${rest} restantes)
                                             </button>
                                         ` : '');
                                     })()}
