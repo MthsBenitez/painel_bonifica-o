@@ -374,10 +374,20 @@ const app = {
                 // só divide headcount entre membros da MESMA frente (Qualidade com Qualidade; Treinamento com Treinamento).
                 const mapaQualPorOp = {};
                 const mapaTreinPorOp = {};
+                const uniqueUsersMap = new Map();
                 (this.users || []).forEach(u => {
                     if (!u || this.isUserOperador(u)) return;
+                    const mKey = String(u.matricula || '').trim().toUpperCase();
+                    if (!mKey) return;
+                    const prev = uniqueUsersMap.get(mKey);
+                    if (!prev || Number(u.operacoesUpdatedAt || 0) >= Number(prev.operacoesUpdatedAt || 0)) {
+                        uniqueUsersMap.set(mKey, u);
+                    }
+                });
+                uniqueUsersMap.forEach(u => {
                     const seenOps = new Set();
-                    (Array.isArray(u.operacoes) ? u.operacoes : []).forEach(op => {
+                    const opsRaw = Array.isArray(u.operacoes) ? u.operacoes : Object.values(u.operacoes || {});
+                    opsRaw.forEach(op => {
                         const k = normOp(op);
                         if (!k || seenOps.has(k)) return;
                         seenOps.add(k);
@@ -694,6 +704,7 @@ storage: {
                 syncCloudFromServer(silent = true) {
                     if (window.__TEST_MODE__ || this._syncingCloudNow || this._userSaveInFlight) return Promise.resolve();
                     this._syncingCloudNow = true;
+                    const syncStartedTs = Date.now();
                     const syncKeys = ['config', 'users', 'operacoes', 'notifications', 'diario_bordo', 'turmas_treinamento', 'harmonyDeploy', 'harmonyChecklist', 'apresentacoes'];
                     return Promise.all(
                         syncKeys.map(k =>
@@ -706,8 +717,10 @@ storage: {
                     ).then(results => {
                         const out = {};
                         const loaded = [];
+                        const skipStaleUsers = (this._userSaveInFlight > 0) || (Number(this._lastUserSaveCompletedTs || 0) >= syncStartedTs);
                         results.forEach(r => {
                             if (r.ok) {
+                                if (r.key === 'users' && skipStaleUsers) return;
                                 out[r.key] = r.val;
                                 loaded.push(r.key);
                             }
@@ -823,7 +836,19 @@ storage: {
                             const prevUsersByMat = new Map();
                             (app.users || []).forEach(pu => {
                                 const pk = this._normalizeMat(pu && pu.matricula);
-                                if (pk && !prevUsersByMat.has(pk)) prevUsersByMat.set(pk, pu);
+                                if (!pk) return;
+                                const prev = prevUsersByMat.get(pk);
+                                if (!prev) {
+                                    prevUsersByMat.set(pk, pu);
+                                } else {
+                                    const curOpsTs = Number(pu.operacoesUpdatedAt || 0);
+                                    const prevOpsTs = Number(prev.operacoesUpdatedAt || 0);
+                                    const curHasOps = Array.isArray(pu.operacoes) && pu.operacoes.length > 0 ? 1 : 0;
+                                    const prevHasOps = Array.isArray(prev.operacoes) && prev.operacoes.length > 0 ? 1 : 0;
+                                    if (curOpsTs > prevOpsTs || (curOpsTs === prevOpsTs && curHasOps > prevHasOps)) {
+                                        prevUsersByMat.set(pk, pu);
+                                    }
+                                }
                             });
                             this._userKeyMap = new Map();
                             if (!this._plaintextPwdMats) this._plaintextPwdMats = new Set();
@@ -1701,10 +1726,13 @@ storage: {
                             const prevPers = isPersonalizedRecord(prevBest.user) ? 1 : 0;
                             const curTs = Number(item.user.pwdUpdatedAt || 0);
                             const prevTs = Number(prevBest.user.pwdUpdatedAt || 0);
+                            const curOpsTs = Number(item.user.operacoesUpdatedAt || 0);
+                            const prevOpsTs = Number(prevBest.user.operacoesUpdatedAt || 0);
                             const curBetter = (curRoleTs > prevRoleTs)
                                 || (curRoleTs === prevRoleTs && curProm > prevProm)
                                 || (curRoleTs === prevRoleTs && curProm === prevProm && curPers > prevPers)
-                                || (curRoleTs === prevRoleTs && curProm === prevProm && curPers === prevPers && curTs > prevTs);
+                                || (curRoleTs === prevRoleTs && curProm === prevProm && curPers === prevPers && curOpsTs > prevOpsTs)
+                                || (curRoleTs === prevRoleTs && curProm === prevProm && curPers === prevPers && curOpsTs === prevOpsTs && curTs > prevTs);
                             if (curBetter) {
                                 bestEntryByMat.set(mKey, item);
                                 keyByMat.set(mKey, item.key);
@@ -1929,6 +1957,10 @@ storage: {
                     if (!mKey || !fieldsObj || typeof fieldsObj !== 'object') return Promise.resolve();
 
                     const payload = Object.assign({}, fieldsObj);
+                    if (payload.operacoes !== undefined) {
+                        payload.operacoes = (Array.isArray(payload.operacoes) ? payload.operacoes : Object.values(payload.operacoes || {})).filter(Boolean);
+                        if (payload.operacoesUpdatedAt === undefined) payload.operacoesUpdatedAt = Date.now();
+                    }
                     if (payload.senha && app.utils && typeof app.utils.encryptPassword === 'function') {
                         payload.senha = app.utils.encryptPassword(payload.senha);
                         if (payload.pwdUpdatedAt === undefined) payload.pwdUpdatedAt = Date.now();
@@ -1992,13 +2024,13 @@ storage: {
 
                                 // Se houver registros duplicados da mesma matricula, sincroniza perfil/operacoes/GTD em TODOS no Firebase
                                 const targetKeys = (isProfileSyncPayload || payload.gtdData !== undefined) && matchingKeys.length > 1 ? matchingKeys : [remoteKey];
-                                const multiPatch = {};
-                                targetKeys.forEach(rk => {
-                                    Object.keys(payload).forEach(pk => {
-                                        multiPatch[`${rk}/${pk}`] = payload[pk];
-                                    });
+                                const cleanPatch = {};
+                                Object.keys(payload).forEach(pk => {
+                                    if (payload[pk] !== undefined) cleanPatch[pk] = payload[pk];
                                 });
-                                return this._writeFirebaseNodeFast('sistema_bonificacao/users', multiPatch, 'PATCH', 20000);
+                                return Promise.all(
+                                    targetKeys.map(rk => this._writeFirebaseNodeFast(`sistema_bonificacao/users/${rk}`, cleanPatch, 'PATCH', 20000))
+                                );
                             } else if (idx > -1) {
                                 const newKey = this._nextNumericUserKey(val);
                                 primaryRemoteKey = newKey;
@@ -2007,6 +2039,35 @@ storage: {
                                 return this._writeFirebaseNodeFast('sistema_bonificacao/users/' + newKey, app.users[idx], 'PUT', 20000);
                             } else {
                                 return Promise.reject(new Error("Usuário não localizado no servidor para atualização."));
+                            }
+                        }).then(() => {
+                            if (opts && opts.verifyOperacoesReadback && primaryRemoteKey !== null && payload.operacoes !== undefined) {
+                                const normArr = (arr) => (Array.isArray(arr) ? arr : (arr && typeof arr === 'object' ? Object.values(arr) : []))
+                                    .map(v => String(v || '').trim().toUpperCase())
+                                    .filter(Boolean)
+                                    .sort();
+                                const expectedArr = normArr(payload.operacoes);
+                                const verifyOnce = () => this._fbRestRequest(`sistema_bonificacao/users/${primaryRemoteKey}`, 'GET', undefined, 12000).then(saved => {
+                                    const remoteOps = normArr(saved && saved.operacoes);
+                                    const matchLen = remoteOps.length === expectedArr.length;
+                                    const matchAll = matchLen && expectedArr.every((v, i) => remoteOps[i] === v);
+                                    return { ok: !!saved && matchAll, saved };
+                                });
+                                return verifyOnce().then(check => {
+                                    if (check.ok) return;
+                                    // Regrava via REST direto no nó do usuário se houve falha ou latência na gravação
+                                    const writeOpsP = expectedArr.length > 0
+                                        ? this._fbRestRequest(`sistema_bonificacao/users/${primaryRemoteKey}/operacoes`, 'PUT', payload.operacoes, 15000)
+                                        : this._fbRestRequest(`sistema_bonificacao/users/${primaryRemoteKey}/operacoes`, 'DELETE', undefined, 15000);
+                                    return Promise.all([
+                                        writeOpsP,
+                                        this._fbRestRequest(`sistema_bonificacao/users/${primaryRemoteKey}/operacoesUpdatedAt`, 'PUT', payload.operacoesUpdatedAt || Date.now(), 15000)
+                                    ]).then(() => verifyOnce()).then(check2 => {
+                                        if (!check2.ok) {
+                                            return Promise.reject(new Error("Confirmacao de gravacao das operacoes no servidor falhou."));
+                                        }
+                                    });
+                                });
                             }
                         }).then(() => {
                             if (opts && opts.verifyPwdReadback && primaryRemoteKey !== null) {
@@ -2029,6 +2090,7 @@ storage: {
                                 }
                             } catch(e) {}
                         }).finally(() => {
+                            this._lastUserSaveCompletedTs = Date.now();
                             this._userSaveInFlight = Math.max(0, (this._userSaveInFlight || 1) - 1);
                         });
                     });
@@ -2136,32 +2198,29 @@ storage: {
                         try {
                             if (typeof localforage !== 'undefined') {
                                 const cached = await localforage.getItem('soft_actions_hd');
-                                const cachedTs = await localforage.getItem('soft_actions_hd_ts');
                                 if (cached && typeof cached === 'object' && Object.keys(cached).length > 0) {
                                     app.actionsList = { ...cached, ...(app.actionsList || {}) };
-                                    // Se o cache local de fotos tem menos de 15 minutos, evita baixar novamente
-                                    if (cachedTs && (Date.now() - cachedTs < 900000)) {
-                                        app._actionsLoadedFromCloud = true;
-                                        return app.actionsList;
-                                    }
                                 }
                             }
-                            if (typeof firebase !== 'undefined' && firebase.database) {
-                                console.log("Carregando galeria de ações sob demanda (.once)...");
-                                const onceWithTimeout = Promise.race([
-                                    firebase.database().ref('sistema_bonificacao/actions').once('value').then(s => s.val()),
-                                    new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout ações Firebase')), 18000))
-                                ]);
-                                const actVal = await onceWithTimeout;
-                                if (actVal && typeof actVal === 'object') {
-                                    app.actionsList = { ...(app.actionsList || {}), ...actVal };
-                                    if (typeof localforage !== 'undefined') {
-                                        localforage.setItem('soft_actions_hd', app.actionsList).catch(() => {});
-                                        localforage.setItem('soft_actions_hd_ts', Date.now()).catch(() => {});
-                                    }
+                            const res = await this._fetchFirebaseNodeFast('sistema_bonificacao/actions', 500, 22000);
+                            if (res && res.ok && res.val && typeof res.val === 'object') {
+                                const prevMem = app.actionsList || {};
+                                const merged = { ...prevMem, ...res.val };
+                                // Preserva acoes recem-enviadas nesta sessao caso o GET tenha partido antes do PUT terminar
+                                if (app._recentSubmittedActionIds && app._recentSubmittedActionIds.size > 0) {
+                                    app._recentSubmittedActionIds.forEach(rid => {
+                                        if (prevMem[rid] && (!res.val[rid] || Number(prevMem[rid].timestamp || 0) >= Number(res.val[rid].timestamp || 0))) {
+                                            merged[rid] = prevMem[rid];
+                                        }
+                                    });
                                 }
-                                app._actionsLoadedFromCloud = true;
+                                app.actionsList = merged;
+                                if (typeof localforage !== 'undefined') {
+                                    localforage.setItem('soft_actions_hd', app.actionsList).catch(() => {});
+                                    localforage.setItem('soft_actions_hd_ts', Date.now()).catch(() => {});
+                                }
                             }
+                            app._actionsLoadedFromCloud = true;
                         } catch (e) {
                             console.warn("Aviso ao carregar ações sob demanda:", e);
                         } finally {
@@ -2706,7 +2765,7 @@ storage: {
                 if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste') {
                     return this.isAdmin || tipo === 'Dev';
                 }
-                if (tabId === 'pdca_teste') {
+                if (tabId === 'pdca_teste' || tabId === 'demandas_gestores') {
                     return this.isAdmin || ['Dev', 'Gestor', 'Gerente'].includes(String(tipo || '').trim());
                 }
                 if (tabId === 'faltas_integracao') {
@@ -4088,7 +4147,7 @@ storage: {
                     }
                 },
 
-                sendTaskReminders({ recipients, text, details = '', triad = '', dueDate = '', alsoAddGtd = true }) {
+                sendTaskReminders({ recipients, text, details = '', triad = '', dueDate = '', alsoAddGtd = true, linkedDemandId = '' }) {
                     if (!Array.isArray(recipients) || recipients.length === 0 || !String(text || '').trim()) {
                         return Promise.reject(new Error('Selecione ao menos um colaborador e informe a tarefa.'));
                     }
@@ -4130,7 +4189,8 @@ storage: {
                             triad: triad || '',
                             dueDate: dueDate || '',
                             assignedBy: fromName,
-                            assignedByMat: fromMat
+                            assignedByMat: fromMat,
+                            linkedDemandId: linkedDemandId || ''
                         }));
                     }
                     return Promise.all(writes);
@@ -4485,6 +4545,7 @@ storage: {
                     app.storage.commitMultiPathWithUsersResults(updates, touchedUsers, { onlyGoals: ['g4'], monthKey: actMonth }).then(() => {
                         delete app.actionsList[id]; // Limpa da memória local da tela
                         try { localStorage.setItem('soft_actions_backup', JSON.stringify(app.actionsList || {})); } catch (e) {}
+                        try { if (typeof localforage !== 'undefined') { localforage.setItem('soft_actions_hd', app.actionsList || {}); localforage.setItem('soft_actions_hd_ts', Date.now()); } } catch (e) {}
                         app.ui.renderTab(app.currentTab, true); // Mantém a pessoa na aba em que ela estava (seja ADM ou Usuário)
                         app.ui.showAlert("Ação Excluída", "O registro foi apagado permanentemente.", "success");
                     }).catch(err => {
@@ -4623,6 +4684,7 @@ storage: {
                     // Envio blindado atualizando apenas g4 sem sobrescrever outros indicadores
                     app.storage.commitMultiPathWithUsersResults(updates, touchedUsers, { onlyGoals: ['g4'], monthKey: actMonth }).then(() => {
                         try { localStorage.setItem('soft_actions_backup', JSON.stringify(app.actionsList || {})); } catch (e) {}
+                        try { if (typeof localforage !== 'undefined') { localforage.setItem('soft_actions_hd', app.actionsList || {}); localforage.setItem('soft_actions_hd_ts', Date.now()); } } catch (e) {}
                         document.getElementById('global-modal').classList.add('hidden');
                         
                         const notifMessage = `A ação <strong>${act.objetivo}</strong> foi devolvida.<br><br><strong>Motivo:</strong> ${reason}<br><br><button onclick="app.ui.renderTab('registrar_acao', true); setTimeout(()=>app.actions.editAction('${id}'), 500)" class="bg-red-100 text-red-700 px-3 py-2 rounded-xl text-[10px] font-black mt-2 shadow-sm hover:bg-red-200 transition-colors w-full uppercase tracking-widest"><i class="fa-solid fa-pen mr-1"></i> Corrigir Ação Agora</button>`;
@@ -4634,30 +4696,43 @@ storage: {
                 },
                 compressImageAsync(file) {
                     return new Promise((resolve) => {
-                        const reader = new FileReader();
-                        reader.readAsDataURL(file);
-                        reader.onload = event => {
-                            if (!file.type.startsWith('image/')) {
-                                resolve(event.target.result);
-                                return;
-                            }
-                            const img = new Image();
-                            img.src = event.target.result;
-                            img.onload = () => {
-                                const canvas = document.createElement('canvas');
-                                const MAX_WIDTH = 1200; const MAX_HEIGHT = 1200;
-                                let width = img.width; let height = img.height;
-                                if (width > height) { if (width > MAX_WIDTH) { height *= MAX_WIDTH / width; width = MAX_WIDTH; } } 
-                                else { if (height > MAX_HEIGHT) { width *= MAX_HEIGHT / height; height = MAX_HEIGHT; } }
-                                canvas.width = Math.round(width); canvas.height = Math.round(height);
-                                const ctx = canvas.getContext('2d');
-                                ctx.imageSmoothingEnabled = true;
-                                ctx.imageSmoothingQuality = 'high';
-                                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                                resolve(canvas.toDataURL('image/jpeg', 0.72));
+                        try {
+                            const reader = new FileReader();
+                            reader.onerror = () => resolve(null);
+                            reader.onabort = () => resolve(null);
+                            reader.onload = event => {
+                                const res = event && event.target ? event.target.result : null;
+                                if (!res) return resolve(null);
+                                if (!file.type || !file.type.startsWith('image/')) {
+                                    resolve(res);
+                                    return;
+                                }
+                                const img = new Image();
+                                img.onload = () => {
+                                    try {
+                                        const canvas = document.createElement('canvas');
+                                        const MAX_WIDTH = 1000; const MAX_HEIGHT = 1000;
+                                        let width = img.width; let height = img.height;
+                                        if (width > height) { if (width > MAX_WIDTH) { height *= MAX_WIDTH / width; width = MAX_WIDTH; } }
+                                        else { if (height > MAX_HEIGHT) { width *= MAX_HEIGHT / height; height = MAX_HEIGHT; } }
+                                        canvas.width = Math.max(1, Math.round(width));
+                                        canvas.height = Math.max(1, Math.round(height));
+                                        const ctx = canvas.getContext('2d');
+                                        ctx.imageSmoothingEnabled = true;
+                                        ctx.imageSmoothingQuality = 'high';
+                                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                                        resolve(canvas.toDataURL('image/jpeg', 0.68));
+                                    } catch (errCanvas) {
+                                        resolve(res);
+                                    }
+                                };
+                                img.onerror = () => resolve(res);
+                                img.src = res;
                             };
-                            img.onerror = () => resolve(event.target.result);
-                        };
+                            reader.readAsDataURL(file);
+                        } catch (e) {
+                            resolve(null);
+                        }
                     });
                 },
                 compressAvatarAsync(file) {
@@ -4766,109 +4841,131 @@ storage: {
                         payload.brindes = bQtdSola > 0 ? bQtdSola.toString() : "0";
                     }
 
-                    // PREVENÇÃO DE DUPLICIDADE: Se o usuário está editando e re-enviando
-                    if (existingAct && existingAct.status === 'aprovado') {
-                        const existingActMonth = (app.calc && typeof app.calc.getActionMonthKey === 'function')
-                            ? app.calc.getActionMonthKey(existingAct)
-                            : (existingAct.month || '');
-                        const userIdx = app.users.findIndex(x => String(x.matricula).trim() === String(app.currentUser.matricula).trim());
-                        if(userIdx > -1 && existingActMonth && app.users[userIdx].results && app.users[userIdx].results[existingActMonth] && app.users[userIdx].results[existingActMonth]['g4']) {
-                            let currentVal = parseInt(app.users[userIdx].results[existingActMonth]['g4'].val) || 0;
-                            app.users[userIdx].results[existingActMonth]['g4'].val = Math.max(0, currentVal - 1).toString();
-                            if(app.currentUser && String(app.currentUser.matricula).trim() === String(app.users[userIdx].matricula).trim()) app.currentUser = app.users[userIdx];
-                            app.storage.saveUsers();
-                        }
-                    }
-                    
-                    if(this.tempFiles.length === 0 && (!existingAct || (!existingAct.photos && !existingAct.photo))) {
-                        return app.ui.showAlert("Aviso", "Você precisa anexar pelo menos uma evidência visual.", "error");
-                    }
-                    
-                    if(existingAct && this.tempFiles.length === 0) {
-                        payload.photos = (existingAct.photos || (existingAct.photo ? [existingAct.photo] : [])).filter(Boolean);
-                    }
-
-                    btn.disabled = true;
-                    btn.classList.add('is-flying');
-
-                    const finalizeSubmit = () => {
-                        const cleanPayload = JSON.parse(JSON.stringify(payload));
-                        if (!app.actionsList || typeof app.actionsList !== 'object' || Array.isArray(app.actionsList)) {
-                            app.actionsList = {};
-                        }
-                        app.actionsList[cleanPayload.id] = cleanPayload;
-                        try { localStorage.setItem('soft_actions_backup', JSON.stringify(app.actionsList)); } catch (e) {}
-
-                        // Atualiza Estoque se houve consumo (Múltiplos itens do carrinho ou item único selecionado)
-                        if (app.actions.brindesSelecionados.length > 0 && !existingAct) {
-                            if (!app.estoqueLogs || typeof app.estoqueLogs !== 'object') app.estoqueLogs = {};
-                            app.actions.brindesSelecionados.forEach((b, index) => {
-                                if (app.estoqueItems && app.estoqueItems[b.id]) {
-                                    app.estoqueItems[b.id].qtd = Math.max(0, (parseInt(app.estoqueItems[b.id].qtd) || 0) - b.qtd);
+                        if (existingAct && existingAct.status === 'aprovado') {
+                            const existingActMonth = (app.calc && typeof app.calc.getActionMonthKey === 'function')
+                                ? app.calc.getActionMonthKey(existingAct)
+                                : (existingAct.month || '');
+                            const normCurMat = app.storage._normalizeMat(app.currentUser.matricula);
+                            const userIdx = app.users.findIndex(x => app.storage._normalizeMat(x.matricula) === normCurMat);
+                            if (userIdx > -1 && existingActMonth && app.users[userIdx].results && app.users[userIdx].results[existingActMonth] && app.users[userIdx].results[existingActMonth]['g4']) {
+                                let currentVal = parseInt(app.users[userIdx].results[existingActMonth]['g4'].val) || 0;
+                                const nextVal = Math.max(0, currentVal - 1).toString();
+                                app.users[userIdx].results[existingActMonth]['g4'].val = nextVal;
+                                if (app.currentUser && app.storage._normalizeMat(app.currentUser.matricula) === normCurMat) app.currentUser = app.users[userIdx];
+                                if (typeof app.storage.saveUserByMatricula === 'function') {
+                                    app.storage.saveUserByMatricula(app.users[userIdx].matricula, { results: app.users[userIdx].results }).catch(() => {});
                                 }
-                                const logId = 'log_' + Date.now() + '_' + index;
-                                app.estoqueLogs[logId] = {
-                                    id: logId, itemId: b.id, nomeItem: b.nome, qtd: b.qtd,
-                                    data: new Date().toLocaleDateString('pt-BR'), hora: new Date().toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'}),
-                                    autor: app.currentUser.nome, matricula: app.currentUser.matricula, acaoId: cleanPayload.id, op: cleanPayload.codigoOpe
-                                };
-                            });
-                            app.storage.saveEstoque();
-                            app.storage.saveEstoqueLogs();
+                            }
                         }
-                        
-                        app.actions.brindesSelecionados = [];
 
-                        firebase.database().ref('sistema_bonificacao/actions/' + cleanPayload.id).set(cleanPayload)
-                        .then(() => {
-                            app.actionsList[cleanPayload.id] = cleanPayload;
-                            try { localStorage.setItem('soft_actions_backup', JSON.stringify(app.actionsList)); } catch (e) {}
-                            app.notifications.notify('ADM', 'Ação Registrada/Atualizada', `${app.currentUser.nome} enviou uma ação para validação.`, 'info');
-                            app.ui.showAlert("Sucesso!", "Sua ação foi registrada com sucesso e enviada para aprovação.", "success");
-                            
-                            this.tempFiles = []; 
-                            const gal = document.getElementById('act-preview-gallery');
-                            if (gal) gal.innerHTML = '';
-                            const editEl = document.getElementById('act-edit-id');
-                            if (editEl) editEl.value = '';
-                            
-                            setTimeout(() => {
-                                if (btn) {
-                                    btn.disabled = false;
-                                    btn.classList.remove('is-flying');
-                                }
-                                app.ui.renderTab('registrar_acao', true);
-                            }, 800);
+                        if (this.tempFiles.length === 0 && (!existingAct || (!existingAct.photos && !existingAct.photo))) {
+                            if (btn) { btn.disabled = false; btn.classList.remove('is-flying'); }
+                            return app.ui.showAlert("Aviso", "Você precisa anexar pelo menos uma evidência visual.", "error");
+                        }
 
-                        }).catch(err => {
-                            console.error("Falha ao salvar no banco:", err);
+                        if (existingAct && this.tempFiles.length === 0) {
+                            payload.photos = (existingAct.photos || (existingAct.photo ? [existingAct.photo] : [])).filter(Boolean);
+                        }
+
+                        if (btn) {
+                            btn.disabled = true;
+                            btn.classList.add('is-flying');
+                        }
+                        const resetBtn = () => {
                             if (btn) {
                                 btn.disabled = false;
                                 btn.classList.remove('is-flying');
                             }
-                            app.ui.showAlert("Erro de Conexão", "A ação falhou ao ser enviada. Suas imagens podem estar muito pesadas para a conexão atual. Tente enviar fotos menores.", "error");
-                        });
-                    };
+                        };
 
-                    setTimeout(() => {
-                        if (this.tempFiles.length > 0) {
+                        const finalizeSubmit = () => {
+                            try {
+                                const cleanPayload = JSON.parse(JSON.stringify(payload));
+                                if (!app.actionsList || typeof app.actionsList !== 'object' || Array.isArray(app.actionsList)) {
+                                    app.actionsList = {};
+                                }
+                                const writePromise = (app.storage && typeof app.storage._writeFirebaseNodeFast === 'function')
+                                    ? app.storage._writeFirebaseNodeFast('sistema_bonificacao/actions/' + cleanPayload.id, cleanPayload, 'PUT', 25000)
+                                    : firebase.database().ref('sistema_bonificacao/actions/' + cleanPayload.id).set(cleanPayload);
 
-                            const uploadPromises = this.tempFiles.map(file => this.compressImageAsync(file));
-                            
-                            Promise.all(uploadPromises).then(base64Images => {
-                                const validImages = base64Images.filter(b => b);
-                                if(validImages.length === 0) throw new Error("Base64 Vazio");
-                                payload.photos = validImages;
-                                finalizeSubmit();
-                            }).catch(err => {
-                                btn.disabled = false;
-                                btn.classList.remove('is-flying');
-                                app.ui.showAlert("Erro no Anexo", "Falha ao processar as imagens antes do envio.", "error");
-                            });
-                        } else {
+                                writePromise.then(() => {
+                                    if (!(app._recentSubmittedActionIds instanceof Set)) app._recentSubmittedActionIds = new Set();
+                                    app._recentSubmittedActionIds.add(cleanPayload.id);
+                                    app.actionsList[cleanPayload.id] = cleanPayload;
+                                    app._actionsLoadedFromCloud = true;
+                                    try { localStorage.setItem('soft_actions_backup', JSON.stringify(app.actionsList)); } catch (e) {}
+                                    if (typeof localforage !== 'undefined') {
+                                        localforage.setItem('soft_actions_hd', app.actionsList).catch(() => {});
+                                        localforage.setItem('soft_actions_hd_ts', Date.now()).catch(() => {});
+                                    }
+
+                                    // Atualiza Estoque se houve consumo (Múltiplos itens do carrinho ou item único selecionado)
+                                    if (app.actions.brindesSelecionados.length > 0 && !existingAct) {
+                                        if (!app.estoqueLogs || typeof app.estoqueLogs !== 'object') app.estoqueLogs = {};
+                                        app.actions.brindesSelecionados.forEach((b, index) => {
+                                            if (app.estoqueItems && app.estoqueItems[b.id]) {
+                                                app.estoqueItems[b.id].qtd = Math.max(0, (parseInt(app.estoqueItems[b.id].qtd) || 0) - b.qtd);
+                                            }
+                                            const logId = 'log_' + Date.now() + '_' + index;
+                                            app.estoqueLogs[logId] = {
+                                                id: logId, itemId: b.id, nomeItem: b.nome, qtd: b.qtd,
+                                                data: new Date().toLocaleDateString('pt-BR'), hora: new Date().toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'}),
+                                                autor: app.currentUser.nome, matricula: app.currentUser.matricula, acaoId: cleanPayload.id, op: cleanPayload.codigoOpe
+                                            };
+                                        });
+                                        app.storage.saveEstoque();
+                                        app.storage.saveEstoqueLogs();
+                                    }
+
+                                    app.actions.brindesSelecionados = [];
+                                    if (targetMonth && app.currentMonth && targetMonth !== app.currentMonth) {
+                                        app.currentMonth = targetMonth;
+                                        try { localStorage.setItem('soft_current_month', targetMonth); } catch (e) {}
+                                        const gmEl = document.getElementById('global-month');
+                                        if (gmEl) gmEl.value = targetMonth;
+                                    }
+                                    app.notifications.notify('ADM', 'Ação Registrada/Atualizada', `${app.currentUser.nome} enviou uma ação para validação.`, 'info');
+                                    app.ui.showAlert("Sucesso!", "Sua ação foi registrada com sucesso e enviada para aprovação.", "success");
+
+                                    this.tempFiles = [];
+                                    const gal = document.getElementById('act-preview-gallery');
+                                    if (gal) gal.innerHTML = '';
+                                    const editEl = document.getElementById('act-edit-id');
+                                    if (editEl) editEl.value = '';
+
+                                    setTimeout(() => {
+                                        resetBtn();
+                                        app.ui.renderTab('registrar_acao', true);
+                                    }, 350);
+                                }).catch(err => {
+                                    console.error("Falha ao salvar no banco:", err);
+                                    resetBtn();
+                                    app.ui.showAlert("Erro de Conexão", "A ação falhou ao ser enviada para a nuvem. Verifique sua conexão ou tente fotos mais leves.", "error");
+                                });
+                            } catch (syncErr) {
+                                console.error("Erro inesperado ao preparar envio da ação:", syncErr);
+                                resetBtn();
+                                app.ui.showAlert("Erro ao Enviar", "Não foi possível processar o envio desta ação.", "error");
+                            }
+                        };
+
+                        setTimeout(() => {
+                            if (this.tempFiles.length > 0) {
+                                const uploadPromises = this.tempFiles.map(file => this.compressImageAsync(file));
+                                Promise.all(uploadPromises).then(base64Images => {
+                                    const validImages = base64Images.filter(b => b);
+                                    if (validImages.length === 0) throw new Error("Anexo inválido ou ilegível");
+                                    payload.photos = validImages;
+                                    finalizeSubmit();
+                                }).catch(err => {
+                                    console.error("Erro no processamento das imagens:", err);
+                                    resetBtn();
+                                    app.ui.showAlert("Erro no Anexo", "Falha ao processar os arquivos antes do envio. Tente anexar novamente.", "error");
+                                });
+                            } else {
                                 finalizeSubmit();
                             }
-                        }, 50);
+                        }, 30);
                 }, // <--- ADICIONADO: Chave fechando submitAction() e vírgula separadora
 
                 approveAction(id) {
@@ -4909,6 +5006,7 @@ storage: {
                     // Envio atômico atualizando apenas g4 do mês sem sobrescrever outros indicadores
                     app.storage.commitMultiPathWithUsersResults(updates, touchedUsers, { onlyGoals: ['g4'], monthKey: actMonth }).then(() => {
                         try { localStorage.setItem('soft_actions_backup', JSON.stringify(app.actionsList || {})); } catch (e) {}
+                        try { if (typeof localforage !== 'undefined') { localforage.setItem('soft_actions_hd', app.actionsList || {}); localforage.setItem('soft_actions_hd_ts', Date.now()); } } catch (e) {}
                         app.notifications.notify(act.matricula, 'Ação Aprovada!', `Sua ação enviada para ${app.ui.formatMonthLabel(actMonth)} foi aprovada e somada nos seus indicadores.`, 'success');
                         app.ui.showAlert("Feito", "Ação aprovada e somada aos resultados do colaborador.", "success");
                         app.ui.renderTab('validar_acoes', true);
@@ -7012,7 +7110,7 @@ storage: {
 
             getTurmasCadastradas() {
                 const all = this._ensureTurmasIds();
-                return this.canManageAll() ? all : all.filter(t => this.canEditTurma(t));
+                return this.canViewAll() ? all : all.filter(t => this.canEditTurma(t));
             },
 
             getTurmasParaSelecaoDiario(diarioRef = null) {
@@ -7113,7 +7211,7 @@ storage: {
             getDiariosDaTurma(turmaOrId, asc = false) {
                 const t = typeof turmaOrId === 'string' ? this.getTurmaById(turmaOrId) : turmaOrId;
                 if (!t) return [];
-                const canSeeAll = this.canManageAll() || this.canEditTurma(t);
+                const canSeeAll = this.canViewAll() || this.canEditTurma(t);
                 const tOp = this._normNomeDb(t.operacao);
                 const tNum = this._normNomeDb(t.numeroTurma);
                 const all = Object.values(app.diarioBordoList || {}).filter(d => {
@@ -7615,7 +7713,7 @@ storage: {
             abrirDetalhesTurma(turmaId) {
                 const t = this.getTurmaById(turmaId);
                 if (!t) return app.ui.showAlert("Aviso", "Turma não encontrada.", "warning");
-                if (!this.canManageAll() && !this.canEditTurma(t)) {
+                if (!this.canViewAll() && !this.canEditTurma(t)) {
                     return app.ui.showAlert("Acesso Restrito", "Você não possui permissão para visualizar esta turma.", "warning");
                 }
                 this.turmaDetalhesId = t.id;
@@ -7735,7 +7833,7 @@ storage: {
                             <p class="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mb-4">
                                 Assim que os diários diários forem preenchidos, cada aula aparecerá aqui com frequência e resumo consolidado.
                             </p>
-                            ${!resumo.isIntegracao ? `
+                            ${!resumo.isIntegracao && this.canEditTurma(resumo.t) ? `
                                 <button type="button" data-tid="${esc(resumo.t.id)}" onclick="app.diarioBordo.novoDiarioComTurma(this.dataset.tid)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-sm transition inline-flex items-center gap-2 cursor-pointer">
                                     <i class="fa-solid fa-plus"></i> Lançar 1º Diário da Turma
                                 </button>
@@ -10592,6 +10690,16 @@ storage: {
                 return false;
             },
 
+            /** Libera visualização completa de todas as turmas (inclui Jovem Aprendiz para acompanhar previsões de término). */
+            canViewAll() {
+                if (this.canManageAll()) return true;
+                const cur = app.currentUser || {};
+                const cargo = String(cur.tipoAcesso || '').toLowerCase().trim();
+                if (cargo === 'jovem aprendiz') return true;
+                if (typeof app.isJovemAprendiz === 'function' && app.isJovemAprendiz()) return true;
+                return false;
+            },
+
             canEditDiario(d) {
                 if (!d) return false;
                 if (this.canManageAll()) return true;
@@ -10607,7 +10715,7 @@ storage: {
 
             getTurmasRecentes() {
                 const all = Object.values(app.diarioBordoList || {}).filter(Boolean);
-                const visible = this.canManageAll() ? all : all.filter(d => this.canEditDiario(d));
+                const visible = this.canViewAll() ? all : all.filter(d => this.canEditDiario(d));
                 const turmasMap = {};
                 
                 visible.forEach(d => {
@@ -17063,9 +17171,9 @@ storage: {
                 },
 
                 TRIAD_SPHERES: {
-                    importante: { id: 'importante', label: 'Importante', short: 'Imp.', targetPct: 70, desc: 'Gera resultado real e tem prazo planejado. Ideal: 70% do tempo.', icon: 'fa-bullseye', pillActive: 'bg-emerald-600 text-white border-emerald-600 shadow-sm', pillIdle: 'bg-white/80 dark:bg-slate-800/80 text-emerald-700 dark:text-emerald-300 border-emerald-300/80 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50', barColor: 'bg-emerald-500', textColor: 'text-emerald-600 dark:text-emerald-400', borderAccent: 'border-l-4 border-l-emerald-500' },
-                    urgente: { id: 'urgente', label: 'Urgente', short: 'Urg.', targetPct: 20, desc: 'Prazo estourando hoje ou incêndio — exige ação imediata. Ideal: até 20%.', icon: 'fa-fire', pillActive: 'bg-rose-600 text-white border-rose-600 shadow-sm', pillIdle: 'bg-white/80 dark:bg-slate-800/80 text-rose-700 dark:text-rose-300 border-rose-300/80 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/50', barColor: 'bg-rose-500', textColor: 'text-rose-600 dark:text-rose-400', borderAccent: 'border-l-4 border-l-rose-500' },
-                    circunstancial: { id: 'circunstancial', label: 'Circunstancial', short: 'Circ.', targetPct: 10, desc: 'Interrupção ou demanda sem valor real — reduza, delegue ou corte. Ideal: até 10%.', icon: 'fa-wind', pillActive: 'bg-amber-600 text-white border-amber-600 shadow-sm', pillIdle: 'bg-white/80 dark:bg-slate-800/80 text-amber-800 dark:text-amber-300 border-amber-300/80 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/50', barColor: 'bg-amber-500', textColor: 'text-amber-600 dark:text-amber-400', borderAccent: 'border-l-4 border-l-amber-500' }
+                    importante: { id: 'importante', label: 'Importante', short: 'Imp.', targetPct: 70, desc: 'Gera resultado real e tem prazo planejado. Ideal: 70% do tempo.', icon: 'fa-bullseye', pillActive: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/90 dark:border-emerald-800', pillIdle: 'bg-white dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:text-emerald-700 hover:border-emerald-200', barColor: 'bg-emerald-500', textColor: 'text-emerald-600 dark:text-emerald-400', borderAccent: 'border-l-2 border-l-emerald-500/80' },
+                    urgente: { id: 'urgente', label: 'Urgente', short: 'Urg.', targetPct: 20, desc: 'Prazo estourando hoje ou incêndio — exige ação imediata. Ideal: até 20%.', icon: 'fa-fire', pillActive: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200/90 dark:border-rose-800', pillIdle: 'bg-white dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:text-rose-700 hover:border-rose-200', barColor: 'bg-rose-500', textColor: 'text-rose-600 dark:text-rose-400', borderAccent: 'border-l-2 border-l-rose-500/80' },
+                    circunstancial: { id: 'circunstancial', label: 'Circunstancial', short: 'Circ.', targetPct: 10, desc: 'Interrupção ou demanda sem valor real — reduza, delegue ou corte. Ideal: até 10%.', icon: 'fa-wind', pillActive: 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200/90 dark:border-amber-800', pillIdle: 'bg-white dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:text-amber-700 hover:border-amber-200', barColor: 'bg-amber-500', textColor: 'text-amber-600 dark:text-amber-400', borderAccent: 'border-l-2 border-l-amber-500/80' }
                 },
 
                 GTD_CONTEXTS: [
@@ -17660,6 +17768,7 @@ storage: {
                     if (typeof n.dueDate !== 'string') n.dueDate = '';
                     if (typeof n.assignedBy !== 'string') n.assignedBy = '';
                     if (typeof n.assignedByMat !== 'string') n.assignedByMat = '';
+                    if (typeof n.linkedDemandId !== 'string') n.linkedDemandId = '';
                     if (typeof n.lastReplyText !== 'string') n.lastReplyText = '';
                     if (typeof n.lastReplyAt !== 'string') n.lastReplyAt = '';
                     n.twoMin = !!n.twoMin;
@@ -17745,6 +17854,9 @@ storage: {
                         delegatedTo: opts.delegatedTo || '',
                         nextAction: opts.nextAction || '',
                         dueDate: opts.dueDate || '',
+                        assignedBy: opts.assignedBy || '',
+                        assignedByMat: opts.assignedByMat || '',
+                        linkedDemandId: opts.linkedDemandId || '',
                         twoMin: !!opts.twoMin,
                         estMinutes: opts.twoMin ? 2 : (opts.estMinutes ?? null),
                         updatedAt: 'Criado às ' + now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
@@ -17996,6 +18108,7 @@ storage: {
                         dueDate: opts.dueDate || '',
                         assignedBy: opts.assignedBy || '',
                         assignedByMat: opts.assignedByMat || '',
+                        linkedDemandId: opts.linkedDemandId || '',
                         updatedAt: 'Enviada às ' + now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
                         createdAt: Date.now()
                     });
@@ -18105,11 +18218,12 @@ storage: {
                             if (!base.includes('mint_zen_teste')) base.push('mint_zen_teste');
                         }
                         if (g === 'R&S') {
-                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'pdca_teste');
+                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'pdca_teste' && id !== 'demandas_gestores');
                             if (!base.includes('faltas_integracao')) base.push('faltas_integracao');
                         } else if (!['Gestor', 'Gerente', 'Dev'].includes(g)) {
-                            base = base.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste');
+                            base = base.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'demandas_gestores');
                         } else {
+                            base = base.filter(id => id !== 'demandas_gestores');
                             if (!base.includes('faltas_integracao')) base.push('faltas_integracao');
                             if (!base.includes('pdca_teste')) base.push('pdca_teste');
                             if (!base.includes('pesquisas_anatel')) base.push('pesquisas_anatel');
@@ -18174,6 +18288,7 @@ storage: {
                     if (savedTabs.includes('hierarquia') && !savedTabs.includes('span_operacoes')) savedTabs.push('span_operacoes');
                     if (savedTabs.includes('hierarquia') && !savedTabs.includes('implantacao_ia')) savedTabs.push('implantacao_ia');
                     if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(tipo) && !savedTabs.includes('qualidade_treinamento')) savedTabs.push('qualidade_treinamento');
+                    if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(tipo) && !savedTabs.includes('diario_bordo')) savedTabs.push('diario_bordo');
                     if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(tipo) && !savedTabs.includes('produtividade_gtd')) savedTabs.push('produtividade_gtd');
                     if (savedTabs.includes('minhas_atas')) {
                         savedTabs = savedTabs.filter(id => id !== 'minhas_atas');
@@ -18197,6 +18312,7 @@ storage: {
                             if (!savedTabs.includes('bi_banco_horas')) savedTabs.push('bi_banco_horas');
                             if (!savedTabs.includes('mint_zen_teste')) savedTabs.push('mint_zen_teste');
                         }
+                        savedTabs = savedTabs.filter(id => id !== 'demandas_gestores');
                         if (!['Gestor', 'Gerente', 'Dev'].includes(tipo)) {
                             savedTabs = savedTabs.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste');
                         } else {
@@ -18208,7 +18324,7 @@ storage: {
                         }
                         const hasAnyAdminSaved = savedTabs.some(id => adminOnlyIds.includes(id));
                         if (!hasAnyAdminSaved || savedTabs.length <= 2) {
-                            const merged = [...new Set([...savedTabs, ...presetTabs])];
+                            const merged = [...new Set([...savedTabs, ...presetTabs])].filter(id => id !== 'demandas_gestores');
                             if (tipo === 'Dev') return merged;
                             if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
                             return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'mint_zen_teste');
@@ -18217,12 +18333,12 @@ storage: {
                         return [...new Set(savedTabs)];
                     }
                     if (tipo === 'R&S') {
-                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'mint_zen_teste');
+                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'demandas_gestores' && id !== 'mint_zen_teste');
                         if (!savedTabs.includes('faltas_integracao')) savedTabs.push('faltas_integracao');
                         return [...new Set(savedTabs)];
                     }
-                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'mint_zen_teste' && id !== 'faltas_integracao');
-                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'mint_zen_teste' && id !== 'faltas_integracao'))];
+                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao');
+                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao'))];
                 },
 
                 alterarGrupoAcessoRapido(matricula, novoGrupo) {
@@ -21729,6 +21845,16 @@ storage: {
                                     app.pdcaTeste.renderView(viewDiv);
                                 }
                             }
+                            else if(tabId === 'demandas_gestores') {
+                                if (!app.demandasGestao || !app.demandasGestao.canAccess()) {
+                                    viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito a Gestores, Gerência e Dev</h3><p class="text-xs text-slate-500 mt-1">Este módulo é integrado ao GTD &amp; Tríade e exclusivo da liderança.</p></div>';
+                                } else {
+                                    const st = this._initGtdUiState();
+                                    st.viewTab = 'lideranca';
+                                    this.renderTab('produtividade_gtd', true);
+                                    return;
+                                }
+                            }
                             else if(tabId === 'mint_zen_teste') {
                                 if (!app.hasAdminAccess('mint_zen_teste')) {
                                     viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">Este laboratório visual está liberado exclusivamente para desenvolvedores.</p></div>';
@@ -22169,12 +22295,18 @@ storage: {
                     if(app.isAdmin && !app.currentUser) return;
                     const monthLabel = this.formatMonthLabel(app.currentMonth);
                     const operacoes = Object.values(app.operacoesList).map(op => `<option value="${op.nome}">${op.nome}</option>`).join('');
-                    const todayIso = localStorage.getItem('soft_acao_data_draft') || new Date().toISOString().split('T')[0];
-                    const myMat = String(app.currentUser?.matricula || '').trim();
+                    const draftData = localStorage.getItem('soft_acao_data_draft') || '';
+                    const realToday = new Date().toISOString().split('T')[0];
+                    const todayIso = (draftData && draftData.startsWith(app.currentMonth || ''))
+                        ? draftData
+                        : (realToday.startsWith(app.currentMonth || '') ? realToday : `${app.currentMonth}-01`);
+                    const myMat = app.storage._normalizeMat(app.currentUser?.matricula);
                     const getActMonth = (a) => (app.calc && typeof app.calc.getActionMonthKey === 'function')
                         ? (app.calc.getActionMonthKey(a) || app.currentMonth)
                         : (a.dataAcao ? String(a.dataAcao).substring(0, 7) : (a.month || app.currentMonth));
-                    const myActions = Object.values(app.actionsList || {}).filter(a => a && String(a.matricula || '').trim() === myMat && getActMonth(a) === app.currentMonth).sort((a,b) => (b.timestamp || 0) - (a.timestamp || 0));
+                    const myAllActions = Object.values(app.actionsList || {}).filter(a => a && app.storage._normalizeMat(a.matricula) === myMat);
+                    const myActions = myAllActions.filter(a => getActMonth(a) === app.currentMonth).sort((a,b) => (b.timestamp || 0) - (a.timestamp || 0));
+                    const myOtherMonthActs = myAllActions.filter(a => getActMonth(a) && getActMonth(a) !== app.currentMonth);
 
                     let html = `
                         <div class="mb-6">
@@ -22226,7 +22358,7 @@ storage: {
                                                 <!-- Área Editável -->
                                                 <div id="act-acao-rich" contenteditable="true" class="w-full p-3.5 min-h-[160px] max-h-[300px] overflow-y-auto outline-none text-sm bg-white dark:bg-slate-900 dark:text-white cursor-text resize-y leading-relaxed" placeholder="Descreva detalhadamente o que foi feito..."></div>
                                                 <!-- Input Oculto para salvar -->
-                                                <input type="hidden" id="act-acao" required>
+                                                <input type="hidden" id="act-acao">
                                             </div>
                                         </div>
                                         <div>
@@ -22314,6 +22446,17 @@ storage: {
                                 </div>
 
                                 <div class="space-y-4 max-h-[850px] overflow-y-auto pr-1 custom-scrollbar">
+                                    ${myOtherMonthActs.length > 0 ? (() => {
+                                        const sortedOther = myOtherMonthActs.slice().sort((a,b) => (b.timestamp || 0) - (a.timestamp || 0));
+                                        const latestOtherM = getActMonth(sortedOther[0]);
+                                        const otherLabels = [...new Set(sortedOther.map(a => this.formatMonthLabel(getActMonth(a))))].join(', ');
+                                        return `
+                                            <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                <span class="font-bold text-amber-800 dark:text-amber-300"><i class="fa-solid fa-calendar-days mr-1.5"></i> Você tem <strong>${myOtherMonthActs.length}</strong> ação(ões) registrada(s) em outro(s) mês(es) (${otherLabels}).</span>
+                                                <button type="button" onclick="const m = '${latestOtherM}'; const sel = document.getElementById('global-month'); if(sel) sel.value = m; app.changeMonth(m);" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-black transition-colors whitespace-nowrap">Ver ${this.formatMonthLabel(latestOtherM)}</button>
+                                            </div>
+                                        `;
+                                    })() : ''}
                                     ${myActions.length === 0 ? `
                                         <div class="p-8 text-center text-slate-400 dark:text-slate-500 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40">
                                             <i class="fa-solid fa-folder-open text-3xl mb-2 text-slate-300 dark:text-slate-600 block"></i>
@@ -26825,10 +26968,11 @@ storage: {
                     if (!app.diarioBordo) return;
                     const allDiarios = Object.values(app.diarioBordoList || {}).filter(Boolean);
                     const canManage = app.diarioBordo.canManageAll();
-                    const visibleDiarios = canManage ? allDiarios : allDiarios.filter(d => app.diarioBordo.canEditDiario(d));
+                    const canView = app.diarioBordo.canViewAll();
+                    const visibleDiarios = canView ? allDiarios : allDiarios.filter(d => app.diarioBordo.canEditDiario(d));
                     const turmasCadastradas = app.diarioBordo.getTurmasCadastradas();
                     
-                    if (!canManage && app.diarioBordo.viewMode === 'dashboard') {
+                    if (!canView && app.diarioBordo.viewMode === 'dashboard') {
                         app.diarioBordo.viewMode = 'turmas';
                     }
                     if (!app.diarioBordo.viewMode) {
@@ -26841,7 +26985,7 @@ storage: {
                     const integracoesAbertas = integracoesLista.filter(t => !isTurmaConcluidaFn(t));
                     const formacoesLista = turmasCadastradas.filter(t => t.tipoTurma !== 'integracao');
                     const formacoesAbertas = formacoesLista.filter(t => !isTurmaConcluidaFn(t));
-                    const diariosVisiveisCount = canManage ? allDiarios.length : visibleDiarios.length;
+                    const diariosVisiveisCount = canView ? allDiarios.length : visibleDiarios.length;
                     const isEtapa1Ativa = mode === 'turmas' && filtroTipoAtual === 'integracao';
                     const isEtapa2Ativa = (mode === 'turmas' && filtroTipoAtual !== 'integracao') || mode === 'turma_detalhes';
                     const isEtapa3Ativa = mode === 'lista';
@@ -26858,7 +27002,7 @@ storage: {
                                     <button type="button" onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.abrirResumoRapido();" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1.5 cursor-pointer ${mode === 'resumo_rapido' ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700 dark:text-slate-400'}">
                                         <i class="fa-solid fa-bolt"></i> Resumo Rápido
                                     </button>
-                                    ${canManage ? `
+                                    ${canView ? `
                                         <button type="button" onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.viewMode = 'dashboard'; app.ui.renderTab('diario_bordo', true);" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1.5 cursor-pointer ${mode === 'dashboard' ? 'bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700 dark:text-slate-400'}">
                                             <i class="fa-solid fa-chart-pie"></i> Dashboard
                                         </button>
@@ -27358,8 +27502,35 @@ storage: {
                             const diarios = app.diarioBordo.getDiariosDaTurma(t);
                             const anexos = app.diarioBordo.getAnexosTurma(t);
                             const dtIniFmt = t.dataInicio ? t.dataInicio.split('-').reverse().join('/') : '--/--/----';
-                            const dtFimFmt = t.previsaoEntrega ? t.previsaoEntrega.split('-').reverse().join('/') : '--/--/----';
                             const concluida = isConcluida(t);
+                            const finRef = (concluida && t.dataEntregaEfetiva) ? t.dataEntregaEfetiva : (t.previsaoEntrega || (isInt ? t.dataInicio : '') || '');
+                            const dtFimFmt = finRef ? finRef.split('-').reverse().join('/') : '--/--/----';
+                            let finStatusTxt = '';
+                            let finStatusCls = 'text-slate-400';
+                            if (concluida) {
+                                finStatusTxt = t.dataEntregaEfetiva ? `Entregue ${dtFimFmt.slice(0, 5)}` : 'Concluída';
+                                finStatusCls = 'text-teal-600 dark:text-teal-400';
+                            } else if (finRef) {
+                                const dtTarget = app.diarioBordo._parseDateLocal(finRef);
+                                if (dtTarget) {
+                                    const nowLocal = new Date();
+                                    const hojeLocal = new Date(nowLocal.getFullYear(), nowLocal.getMonth(), nowLocal.getDate());
+                                    const diffDias = Math.round((dtTarget.getTime() - hojeLocal.getTime()) / 86400000);
+                                    if (diffDias > 1) {
+                                        finStatusTxt = `Faltam ${diffDias}d`;
+                                        finStatusCls = 'text-indigo-600 dark:text-indigo-400';
+                                    } else if (diffDias === 1) {
+                                        finStatusTxt = 'Finaliza amanhã';
+                                        finStatusCls = 'text-amber-600 dark:text-amber-400';
+                                    } else if (diffDias === 0) {
+                                        finStatusTxt = 'Finaliza hoje';
+                                        finStatusCls = 'text-amber-600 dark:text-amber-400';
+                                    } else {
+                                        finStatusTxt = `Vencida (${Math.abs(diffDias)}d)`;
+                                        finStatusCls = 'text-rose-600 dark:text-rose-400';
+                                    }
+                                }
+                            }
 
                             return {
                                 isInt,
@@ -27380,6 +27551,8 @@ storage: {
                                     : (isInt ? `${presentesInt}/${totalColabs} pres.` : `${ativos}/${totalColabs} ativos`),
                                 dtIniFmt,
                                 dtFimFmt,
+                                finStatusTxt,
+                                finStatusCls,
                                 diarios,
                                 anexos,
                                 concluida,
@@ -27477,7 +27650,7 @@ storage: {
                                                         <th class="p-3.5">Tipo</th>
                                                         <th class="p-3.5">Turma</th>
                                                         <th class="p-3.5">Instrutor / Resp.</th>
-                                                        <th class="p-3.5">Período</th>
+                                                        <th class="p-3.5">Início / Finalização</th>
                                                         <th class="p-3.5 text-center">Quadro</th>
                                                         <th class="p-3.5 text-center">Diários / Anexos</th>
                                                         <th class="p-3.5 text-center">Status</th>
@@ -27494,7 +27667,10 @@ storage: {
                                                                 <td class="p-3.5"><span class="px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase ${d.tipoClasses}">${esc(d.tipoLabel)}</span></td>
                                                                 <td class="p-3.5 font-black text-slate-800 dark:text-white cursor-pointer hover:text-emerald-600" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)">${esc(t.numeroTurma)}</td>
                                                                 <td class="p-3.5 text-slate-600 dark:text-slate-300">${esc(d.responsavel)}</td>
-                                                                <td class="p-3.5 text-slate-500 tabular-nums">${esc(d.dtIniFmt)} a ${esc(d.dtFimFmt)}</td>
+                                                                <td class="p-3.5 text-slate-500 tabular-nums">
+                                                                    <div class="font-bold text-slate-700 dark:text-slate-200">${esc(d.dtIniFmt)} → ${esc(d.dtFimFmt)}</div>
+                                                                    ${d.finStatusTxt ? `<div class="text-[10px] font-extrabold ${d.finStatusCls}">${esc(d.finStatusTxt)}</div>` : ''}
+                                                                </td>
                                                                 <td class="p-3.5 text-center font-bold tabular-nums">${esc(d.quadroTxt)}</td>
                                                                 <td class="p-3.5 text-center font-bold tabular-nums">${d.isInt ? `<span class="${d.anexos.length > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">${d.anexos.length > 0 ? `${d.anexos.length} anexo(s)` : 'Sem anexo'}</span>` : d.diarios.length}</td>
                                                                 <td class="p-3.5 text-center"><span class="px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${d.statusClasses}">${esc(d.statusLabel)}</span></td>
@@ -27508,7 +27684,7 @@ storage: {
                                                                                     <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.anexarFotoAssinaturaDireto(event, '${tidEsc}')" class="hidden">
                                                                                 </label>
                                                                             ` : ''}
-                                                                        ` : `<button type="button" onclick="app.diarioBordo.novoDiarioComTurma('${tidEsc}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer">+ Diário</button>`}
+                                                                        ` : (d.podeEditar ? `<button type="button" onclick="app.diarioBordo.novoDiarioComTurma('${tidEsc}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer">+ Diário</button>` : '')}
                                                                         <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold text-[11px] cursor-pointer">Abrir</button>
                                                                         ${d.podeEditar && (!t.travada || canManage) ? `<button type="button" onclick="app.diarioBordo.editarTurma('${tidEsc}')" class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200 flex items-center justify-center cursor-pointer" title="${t.travada ? 'Editar Turma (Dev/Gestão)' : 'Editar Turma'}"><i class="fa-solid fa-pen-to-square text-[11px]"></i></button>` : ''}
                                                                         <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="w-7 h-7 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center cursor-pointer" title="Resumo Rápido"><i class="fa-solid fa-bolt text-[11px]"></i></button>
@@ -27558,8 +27734,9 @@ storage: {
                                                         <!-- Linha 3: 3 Dados Limpos -->
                                                         <div class="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-700/70 text-center">
                                                             <div>
-                                                                <div class="text-[10px] font-bold text-slate-400 uppercase">Período</div>
-                                                                <div class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 tabular-nums mt-0.5">${esc(d.dtIniFmt.slice(0, 5))} - ${esc(d.dtFimFmt.slice(0, 5))}</div>
+                                                                <div class="text-[10px] font-bold text-slate-400 uppercase">${d.isInt ? 'Data' : (d.concluida ? 'Finalizada' : 'Prev. Fim')}</div>
+                                                                <div class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 tabular-nums mt-0.5">${esc(d.dtIniFmt.slice(0, 5))} → ${esc(d.dtFimFmt.slice(0, 5))}</div>
+                                                                ${d.finStatusTxt ? `<div class="text-[9px] font-extrabold ${d.finStatusCls} mt-0.5 leading-none">${esc(d.finStatusTxt)}</div>` : ''}
                                                             </div>
                                                             <div>
                                                                 <div class="text-[10px] font-bold text-slate-400 uppercase">Quadro</div>
@@ -27592,11 +27769,11 @@ storage: {
                                                                         <i class="fa-solid fa-user-check"></i> Finalizar
                                                                     </button>
                                                                 ` : ''}
-                                                            ` : `
+                                                            ` : (d.podeEditar ? `
                                                                 <button type="button" onclick="app.diarioBordo.novoDiarioComTurma('${tidEsc}')" class="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer">
                                                                     <i class="fa-solid fa-plus"></i> Lançar Diário
                                                                 </button>
-                                                            `}
+                                                            ` : '')}
                                                             <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="flex-1 py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-extrabold text-xs border border-indigo-200 dark:border-indigo-800 transition flex items-center justify-center gap-1.5 cursor-pointer">
                                                                 <i class="fa-solid fa-folder-open"></i> Abrir Turma
                                                             </button>
@@ -28283,7 +28460,7 @@ storage: {
                         }, 50);
                     } else if (mode === 'turma_detalhes') {
                         const t = app.diarioBordo.getTurmaById(app.diarioBordo.turmaDetalhesId);
-                        const podeVer = t && (canManage || app.diarioBordo.canEditTurma(t));
+                        const podeVer = t && (canView || app.diarioBordo.canEditTurma(t));
                         if (!podeVer) {
                             app.diarioBordo.viewMode = 'turmas';
                             return app.ui.renderTab('diario_bordo', true);
@@ -28352,11 +28529,11 @@ storage: {
                                                         <i class="fa-solid fa-user-check"></i> Finalizar como Integrados
                                                     </button>
                                                 ` : ''}
-                                            ` : `
+                                            ` : (podeEditar ? `
                                                 <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.novoDiarioComTurma(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
                                                     <i class="fa-solid fa-plus"></i> + Lançar Diário
                                                 </button>
-                                            `}
+                                            ` : '')}
                                             <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-extrabold text-xs transition flex items-center gap-1.5 cursor-pointer">
                                                 <i class="fa-solid fa-bolt text-amber-500"></i> Resumo Rápido
                                             </button>
@@ -28868,12 +29045,14 @@ storage: {
                                                     <!-- Ações do Card -->
                                                     <div class="pt-4 border-t border-slate-100 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-2">
                                                         <div class="flex flex-wrap items-center gap-2">
-                                                            <button type="button" onclick="app.diarioBordo.continuarTurma('${item.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs hover:shadow transition flex items-center gap-1.5 cursor-pointer active:scale-95" title="Iniciar diário de hoje para esta turma com previstos ajustados">
-                                                                <i class="fa-solid fa-calendar-plus"></i> + Diário de Hoje
-                                                            </button>
-                                                            <button type="button" onclick="app.diarioBordo.editarDiario('${item.id}')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
-                                                                <i class="fa-solid fa-pen-to-square text-xs text-emerald-600"></i> Visualizar / Editar
-                                                            </button>
+                                                            ${app.diarioBordo.canEditDiario(item) ? `
+                                                                <button type="button" onclick="app.diarioBordo.continuarTurma('${item.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs hover:shadow transition flex items-center gap-1.5 cursor-pointer active:scale-95" title="Iniciar diário de hoje para esta turma com previstos ajustados">
+                                                                    <i class="fa-solid fa-calendar-plus"></i> + Diário de Hoje
+                                                                </button>
+                                                                <button type="button" onclick="app.diarioBordo.editarDiario('${item.id}')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
+                                                                    <i class="fa-solid fa-pen-to-square text-xs text-emerald-600"></i> Visualizar / Editar
+                                                                </button>
+                                                            ` : ''}
                                                             ${(() => {
                                                                 const turmaVinc = app.diarioBordo.findTurmaForDiario(item);
                                                                 return turmaVinc ? `
@@ -32359,31 +32538,52 @@ storage: {
 
                 abrirModalOperacoesMonitor(matricula) {
                     const normMat = app.storage._normalizeMat(matricula);
-                    const u = (app.users || []).find(x => app.storage._normalizeMat(x.matricula) === normMat);
-                    if (!u) return;
+                    const matches = (app.users || []).filter(x => x && app.storage._normalizeMat(x.matricula) === normMat);
+                    if (matches.length === 0) return;
+                    const u = matches.slice().sort((a, b) => Number(b.operacoesUpdatedAt || 0) - Number(a.operacoesUpdatedAt || 0))[0];
                     const esc = (v) => (app.utils && app.utils.escapeHtml) ? app.utils.escapeHtml(v) : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+                    const normOp = (v) => (app.utils && app.utils.fixEncoding ? app.utils.fixEncoding(String(v || '')) : String(v || '')).trim().toUpperCase();
                     app.syncOperacoesFromSetorial();
-                    const opsSetoriais = app.getOperacoesSetoriais();
-                    const userOpsUpper = (Array.isArray(u.operacoes) ? u.operacoes : []).map(o => String(o).trim().toUpperCase());
+                    const opsSetoriais = [...(app.getOperacoesSetoriais() || [])];
+                    const rawUserOps = (Array.isArray(u.operacoes) ? u.operacoes : Object.values(u.operacoes || {})).filter(Boolean);
+                    const userOpsUpper = [...new Set(rawUserOps.map(normOp).filter(Boolean))];
+                    const knownSetUpper = new Set(opsSetoriais.map(op => normOp(op.nome)));
+                    userOpsUpper.forEach(opU => {
+                        if (!knownSetUpper.has(opU)) {
+                            knownSetUpper.add(opU);
+                            opsSetoriais.push({ nome: opU, hc: app.getHeadcountOperacao(opU) || 0, headcount: app.getHeadcountOperacao(opU) || 0, _extraSaved: true });
+                        }
+                    });
                     const targetTipo = String(u.tipoAcesso || 'Qualidade').trim();
                     const targetIsTrein = targetTipo === 'Treinamento';
                     const targetIsQual = targetTipo === 'Qualidade';
                     const frenteLabel = targetIsTrein ? 'Treinamento' : (targetIsQual ? 'Qualidade' : targetTipo);
+
+                    // Agrupa colegas por matricula normalizada para evitar contagem duplicada
+                    const uniquePeersByMat = new Map();
+                    (app.users || []).forEach(x => {
+                        if (!x || app.isUserOperador(x)) return;
+                        const xMat = app.storage._normalizeMat(x.matricula);
+                        if (!xMat || xMat === normMat) return;
+                        const prev = uniquePeersByMat.get(xMat);
+                        if (!prev || Number(x.operacoesUpdatedAt || 0) >= Number(prev.operacoesUpdatedAt || 0)) {
+                            uniquePeersByMat.set(xMat, x);
+                        }
+                    });
+                    const uniquePeers = Array.from(uniquePeersByMat.values());
 
                     let listHtml = '';
                     if (opsSetoriais.length === 0) {
                         listHtml = `<div class="p-6 text-center text-slate-400 italic text-sm">Nenhuma operação encontrada. Importe a Base RH na aba <strong>Visão Geral Setorial</strong> para carregar as operações e a quantidade de operadores.</div>`;
                     } else {
                         listHtml = opsSetoriais.map(op => {
-                            const opUpper = String(op.nome || '').trim().toUpperCase();
+                            const opUpper = normOp(op.nome);
                             const isChecked = userOpsUpper.includes(opUpper);
                             const colegasQual = [];
                             const colegasTrein = [];
-                            (app.users || []).forEach(x => {
-                                if (!x || app.isUserOperador(x)) return;
-                                if (app.storage._normalizeMat(x.matricula) === normMat) return;
-                                const xOps = Array.isArray(x.operacoes) ? x.operacoes : [];
-                                if (!xOps.some(uo => String(uo || '').trim().toUpperCase() === opUpper)) return;
+                            uniquePeers.forEach(x => {
+                                const xOps = Array.isArray(x.operacoes) ? x.operacoes : Object.values(x.operacoes || {});
+                                if (!xOps.some(uo => normOp(uo) === opUpper)) return;
                                 const pNome = app.utils.fixEncoding(x.nome || '').split(' ')[0];
                                 const xt = String(x.tipoAcesso || 'Qualidade').trim();
                                 if (xt === 'Treinamento') colegasTrein.push(pNome);
@@ -32484,8 +32684,8 @@ storage: {
                     if (!u) return;
 
                     const opsAntes = Array.isArray(u.operacoes) ? [...u.operacoes] : [];
-                    const checks = document.querySelectorAll('.hier-op-check:checked');
-                    const novasOps = Array.from(checks).map(c => c.value).filter(Boolean);
+                    const checks = document.querySelectorAll('#modal-content .hier-op-check:checked');
+                    const novasOps = [...new Set(Array.from(checks).map(c => String(c.value || '').trim()).filter(Boolean))];
                     const nowTs = Date.now();
                     const nowIso = new Date().toISOString();
 
@@ -32521,7 +32721,7 @@ storage: {
                         operacoes: novasOps,
                         operacoesUpdatedAt: nowTs,
                         atualizadoEm: nowIso
-                    }).then(() => {
+                    }, { verifyOperacoesReadback: true }).then(() => {
                         const gm = document.getElementById('global-modal');
                         if (gm) gm.classList.add('hidden');
                         app.ui._refreshSpanOrHierarquiaInPlace();
@@ -32826,9 +33026,21 @@ storage: {
                     const isTrackQual = (u) => Boolean(u && !app.isUserOperador(u) && String(u.tipoAcesso || 'Qualidade').trim() === 'Qualidade');
                     const isTrackTrein = (u) => Boolean(u && !app.isUserOperador(u) && String(u.tipoAcesso || '').trim() === 'Treinamento');
 
-                    const monitoresQualidade = app.users.filter(isTrackQual);
-                    const equipeTreinamento = app.users.filter(isTrackTrein);
-                    const responsaveisSpan = app.users.filter(u => isTrackQual(u) || isTrackTrein(u));
+                    const dedupByMat = (list) => {
+                        const map = new Map();
+                        (list || []).forEach(u => {
+                            const k = app.storage._normalizeMat(u && u.matricula);
+                            if (!k) return;
+                            const prev = map.get(k);
+                            if (!prev || Number(u.operacoesUpdatedAt || 0) >= Number(prev.operacoesUpdatedAt || 0)) {
+                                map.set(k, u);
+                            }
+                        });
+                        return Array.from(map.values());
+                    };
+                    const monitoresQualidade = dedupByMat((app.users || []).filter(isTrackQual));
+                    const equipeTreinamento = dedupByMat((app.users || []).filter(isTrackTrein));
+                    const responsaveisSpan = dedupByMat((app.users || []).filter(u => isTrackQual(u) || isTrackTrein(u)));
 
                     // Mapa operação -> responsáveis por frente separada (Qualidade x Treinamento)
                     const mapaOpsQual = {};
@@ -54940,9 +55152,10 @@ storage: {
                     document.getElementById('edit-foto').value = '';
                 
                     app.syncOperacoesFromSetorial();
+                    const uOpsUpper = (Array.isArray(u.operacoes) ? u.operacoes : Object.values(u.operacoes || {})).map(o => String(o || '').trim().toUpperCase()).filter(Boolean);
                     const containerOps = document.getElementById('edit-ops-container');
                     containerOps.innerHTML = Object.values(app.operacoesList).map(op => {
-                        const checked = (u.operacoes || []).includes(op.nome) ? 'checked' : '';
+                        const checked = uOpsUpper.includes(String(op.nome || '').trim().toUpperCase()) ? 'checked' : '';
                         const hc = app.getHeadcountOperacao(op.nome);
                         return `<label class="flex items-center justify-between gap-2 p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-green-500 transition-colors"><span class="flex items-center gap-2 min-w-0"><input type="checkbox" value="${op.nome}" class="edit-op-check w-4 h-4 accent-purple-600 shrink-0" ${checked}> <span class="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase truncate">${op.nome}</span></span><span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 shrink-0">${hc} op.</span></label>`;
                     }).join('');
@@ -55015,6 +55228,7 @@ storage: {
                         app.users[idx].tipoAcesso = tipoAcesso;
                         app.users[idx].subclasse = subclasse;
                         app.users[idx].operacoes = operacoes;
+                        app.users[idx].operacoesUpdatedAt = Date.now();
                         app.users[idx].abasLiberadas = abasLiberadas;
                         if (tipoAcesso === 'Operador') {
                             app.users[idx].cargo = 'Operador em Treinamento';
@@ -55098,6 +55312,7 @@ storage: {
                                     roleUpdatedAt: nowRoleTs,
                                     gestorMatricula: app.users[idx].gestorMatricula || null,
                                     operacoes,
+                                    operacoesUpdatedAt: app.users[idx].operacoesUpdatedAt || Date.now(),
                                     abasLiberadas,
                                     atualizadoEm: app.users[idx].atualizadoEm
                                 };
@@ -62719,6 +62934,17 @@ Object.assign(app.ui, {
 
                     renderView_ProdutividadeGTD(container) {
                         const st = this._initGtdUiState();
+                        const canDemandasLideranca = !!(app.demandasGestao && app.demandasGestao.canAccess());
+                        if (!canDemandasLideranca && st.viewTab === 'lideranca') {
+                            st.viewTab = 'gtd';
+                        }
+                        if (canDemandasLideranca) {
+                            app.demandasGestao._loadLocal();
+                            app.demandasGestao.reconcileMyLinkedDemands({ skipRender: true });
+                            if (!app.demandasGestao._loadedCloud && !app.demandasGestao._loadingCloud) {
+                                app.demandasGestao.fetchFromCloud(false);
+                            }
+                        }
                         try { localStorage.removeItem('draft_ux_gtd-capture-input'); } catch (e) {}
                         const focus = this.getGtdFocusState();
                         const notes = app.gtd.loadNotes();
@@ -63063,6 +63289,13 @@ Object.assign(app.ui, {
                                                     ${todayPendingCnt > 0 ? `<span class="px-1.5 py-0.2 rounded-full bg-sky-100 dark:bg-sky-900/70 text-sky-700 dark:text-sky-300 text-[10px] font-black">${todayPendingCnt} hoje</span>` : ''}
                                                 </button>`;
                                             })()}
+                                            ${canDemandasLideranca ? (() => {
+                                                const leadPendingCnt = app.demandasGestao.getMyOpenCount();
+                                                return `<button type="button" onclick="app.ui.gtdSetViewTab('lideranca')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'lideranca' ? 'bg-white dark:bg-slate-900 text-purple-600 dark:text-purple-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
+                                                    <i class="fa-solid fa-paper-plane"></i> Acompanhamento Liderança
+                                                    ${leadPendingCnt > 0 ? `<span class="px-1.5 py-0.2 rounded-full bg-purple-100 dark:bg-purple-900/70 text-purple-700 dark:text-purple-300 text-[10px] font-black tabular-nums">${leadPendingCnt}</span>` : ''}
+                                                </button>`;
+                                            })() : ''}
                                             <button type="button" onclick="app.ui.gtdSetViewTab('revisao')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'revisao' ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
                                                 <i class="fa-solid fa-list-check"></i> Revisão &amp; Concluídas (${metrics.byStage.concluida})
                                             </button>
@@ -63243,78 +63476,100 @@ Object.assign(app.ui, {
                         const stMeta = app.gtd.GTD_STAGES[n.gtdStatus] || app.gtd.GTD_STAGES.inbox;
                         const spMeta = n.triad ? app.gtd.TRIAD_SPHERES[n.triad] : null;
                         const dueBadge = app.gtd.formatDueBadge(n.dueDate);
+                        const ctxObj = n.gtdContext ? app.gtd.GTD_CONTEXTS.find(c => c.id === n.gtdContext && c.id !== '') : null;
                         const safeText = esc(n.text || '');
                         const safeDeleg = esc(n.delegatedTo || '');
                         const safeNext = esc(n.nextAction || '');
+                        const canLeaders = !!(app.demandasGestao && app.demandasGestao.canAccess());
+                        const isExpanded = !!(this._gtdExpandedCards && this._gtdExpandedCards.has(n.id));
+                        const hasMetaRow = Boolean(spMeta || n.twoMin || ctxObj || dueBadge || (n.gtdStatus === 'aguardando' && n.delegatedTo && !n.linkedDemandId) || (n.gtdStatus === 'projeto' && n.nextAction) || (n.assignedBy && !n.linkedDemandId) || (n.linkedDemandId && canLeaders) || (n.assignedByMat && !n.linkedDemandId) || (!n.linkedDemandId && canLeaders));
 
                         return `
-                            <div class="gtd-drag-card overflow-hidden min-w-0 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 ${spMeta ? spMeta.borderAccent : 'border-l-4 border-l-slate-300 dark:border-l-slate-600'} shadow-xs hover:shadow-md transition space-y-2.5"
+                            <div class="gtd-drag-card group overflow-hidden min-w-0 p-3 rounded-xl bg-white dark:bg-slate-900/95 border border-slate-200/85 dark:border-slate-800 ${spMeta ? spMeta.borderAccent : ''} shadow-2xs hover:shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition-all space-y-2"
                                 draggable="true" data-note-id="${n.id}"
                                 ondragstart="app.ui.gtdOnDragStart(event, '${n.id}')" ondragend="app.ui.gtdOnDragEnd(event)">
                                 <div class="flex items-start justify-between gap-2 min-w-0">
-                                    <div class="flex items-start gap-2 flex-1 min-w-0">
-                                        <button type="button" onclick="app.ui.gtdToggleDone('${n.id}')" class="mt-0.5 text-slate-300 hover:text-emerald-600 dark:text-slate-600 dark:hover:text-emerald-400 transition shrink-0" title="Concluir tarefa">
-                                            <i class="fa-regular fa-circle text-base"></i>
+                                    <div class="flex items-start gap-2.5 flex-1 min-w-0">
+                                        <button type="button" onclick="app.ui.gtdToggleDone('${n.id}')" class="mt-0.5 text-slate-300 hover:text-emerald-600 dark:text-slate-600 dark:hover:text-emerald-400 transition shrink-0 cursor-pointer" title="Concluir tarefa">
+                                            <i class="fa-regular fa-circle text-[15px]"></i>
                                         </button>
-                                        <textarea rows="2" style="field-sizing: content; overflow: hidden;" onfocus="const c=this.closest('.gtd-drag-card');if(c)c.draggable=false;" onblur="const c=this.closest('.gtd-drag-card');if(c)c.draggable=true;"
+                                        <textarea rows="1" style="field-sizing: content; overflow: hidden;" onfocus="const c=this.closest('.gtd-drag-card');if(c)c.draggable=false;" onblur="const c=this.closest('.gtd-drag-card');if(c)c.draggable=true;"
                                             oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'; app.ui.gtdUpdateFieldLive('${n.id}', 'text', this.value)"
                                             placeholder="Descreva a ação..."
-                                            class="w-full min-w-0 min-h-[2.4rem] bg-transparent text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 resize-none outline-none leading-snug overflow-hidden">${safeText}</textarea>
+                                            class="w-full min-w-0 min-h-[1.35rem] bg-transparent text-[13px] font-semibold text-slate-800 dark:text-slate-100 resize-none outline-none leading-snug overflow-hidden">${safeText}</textarea>
                                     </div>
-                                    <button type="button" onclick="app.ui.gtdDeleteNote('${n.id}')" class="p-1 rounded-lg text-slate-300 hover:text-rose-500 transition shrink-0" title="Excluir">
-                                        <i class="fa-solid fa-trash-can text-xs"></i>
-                                    </button>
-                                </div>
-
-                                ${n.gtdStatus === 'aguardando' ? `
-                                    <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 min-w-0">
-                                        <i class="fa-solid fa-user-clock text-[10px] text-amber-600 shrink-0"></i>
-                                        <input type="text" value="${safeDeleg}" title="${safeDeleg}" onfocus="const c=this.closest('.gtd-drag-card');if(c)c.draggable=false;" onblur="const c=this.closest('.gtd-drag-card');if(c)c.draggable=true;"
-                                            oninput="app.ui.gtdUpdateFieldLive('${n.id}', 'delegatedTo', this.value)"
-                                            placeholder="Cobrar retorno de quem?" class="flex-1 min-w-0 bg-transparent text-[11px] font-bold text-amber-900 dark:text-amber-200 placeholder-amber-600/50 outline-none" />
-                                    </div>
-                                ` : (n.gtdStatus === 'projeto' ? `
-                                    <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200/80 dark:border-purple-800/50 min-w-0">
-                                        <i class="fa-solid fa-shoe-prints text-[10px] text-purple-600 shrink-0"></i>
-                                        <input type="text" value="${safeNext}" title="${safeNext}" onfocus="const c=this.closest('.gtd-drag-card');if(c)c.draggable=false;" onblur="const c=this.closest('.gtd-drag-card');if(c)c.draggable=true;"
-                                            oninput="app.ui.gtdUpdateFieldLive('${n.id}', 'nextAction', this.value)"
-                                            placeholder="Próximo passo físico..." class="flex-1 min-w-0 bg-transparent text-[11px] font-bold text-purple-900 dark:text-purple-200 placeholder-purple-500/50 outline-none" />
-                                    </div>
-                                ` : '')}
-
-                                <div class="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                                    <div class="flex flex-wrap items-center gap-1 min-w-0">
-                                        ${viewMode === 'gtd' ? ['importante', 'urgente', 'circunstancial'].map(spKey => {
-                                            const sp = app.gtd.TRIAD_SPHERES[spKey];
-                                            const act = n.triad === spKey;
-                                            return `<button type="button" onclick="app.ui.gtdSetTriad('${n.id}', '${spKey}')" class="px-1.5 py-0.5 rounded-full border text-[10px] font-extrabold transition ${act ? sp.pillActive : sp.pillIdle}" title="${sp.label}">${sp.short}</button>`;
-                                        }).join('') : `
-                                            <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${stMeta.badgeClass}">${stMeta.label}</span>
-                                        `}
-                                        <button type="button" onclick="app.ui.gtdToggleTwoMin('${n.id}')" class="px-1.5 py-0.5 rounded-full border text-[10px] font-extrabold transition ${n.twoMin ? 'bg-amber-500 text-white border-amber-500' : 'bg-slate-50 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700 hover:text-amber-500'}" title="Regra dos 2 Minutos">
-                                            <i class="fa-solid fa-bolt text-[9px]"></i> 2m
-                                        </button>
-                                        ${n.assignedBy ? `<span class="px-1.5 py-0.5 rounded-full border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold" title="Tarefa enviada por ${esc(n.assignedBy)}"><i class="fa-solid fa-paper-plane text-[8px] mr-0.5"></i> De: ${esc(n.assignedBy.split(' ')[0])}</span>` : ''}
-                                        ${n.assignedByMat ? `<button type="button" onclick="app.ui.openResponderDemandaModal('${n.id}')" class="px-1.5 py-0.5 rounded-full border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold transition cursor-pointer" title="${n.lastReplyText ? esc('Última resposta: ' + n.lastReplyText) : 'Responder para ' + esc(n.assignedBy || 'quem enviou')}"><i class="fa-solid fa-reply text-[8px] mr-0.5"></i> ${n.lastReplyText ? 'Respondido' : 'Responder'}</button>` : ''}
-                                        ${dueBadge ? `<span class="px-1.5 py-0.5 rounded-full border text-[10px] font-bold ${dueBadge.cls}">${dueBadge.label}</span>` : ''}
-                                    </div>
-
-                                    <div class="flex items-center gap-1.5 w-full min-w-0">
-                                        <select onchange="app.ui.gtdMoveStage('${n.id}', this.value)" class="flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 outline-none cursor-pointer truncate" title="Mover estágio GTD">
-                                            ${Object.values(app.gtd.GTD_STAGES).map(g => `<option value="${g.id}" ${n.gtdStatus === g.id ? 'selected' : ''}>${g.label}</option>`).join('')}
-                                        </select>
-                                        <button type="button" onclick="app.ui.gtdStartFocus('${n.id}', ${n.twoMin ? 2 : 25})" class="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-600 text-indigo-600 dark:text-indigo-300 hover:text-white transition shrink-0" title="Iniciar Foco nesta tarefa (${n.twoMin ? '2' : '25'} min)">
+                                    <div class="flex items-center gap-0.5 shrink-0 opacity-45 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                                        <button type="button" onclick="app.ui.gtdStartFocus('${n.id}', ${n.twoMin ? 2 : 25})" class="w-6 h-6 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 flex items-center justify-center transition cursor-pointer" title="Iniciar Foco (${n.twoMin ? '2' : '25'} min)">
                                             <i class="fa-solid fa-play text-[10px]"></i>
                                         </button>
+                                        <button type="button" onclick="app.ui.gtdToggleCardExpand('${n.id}')" class="w-6 h-6 rounded-md flex items-center justify-center transition cursor-pointer ${isExpanded ? 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60' : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}" title="Editar prazo, etapa, esfera ou objetivo">
+                                            <i class="fa-solid fa-sliders text-[10px]"></i>
+                                        </button>
+                                        <button type="button" onclick="app.ui.gtdDeleteNote('${n.id}')" class="w-6 h-6 rounded-md text-slate-300 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center transition cursor-pointer" title="Excluir card">
+                                            <i class="fa-solid fa-trash-can text-[10px]"></i>
+                                        </button>
                                     </div>
                                 </div>
 
-                                <div class="grid grid-cols-2 gap-1.5 w-full items-center text-[10px] text-slate-500 dark:text-slate-400 font-bold">
-                                    <select onchange="app.ui.gtdUpdateFieldAndRender('${n.id}', 'gtdContext', this.value)" class="w-full min-w-0 bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-1.5 py-1 text-[10px] outline-none truncate cursor-pointer" title="Objetivo da tarefa">
-                                        ${app.gtd.GTD_CONTEXTS.map(c => `<option value="${c.id}" ${n.gtdContext === c.id ? 'selected' : ''}>${c.id ? c.label : 'Objetivo'}</option>`).join('')}
-                                    </select>
-                                    <input type="date" value="${n.dueDate || ''}" onchange="app.ui.gtdUpdateFieldAndRender('${n.id}', 'dueDate', this.value)" class="w-full min-w-0 bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-1.5 py-1 text-[10px] outline-none" title="Definir prazo" />
-                                </div>
+                                ${hasMetaRow ? `
+                                    <div class="flex flex-wrap items-center gap-1.5 pl-6 min-w-0">
+                                        ${viewMode === 'triade' ? `<span class="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${stMeta.badgeClass}">${stMeta.short}</span>` : ''}
+                                        ${spMeta && viewMode !== 'triade' ? `
+                                            <button type="button" onclick="app.ui.gtdCycleTriad('${n.id}')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${spMeta.pillActive}" title="Esfera Tríade (${spMeta.label}) — clique para alternar">
+                                                <span class="w-1.5 h-1.5 rounded-full ${spMeta.barColor}"></span>${spMeta.short}
+                                            </button>
+                                        ` : ''}
+                                        ${n.twoMin ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 text-[10px] font-semibold" title="Regra dos 2 minutos">2m</span>` : ''}
+                                        ${ctxObj ? `<span class="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium">${esc(ctxObj.label)}</span>` : ''}
+                                        ${dueBadge ? `<span class="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold tabular-nums ${dueBadge.cls}">${dueBadge.label}</span>` : ''}
+                                        ${(n.gtdStatus === 'aguardando' && safeDeleg && !n.linkedDemandId) ? `<span class="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium inline-flex items-center gap-1"><i class="fa-regular fa-user text-[9px] text-slate-400"></i>${safeDeleg}</span>` : ''}
+                                        ${(n.gtdStatus === 'projeto' && safeNext) ? `<span class="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium truncate max-w-[180px]" title="${safeNext}"><i class="fa-solid fa-turn-up fa-rotate-90 text-[9px] text-slate-400 mr-1"></i>${safeNext}</span>` : ''}
+                                        ${n.assignedBy && !n.linkedDemandId ? `<span class="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium">De: ${esc(n.assignedBy.split(' ')[0])}</span>` : ''}
+                                        ${(n.linkedDemandId && canLeaders) ? app.demandasGestao.getCardBadgeHtml(n) : ''}
+                                        ${n.assignedByMat && !n.linkedDemandId ? `<button type="button" onclick="app.ui.openResponderDemandaModal('${n.id}')" class="px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/50 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold transition cursor-pointer">${n.lastReplyText ? 'Respondido' : 'Responder'}</button>` : ''}
+                                        ${(canLeaders && !n.linkedDemandId) ? `
+                                            <button type="button" onclick="app.demandasGestao.openSendFromCardModal('${n.id}')" class="ml-auto px-1.5 py-0.5 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-[10px] font-semibold transition cursor-pointer inline-flex items-center gap-1 opacity-75 group-hover:opacity-100" title="Enviar este card para Gestor, Gerente ou Dev e acompanhar">
+                                                <i class="fa-solid fa-paper-plane text-[9px]"></i> Enviar
+                                            </button>
+                                        ` : ''}
+                                    </div>
+                                ` : ''}
+
+                                ${isExpanded ? `
+                                    <div class="mt-2 pt-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 -mx-3 -mb-3 px-3 pb-3 space-y-2">
+                                        <div class="flex flex-wrap items-center justify-between gap-1.5">
+                                            <div class="flex flex-wrap items-center gap-1">
+                                                ${['importante', 'urgente', 'circunstancial'].map(spKey => {
+                                                    const sp = app.gtd.TRIAD_SPHERES[spKey];
+                                                    const act = n.triad === spKey;
+                                                    return `<button type="button" onclick="app.ui.gtdSetTriad('${n.id}', '${spKey}')" class="px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${act ? sp.pillActive : sp.pillIdle}">${sp.label}</button>`;
+                                                }).join('')}
+                                                <button type="button" onclick="app.ui.gtdToggleTwoMin('${n.id}')" class="px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${n.twoMin ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300' : 'bg-white dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'}">2 min</button>
+                                            </div>
+                                            ${n.linkedDemandId && canLeaders ? `<button type="button" onclick="app.demandasGestao.openDetailModal('${esc(n.linkedDemandId)}')" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">Acompanhar</button>` : ''}
+                                        </div>
+
+                                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                                            <select onchange="app.ui.gtdMoveStage('${n.id}', this.value)" class="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Estágio GTD">
+                                                ${Object.values(app.gtd.GTD_STAGES).map(g => `<option value="${g.id}" ${n.gtdStatus === g.id ? 'selected' : ''}>${g.label}</option>`).join('')}
+                                            </select>
+                                            <select onchange="app.ui.gtdUpdateFieldAndRender('${n.id}', 'gtdContext', this.value)" class="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Objetivo">
+                                                ${app.gtd.GTD_CONTEXTS.map(c => `<option value="${c.id}" ${n.gtdContext === c.id ? 'selected' : ''}>${c.id ? c.label : 'Sem objetivo'}</option>`).join('')}
+                                            </select>
+                                            <input type="date" value="${n.dueDate || ''}" onchange="app.ui.gtdUpdateFieldAndRender('${n.id}', 'dueDate', this.value)" class="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 outline-none" title="Prazo" />
+                                        </div>
+
+                                        ${n.gtdStatus === 'aguardando' ? `
+                                            <input type="text" value="${safeDeleg}" onfocus="const c=this.closest('.gtd-drag-card');if(c)c.draggable=false;" onblur="const c=this.closest('.gtd-drag-card');if(c)c.draggable=true;"
+                                                oninput="app.ui.gtdUpdateFieldLive('${n.id}', 'delegatedTo', this.value)"
+                                                placeholder="Cobrar retorno de quem?" class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 outline-none focus:border-indigo-400" />
+                                        ` : (n.gtdStatus === 'projeto' ? `
+                                            <input type="text" value="${safeNext}" onfocus="const c=this.closest('.gtd-drag-card');if(c)c.draggable=false;" onblur="const c=this.closest('.gtd-drag-card');if(c)c.draggable=true;"
+                                                oninput="app.ui.gtdUpdateFieldLive('${n.id}', 'nextAction', this.value)"
+                                                placeholder="Próximo passo físico..." class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 outline-none focus:border-indigo-400" />
+                                        ` : '')}
+                                    </div>
+                                ` : ''}
                             </div>
                         `;
                     },
@@ -63335,33 +63590,33 @@ Object.assign(app.ui, {
                             };
 
                             const cols = [
-                                { id: 'inbox', title: '1. Caixa de Entrada', sub: 'Capturado agora (ainda não processado)', icon: 'fa-inbox', headCls: 'text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700', items: filtered.filter(n => n.gtdStatus === 'inbox') },
-                                { id: 'proxima', title: '2. Próximas Ações', sub: 'Executar — Urgentes e 2m no topo', icon: 'fa-bolt', headCls: 'text-indigo-700 dark:text-indigo-300 border-indigo-400', items: filtered.filter(n => n.gtdStatus === 'proxima').sort(sortExec) },
-                                { id: 'aguardando', title: '3. Aguardando', sub: 'Cobrar retorno de terceiros', icon: 'fa-hourglass-half', headCls: 'text-amber-700 dark:text-amber-300 border-amber-400', items: filtered.filter(n => n.gtdStatus === 'aguardando') },
-                                { id: 'projeto', title: '4. Projetos & Algum Dia', sub: 'Entregas multi-etapas e ideias futuras', icon: 'fa-diagram-project', headCls: 'text-purple-700 dark:text-purple-300 border-purple-400', items: filtered.filter(n => n.gtdStatus === 'projeto' || n.gtdStatus === 'algum_dia') }
+                                { id: 'inbox', title: 'Caixa de Entrada', sub: 'Capturado — definir próximo passo', dot: 'bg-slate-400', items: filtered.filter(n => n.gtdStatus === 'inbox') },
+                                { id: 'proxima', title: 'Próximas Ações', sub: 'Priorizadas para executar', dot: 'bg-indigo-500', items: filtered.filter(n => n.gtdStatus === 'proxima').sort(sortExec) },
+                                { id: 'aguardando', title: 'Aguardando', sub: 'Acompanhar retorno de terceiros', dot: 'bg-amber-500', items: filtered.filter(n => n.gtdStatus === 'aguardando') },
+                                { id: 'projeto', title: 'Projetos & Algum Dia', sub: 'Múltiplas etapas e futuras', dot: 'bg-violet-500', items: filtered.filter(n => n.gtdStatus === 'projeto' || n.gtdStatus === 'algum_dia') }
                             ];
 
                             return `
-                                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+                                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5 items-start">
                                     ${cols.map(col => `
-                                        <div class="gtd-drop-col min-w-0 rounded-3xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 p-4 space-y-3 min-h-[340px] transition-all"
+                                        <div class="gtd-drop-col min-w-0 rounded-2xl bg-slate-100/75 dark:bg-slate-900/55 border border-slate-200/80 dark:border-slate-800 p-3 space-y-2.5 min-h-[340px] transition-all"
                                             ondragover="app.ui.gtdOnDragOver(event, this)" ondragleave="app.ui.gtdOnDragLeave(this)" ondrop="app.ui.gtdOnDropColumn(event, this, 'gtd', '${col.id}')">
-                                            <div class="flex items-center justify-between gap-2 pb-2.5 border-b-2 ${col.headCls}">
+                                            <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-800">
                                                 <div class="min-w-0 flex-1">
-                                                    <h3 class="text-sm font-black flex items-center gap-1.5"><i class="fa-solid ${col.icon} shrink-0"></i> <span class="truncate">${col.title}</span></h3>
-                                                    <p class="text-[11px] opacity-75 font-medium truncate" title="${col.sub}">${col.sub}</p>
+                                                    <h3 class="text-[13px] font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2"><span class="w-2 h-2 rounded-full ${col.dot} shrink-0"></span><span class="truncate">${col.title}</span></h3>
+                                                    <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" title="${col.sub}">${col.sub}</p>
                                                 </div>
-                                                <div class="flex items-center gap-1.5 shrink-0">
-                                                    <span class="px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 text-xs font-black border border-slate-200 dark:border-slate-700">${col.items.length}</span>
-                                                    <button type="button" onclick="app.ui.gtdCreateInColumn('gtd', '${col.id}')" class="w-7 h-7 rounded-xl bg-white dark:bg-slate-800 hover:bg-indigo-600 hover:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center text-xs transition" title="Adicionar card nesta coluna">
+                                                <div class="flex items-center gap-1 shrink-0">
+                                                    <span class="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 tabular-nums">${col.items.length}</span>
+                                                    <button type="button" onclick="app.ui.gtdCreateInColumn('gtd', '${col.id}')" class="w-6 h-6 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-900 hover:text-white dark:hover:bg-white dark:hover:text-slate-900 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center text-[11px] text-slate-600 dark:text-slate-300 transition cursor-pointer" title="Adicionar card">
                                                         <i class="fa-solid fa-plus"></i>
                                                     </button>
                                                 </div>
                                             </div>
-                                            <div class="space-y-3">
+                                            <div class="space-y-2">
                                                 ${col.items.length > 0
                                                     ? col.items.map(n => this._buildGtdTaskCardHtml(n, 'gtd')).join('')
-                                                    : `<div class="py-10 text-center text-xs text-slate-400 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">Arraste um bloco para cá ou clique em +</div>`}
+                                                    : `<div class="py-8 text-center text-[11px] text-slate-400 border border-dashed border-slate-300/70 dark:border-slate-700 rounded-xl">Arraste um card ou clique em +</div>`}
                                             </div>
                                         </div>
                                     `).join('')}
@@ -63373,44 +63628,44 @@ Object.assign(app.ui, {
                             const filtered = this._filterGtdNotes(notes, false);
                             const semEsfera = filtered.filter(n => !n.triad);
                             const cols = [
-                                { id: 'importante', title: 'Esfera Importante', sub: 'Meta ideal: 70% — Gera resultado planejado sem pressa', icon: 'fa-bullseye', headCls: 'text-emerald-700 dark:text-emerald-300 border-emerald-500', pct: metrics.triadPct.importante, items: filtered.filter(n => n.triad === 'importante') },
-                                { id: 'urgente', title: 'Esfera Urgente', sub: 'Meta ideal: até 20% — Prazo imediato ou crise', icon: 'fa-fire', headCls: 'text-rose-700 dark:text-rose-300 border-rose-500', pct: metrics.triadPct.urgente, items: filtered.filter(n => n.triad === 'urgente') },
-                                { id: 'circunstancial', title: 'Esfera Circunstancial', sub: 'Meta ideal: até 10% — Delegue, automatize ou elimine', icon: 'fa-wind', headCls: 'text-amber-700 dark:text-amber-300 border-amber-500', pct: metrics.triadPct.circunstancial, items: filtered.filter(n => n.triad === 'circunstancial') }
+                                { id: 'importante', title: 'Esfera Importante', sub: 'Meta ideal: 70% — Gera resultado planejado', dot: 'bg-emerald-500', pct: metrics.triadPct.importante, items: filtered.filter(n => n.triad === 'importante') },
+                                { id: 'urgente', title: 'Esfera Urgente', sub: 'Meta ideal: até 20% — Prazo imediato ou crise', dot: 'bg-rose-500', pct: metrics.triadPct.urgente, items: filtered.filter(n => n.triad === 'urgente') },
+                                { id: 'circunstancial', title: 'Esfera Circunstancial', sub: 'Meta ideal: até 10% — Delegue ou corte', dot: 'bg-amber-500', pct: metrics.triadPct.circunstancial, items: filtered.filter(n => n.triad === 'circunstancial') }
                             ];
 
                             return `
                                 <div class="space-y-4">
                                     ${semEsfera.length > 0 ? `
-                                        <div class="p-4 rounded-3xl bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
-                                            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-                                                <span class="text-xs font-black text-slate-700 dark:text-slate-200"><i class="fa-solid fa-inbox mr-1 text-indigo-500"></i> ${semEsfera.length} bloco(s) aguardando classificação na Tríade (arraste para uma esfera ou clique):</span>
+                                        <div class="p-3.5 rounded-2xl bg-slate-100/75 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700">
+                                            <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                                                <span class="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-slate-400"></span> ${semEsfera.length} card(s) aguardando esfera na Tríade</span>
                                             </div>
-                                            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                                            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                                                 ${semEsfera.map(n => this._buildGtdTaskCardHtml(n, 'gtd')).join('')}
                                             </div>
                                         </div>
                                     ` : ''}
 
-                                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+                                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5 items-start">
                                         ${cols.map(col => `
-                                            <div class="gtd-drop-col rounded-3xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 p-4 space-y-3 min-h-[360px] transition-all"
+                                            <div class="gtd-drop-col rounded-2xl bg-slate-100/75 dark:bg-slate-900/55 border border-slate-200/80 dark:border-slate-800 p-3 space-y-2.5 min-h-[360px] transition-all"
                                                 ondragover="app.ui.gtdOnDragOver(event, this)" ondragleave="app.ui.gtdOnDragLeave(this)" ondrop="app.ui.gtdOnDropColumn(event, this, 'triade', '${col.id}')">
-                                                <div class="flex items-center justify-between pb-2.5 border-b-2 ${col.headCls}">
+                                                <div class="flex items-center justify-between pb-2 border-b border-slate-200/80 dark:border-slate-800">
                                                     <div>
-                                                        <h3 class="text-sm font-black flex items-center gap-1.5"><i class="fa-solid ${col.icon}"></i> ${col.title} (${col.pct}%)</h3>
-                                                        <p class="text-[11px] opacity-75 font-medium">${col.sub}</p>
+                                                        <h3 class="text-[13px] font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2"><span class="w-2 h-2 rounded-full ${col.dot}"></span> ${col.title} <span class="text-slate-400 font-semibold">(${col.pct}%)</span></h3>
+                                                        <p class="text-[11px] text-slate-500 dark:text-slate-400">${col.sub}</p>
                                                     </div>
-                                                    <div class="flex items-center gap-1.5">
-                                                        <span class="px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 text-xs font-black border border-slate-200 dark:border-slate-700">${col.items.length}</span>
-                                                        <button type="button" onclick="app.ui.gtdCreateInColumn('triade', '${col.id}')" class="w-7 h-7 rounded-xl bg-white dark:bg-slate-800 hover:bg-indigo-600 hover:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center text-xs transition" title="Adicionar em ${col.title}">
+                                                    <div class="flex items-center gap-1">
+                                                        <span class="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 tabular-nums">${col.items.length}</span>
+                                                        <button type="button" onclick="app.ui.gtdCreateInColumn('triade', '${col.id}')" class="w-6 h-6 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-900 hover:text-white dark:hover:bg-white dark:hover:text-slate-900 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center text-[11px] text-slate-600 dark:text-slate-300 transition cursor-pointer" title="Adicionar em ${col.title}">
                                                             <i class="fa-solid fa-plus"></i>
                                                         </button>
                                                     </div>
                                                 </div>
-                                                <div class="space-y-3">
+                                                <div class="space-y-2">
                                                     ${col.items.length > 0
                                                         ? col.items.map(n => this._buildGtdTaskCardHtml(n, 'triade')).join('')
-                                                        : `<div class="py-10 text-center text-xs text-slate-400 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">Arraste um bloco para cá</div>`}
+                                                        : `<div class="py-8 text-center text-[11px] text-slate-400 border border-dashed border-slate-300/70 dark:border-slate-700 rounded-xl">Arraste um card ou clique em +</div>`}
                                                 </div>
                                             </div>
                                         `).join('')}
@@ -63421,6 +63676,12 @@ Object.assign(app.ui, {
 
                         if (st.viewTab === 'calendario') {
                             return this._buildGtdCalendarHtml(notes, metrics);
+                        }
+
+                        if (st.viewTab === 'lideranca') {
+                            return (app.demandasGestao && app.demandasGestao.canAccess())
+                                ? app.demandasGestao.buildEmbeddedHtml()
+                                : `<div class="p-8 rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 text-center text-xs font-bold text-rose-600">Acesso exclusivo para Gestores, Gerência e Dev.</div>`;
                         }
 
                         // Aba 4: Revisão Semanal GTD & Histórico de Concluídas
@@ -64029,6 +64290,30 @@ Object.assign(app.ui, {
 
                     gtdMoveStage(id, nextStage) {
                         app.gtd.updateNote(id, { gtdStatus: nextStage });
+                        if (app.demandasGestao && app.demandasGestao.canAccess() && typeof app.demandasGestao.syncFromGtdNoteUpdate === 'function') {
+                            app.demandasGestao.syncFromGtdNoteUpdate(id);
+                        }
+                        this.gtdRefresh(false);
+                    },
+
+                    gtdToggleCardExpand(id) {
+                        if (!this._gtdExpandedCards) this._gtdExpandedCards = new Set();
+                        if (this._gtdExpandedCards.has(id)) this._gtdExpandedCards.delete(id);
+                        else this._gtdExpandedCards.add(id);
+                        this.gtdRefresh(false);
+                    },
+
+                    gtdCycleTriad(id) {
+                        const notes = app.gtd.loadNotes();
+                        const cur = notes.find(n => n.id === id);
+                        if (!cur) return;
+                        const order = ['importante', 'urgente', 'circunstancial', ''];
+                        const idx = order.indexOf(cur.triad || '');
+                        const next = order[(idx + 1) % order.length];
+                        app.gtd.updateNote(id, { triad: next });
+                        if (app.demandasGestao && app.demandasGestao.canAccess() && typeof app.demandasGestao.syncFromGtdNoteUpdate === 'function') {
+                            app.demandasGestao.syncFromGtdNoteUpdate(id);
+                        }
                         this.gtdRefresh(false);
                     },
 
@@ -64037,6 +64322,9 @@ Object.assign(app.ui, {
                         const cur = notes.find(n => n.id === id);
                         if (!cur) return;
                         app.gtd.updateNote(id, { triad: cur.triad === sp ? '' : sp });
+                        if (app.demandasGestao && app.demandasGestao.canAccess() && typeof app.demandasGestao.syncFromGtdNoteUpdate === 'function') {
+                            app.demandasGestao.syncFromGtdNoteUpdate(id);
+                        }
                         this.gtdRefresh(false);
                     },
 
@@ -64046,6 +64334,9 @@ Object.assign(app.ui, {
                         if (!cur) return;
                         const nextStatus = cur.gtdStatus === 'concluida' ? 'proxima' : 'concluida';
                         app.gtd.updateNote(id, { gtdStatus: nextStatus });
+                        if (cur.linkedDemandId && app.demandasGestao && app.demandasGestao.canAccess() && typeof app.demandasGestao.syncFromGtdToggle === 'function') {
+                            app.demandasGestao.syncFromGtdToggle(cur.linkedDemandId, nextStatus === 'concluida');
+                        }
                         const fState = this.getGtdFocusState();
                         if (nextStatus === 'concluida' && (fromFocus || fState.noteId === id)) {
                             this.gtdClearFocus();
@@ -64076,10 +64367,18 @@ Object.assign(app.ui, {
                         const patch = {};
                         patch[field] = val;
                         app.gtd.updateNote(id, patch);
+                        if (app.demandasGestao && app.demandasGestao.canAccess() && typeof app.demandasGestao.syncFromGtdNoteUpdate === 'function') {
+                            app.demandasGestao.syncFromGtdNoteUpdate(id);
+                        }
                         this.gtdRefresh(false);
                     },
 
                     gtdDeleteNote(id) {
+                        const notes = app.gtd.loadNotes();
+                        const cur = notes.find(n => n.id === id);
+                        if (cur && cur.linkedDemandId && app.demandasGestao && typeof app.demandasGestao.markDismissedDemand === 'function') {
+                            app.demandasGestao.markDismissedDemand(cur.linkedDemandId);
+                        }
                         const fState = this.getGtdFocusState();
                         if (fState.noteId === id) this.gtdClearFocus();
                         app.gtd.deleteNote(id);
@@ -65629,12 +65928,7 @@ app.harmonyCtrl = {
                 totalPerguntas++;
                 if (q.flag === 'nao_entrou') naoEntrou++;
                 else if (q.flag === 'metadados') metadados++;
-                else if (q.flag === 'minutagem') {
-                    minutagem++;
-                    if (q.minutagemResolvida) minutagemResolvida++;
-                } else {
-                    inclusa++;
-                }
+                else inclusa++;
                 if (Array.isArray(q.versoes)) {
                     q.versoes.forEach(v => {
                         if (Array.isArray(v.problemasInsight)) {
@@ -65711,7 +66005,7 @@ app.harmonyCtrl = {
     _renderKpisHtml(allProjetos) {
         const st = this._calcStats(allProjetos);
         return `
-            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <div class="bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl p-4 rounded-2xl border border-white/75 dark:border-slate-700/80 shadow-sm transition hover:shadow-md">
                     <div class="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center justify-between">
                         <span>Datalakes / Form.</span><i class="fa-solid fa-database" style="color: var(--theme-color);"></i>
@@ -65733,13 +66027,6 @@ app.harmonyCtrl = {
                     <div class="text-2xl font-black text-violet-700 dark:text-violet-300 tabular-nums mt-1.5">${st.metadados}</div>
                     <div class="text-[10px] font-medium text-slate-400 mt-0.5">Via metadado mapeado</div>
                 </div>
-                <div class="bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl p-4 rounded-2xl border border-sky-200/80 dark:border-sky-800/60 shadow-sm transition hover:shadow-md">
-                    <div class="text-[10px] font-black text-sky-600 dark:text-sky-400 uppercase tracking-wider flex items-center justify-between">
-                        <span>Minutagem</span><i class="fa-solid fa-stopwatch text-sky-500"></i>
-                    </div>
-                    <div class="text-2xl font-black text-sky-700 dark:text-sky-300 tabular-nums mt-1.5">${st.minutagemResolvida}<span class="text-xs font-bold opacity-75">/${st.minutagem}</span></div>
-                    <div class="text-[10px] font-medium text-slate-400 mt-0.5">Entregues pela Harmony</div>
-                </div>
                 <div class="bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl p-4 rounded-2xl border border-rose-200/80 dark:border-rose-800/60 shadow-sm transition hover:shadow-md">
                     <div class="text-[10px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-wider flex items-center justify-between">
                         <span>Não Entrou</span><i class="fa-solid fa-ban text-rose-500"></i>
@@ -65760,10 +66047,8 @@ app.harmonyCtrl = {
 
     _renderProjSummaryBadgeHtml(proj) {
         const list = Array.isArray(proj.perguntas) ? proj.perguntas : [];
-        const inc = list.filter(q => q && q.flag === 'inclusa').length;
+        const inc = list.filter(q => q && q.flag !== 'nao_entrou' && q.flag !== 'metadados').length;
         const meta = list.filter(q => q && q.flag === 'metadados').length;
-        const minOk = list.filter(q => q && q.flag === 'minutagem' && q.minutagemResolvida).length;
-        const minTot = list.filter(q => q && q.flag === 'minutagem').length;
         const nao = list.filter(q => q && q.flag === 'nao_entrou').length;
         let pendErr = 0;
         list.forEach(q => {
@@ -65777,7 +66062,6 @@ app.harmonyCtrl = {
             <span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-extrabold tabular-nums">${list.length} perg.</span>
             <span class="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold tabular-nums">${inc} inclusas</span>
             ${meta > 0 ? `<span class="px-2 py-0.5 rounded-md bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 text-[10px] font-bold tabular-nums">${meta} metadados</span>` : ''}
-            ${minTot > 0 ? `<span class="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 text-[10px] font-bold tabular-nums">${minOk}/${minTot} minut.</span>` : ''}
             ${nao > 0 ? `<span class="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[10px] font-bold tabular-nums">${nao} fora</span>` : ''}
             ${pendErr > 0 ? `<span class="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-extrabold tabular-nums"><i class="fa-solid fa-bug mr-1"></i>${pendErr} erro(s)</span>` : ''}
         `;
@@ -65828,47 +66112,6 @@ app.harmonyCtrl = {
                             onblur="app.harmonyCtrl._saveProjNow('${pid}')"
                             placeholder="Ex: Integrado via API CTI / Telefonia..."
                             class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-violet-200 dark:border-violet-800 text-xs text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-violet-500">
-                    </div>
-                </div>
-            `;
-        }
-
-        if (flag === 'minutagem') {
-            const entregue = !!q.minutagemResolvida;
-            return `
-                <div class="p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-800/70 space-y-3">
-                    <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                        <div class="md:col-span-5">
-                            <label class="block text-[11px] font-extrabold text-sky-800 dark:text-sky-300 uppercase tracking-wider mb-1">
-                                <i class="fa-solid fa-stopwatch mr-1"></i> Status na Harmony (Minutagem)
-                            </label>
-                            <select onchange="app.harmonyCtrl.setMinutagemStatus('${pid}', '${qid}', this.value === 'true')"
-                                class="w-full px-3 py-2 rounded-xl border text-xs font-extrabold outline-none cursor-pointer ${entregue ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200' : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'}">
-                                <option value="false" ${!entregue ? 'selected' : ''}>Pendente — Harmony ainda não resolveu/entregou</option>
-                                <option value="true" ${entregue ? 'selected' : ''}>Resolvido — Harmony já resolveu e entregou</option>
-                            </select>
-                        </div>
-                        <div class="md:col-span-3">
-                            <label class="block text-[11px] font-bold text-sky-700 dark:text-sky-300 uppercase tracking-wider mb-1">
-                                Data Entrega / Previsão
-                            </label>
-                            <input type="date"
-                                value="${esc(q.minutagemDataEntrega || '')}"
-                                oninput="app.harmonyCtrl.updateQuestionField('${pid}', '${qid}', 'minutagemDataEntrega', this.value)"
-                                onblur="app.harmonyCtrl._saveProjNow('${pid}')"
-                                class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-sky-500">
-                        </div>
-                        <div class="md:col-span-4">
-                            <label class="block text-[11px] font-bold text-sky-700 dark:text-sky-300 uppercase tracking-wider mb-1">
-                                Detalhe / Regra da Minutagem
-                            </label>
-                            <input type="text"
-                                value="${esc(q.minutagemObservacao || '')}"
-                                oninput="app.harmonyCtrl.updateQuestionField('${pid}', '${qid}', 'minutagemObservacao', this.value)"
-                                onblur="app.harmonyCtrl._saveProjNow('${pid}')"
-                                placeholder="Ex: Tolerância de 45s de silêncio ou saudação até 10s..."
-                                class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-xs text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-sky-500">
-                        </div>
                     </div>
                 </div>
             `;
@@ -66158,8 +66401,7 @@ app.harmonyCtrl = {
                             class="w-full px-3 py-2.5 rounded-xl border text-xs font-black uppercase outline-none cursor-pointer ${fMeta.selectClass}">
                             <option value="nao_entrou" ${flag === 'nao_entrou' ? 'selected' : ''}>NÃO ENTROU NA HARMONY</option>
                             <option value="metadados" ${flag === 'metadados' ? 'selected' : ''}>META DADOS</option>
-                            <option value="inclusa" ${flag === 'inclusa' ? 'selected' : ''}>INCLUSA NA HARMONY</option>
-                            <option value="minutagem" ${flag === 'minutagem' ? 'selected' : ''}>MINUTAGEM</option>
+                            <option value="inclusa" ${(flag === 'inclusa' || flag === 'minutagem') ? 'selected' : ''}>INCLUSA NA HARMONY</option>
                         </select>
                     </div>
                 </div>
@@ -66418,7 +66660,6 @@ app.harmonyCtrl = {
                             <option value="nao_entrou" ${fFlag === 'nao_entrou' ? 'selected' : ''}>NÃO ENTROU NA HARMONY</option>
                             <option value="metadados" ${fFlag === 'metadados' ? 'selected' : ''}>META DADOS</option>
                             <option value="inclusa" ${fFlag === 'inclusa' ? 'selected' : ''}>INCLUSA NA HARMONY</option>
-                            <option value="minutagem" ${fFlag === 'minutagem' ? 'selected' : ''}>MINUTAGEM</option>
                         </select>
                         ${(opFiltro !== 'TODAS' || fFlag !== 'TODAS' || this.filtroBusca) ? `
                             <button type="button" onclick="app.harmonyCtrl.limparFiltros()" class="px-3.5 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
@@ -74778,6 +75019,33 @@ app.pdcaTeste = {
         return String(a?.titulo || '').localeCompare(String(b?.titulo || ''), 'pt-BR');
     },
 
+    _filterPrioridadesPorOperacao(lista) {
+        if (!Array.isArray(lista) || lista.length === 0) return [];
+        const byOp = new Map();
+        lista.forEach(c => {
+            if (!c) return;
+            const opK = this._normTxt(this._resolveOperacaoCiclo(c)) || 'GERAL';
+            if (!byOp.has(opK)) byOp.set(opK, []);
+            byOp.get(opK).push(c);
+        });
+        const out = [];
+        byOp.forEach(opItems => {
+            const comunsAuto = [];
+            const notasAuto = [];
+            opItems.forEach(c => {
+                const isAuto = String(c?.id || '').startsWith('pdca_auto_');
+                if (isAuto && c.criterioTipo === 'comum') comunsAuto.push(c);
+                else if (isAuto && c.criterioTipo === 'nota') notasAuto.push(c);
+                else out.push(c); // Todos os críticos, manuais e demais itens
+            });
+            comunsAuto.sort((a, b) => this._compareCriticidade(a, b));
+            notasAuto.sort((a, b) => this._compareCriticidade(a, b));
+            comunsAuto.slice(0, 3).forEach(c => out.push(c));
+            notasAuto.slice(0, 5).forEach(c => out.push(c));
+        });
+        return out;
+    },
+
     _extractAllGapsFromSource(sourceObj, consolidado, tratMap, forcedOp = null) {
         if (!consolidado || !sourceObj) return [];
         const opBruta = forcedOp && forcedOp !== 'TODAS' ? forcedOp : (sourceObj.operacao || sourceObj.pasta || 'Geral');
@@ -74789,7 +75057,7 @@ app.pdcaTeste = {
         const nowIso = new Date().toISOString();
         const gaps = [];
 
-        // 1) TODAS as Falhas Críticas (usa dicionário completo falhasCriticas se disponível; senão array)
+        // 1) TODOS os Críticos (100% sem limite)
         let criticasLista = [];
         if (consolidado.falhasCriticas && typeof consolidado.falhasCriticas === 'object' && Object.keys(consolidado.falhasCriticas).length > 0) {
             criticasLista = Object.entries(consolidado.falhasCriticas).map(([nome, info]) => ({
@@ -74804,42 +75072,45 @@ app.pdcaTeste = {
                 operadores: Array.isArray(f?.operadores) ? f.operadores : []
             }));
         }
-        criticasLista.sort((a, b) => b.count - a.count).forEach((f, idx) => {
-            const nome = String(f?.nome || '').trim();
-            const qtd = Number(f?.count || 0);
-            if (!nome || qtd <= 0) return;
-            const topOps = (f.operadores || []).slice(0, 3).map(o => `${String(o.nome || '').split(' ')[0]} (${o.qtd})`).join(', ');
-            const antes = mediaGeral > 0 ? Number(mediaGeral.toFixed(1)) : 75;
-            const meta = mediaGeral > 0 ? Number(Math.min(100, mediaGeral + 8).toFixed(1)) : 88;
-            const areaDona = qtd >= 5 ? 'Treinamento' : 'Qualidade + Treinamento';
-            gaps.push({
-                id: this._buildAutoGapId(operacaoFonte, 'crit', nome),
-                origemKey: this._buildOrigemKey(operacaoFonte, 'crit', nome),
-                titulo: nome,
-                alvo: topOps ? `${qtd} ocorr. crítica(s) • ${topOps}` : `${qtd} ocorrência(s) crítica(s)`,
-                criterioTipo: 'critica',
-                criterioGap: `Falha Crítica #${idx + 1} (${qtd} ocorr.) • Impacto coletivo`,
-                areaSugerida: areaDona,
-                areaResponsavel: areaDona,
-                operacao: operacaoFonte,
-                aprId: aprRefId,
-                origemApres: sourceLabel,
-                qtLink: 'Aguardando execução',
-                responsavel: '',
-                etapa: 'P',
-                acaoPlanejada: areaDona === 'Treinamento'
-                    ? 'Reciclagem técnica dirigida e material visual do processo crítico'
-                    : 'Checklist de auditoria + alinhamento corretivo em sala',
-                antesValor: antes,
-                metaValor: meta,
-                depoisValor: null,
-                cicloNumero: 1,
-                atualizadoPor: userNow,
-                atualizadoEm: nowIso
+        criticasLista
+            .filter(f => String(f?.nome || '').trim() && Number(f?.count || 0) > 0)
+            .sort((a, b) => b.count - a.count)
+            .forEach((f, idx) => {
+                const nome = String(f.nome).trim();
+                const qtd = Number(f.count);
+                const topOps = (f.operadores || []).slice(0, 3).map(o => `${String(o.nome || '').split(' ')[0]} (${o.qtd})`).join(', ');
+                const antes = mediaGeral > 0 ? Number(mediaGeral.toFixed(1)) : 75;
+                const meta = mediaGeral > 0 ? Number(Math.min(100, mediaGeral + 8).toFixed(1)) : 88;
+                const areaDona = qtd >= 5 ? 'Treinamento' : 'Qualidade + Treinamento';
+                gaps.push({
+                    id: this._buildAutoGapId(operacaoFonte, 'crit', nome),
+                    origemKey: this._buildOrigemKey(operacaoFonte, 'crit', nome),
+                    titulo: nome,
+                    alvo: topOps ? `${qtd} ocorr. crítica(s) • ${topOps}` : `${qtd} ocorrência(s) crítica(s)`,
+                    ocorrencias: qtd,
+                    criterioTipo: 'critica',
+                    criterioGap: `Falha Crítica #${idx + 1} (${qtd} ocorr.) • Impacto coletivo`,
+                    areaSugerida: areaDona,
+                    areaResponsavel: areaDona,
+                    operacao: operacaoFonte,
+                    aprId: aprRefId,
+                    origemApres: sourceLabel,
+                    qtLink: 'Aguardando execução',
+                    responsavel: '',
+                    etapa: 'P',
+                    acaoPlanejada: areaDona === 'Treinamento'
+                        ? 'Reciclagem técnica dirigida e material visual do processo crítico'
+                        : 'Checklist de auditoria + alinhamento corretivo em sala',
+                    antesValor: antes,
+                    metaValor: meta,
+                    depoisValor: null,
+                    cicloNumero: 1,
+                    atualizadoPor: userNow,
+                    atualizadoEm: nowIso
+                });
             });
-        });
 
-        // 2) TODOS os Gaps de Qualidade / Falhas Comuns (sem corte)
+        // 2) Top 3 Principais Desvios de Qualidade
         let comunsLista = [];
         if (consolidado.falhasComuns && typeof consolidado.falhasComuns === 'object' && Object.keys(consolidado.falhasComuns).length > 0) {
             comunsLista = Object.entries(consolidado.falhasComuns).map(([nome, info]) => ({
@@ -74854,91 +75125,107 @@ app.pdcaTeste = {
                 operadores: Array.isArray(f?.operadores) ? f.operadores : []
             }));
         }
-        comunsLista.sort((a, b) => b.count - a.count).forEach((f, idx) => {
-            const nome = String(f?.nome || '').trim();
-            const qtd = Number(f?.count || 0);
-            if (!nome || qtd <= 0) return;
-            const topOps = (f.operadores || []).slice(0, 3).map(o => `${String(o.nome || '').split(' ')[0]} (${o.qtd})`).join(', ');
-            const antes = mediaGeral > 0 ? Number(mediaGeral.toFixed(1)) : 80;
-            const meta = mediaGeral > 0 ? Number(Math.min(100, mediaGeral + 6).toFixed(1)) : 90;
-            const areaDona = qtd >= 8 ? 'Qualidade + Treinamento' : 'Qualidade';
-            gaps.push({
-                id: this._buildAutoGapId(operacaoFonte, 'comum', nome),
-                origemKey: this._buildOrigemKey(operacaoFonte, 'comum', nome),
-                titulo: nome,
-                alvo: topOps ? `${qtd} ocorr. de qualidade • ${topOps}` : `${qtd} ocorrência(s) em monitoria`,
-                criterioTipo: 'comum',
-                criterioGap: `Gap de Qualidade #${idx + 1} (${qtd} ocorr.) • Item ofensor`,
-                areaSugerida: areaDona,
-                areaResponsavel: areaDona,
-                operacao: operacaoFonte,
-                aprId: aprRefId,
-                origemApres: sourceLabel,
-                qtLink: 'Aguardando execução',
-                responsavel: '',
-                etapa: 'P',
-                acaoPlanejada: areaDona === 'Qualidade + Treinamento'
-                    ? 'Calibração de item recorrente + reforço operacional'
-                    : 'Feedback pontual nas monitorias e acompanhamento amostral',
-                antesValor: antes,
-                metaValor: meta,
-                depoisValor: null,
-                cicloNumero: 1,
-                atualizadoPor: userNow,
-                atualizadoEm: nowIso
+        comunsLista
+            .filter(f => String(f?.nome || '').trim() && Number(f?.count || 0) > 0)
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 3)
+            .forEach((f, idx) => {
+                const nome = String(f.nome).trim();
+                const qtd = Number(f.count);
+                const topOps = (f.operadores || []).slice(0, 3).map(o => `${String(o.nome || '').split(' ')[0]} (${o.qtd})`).join(', ');
+                const antes = mediaGeral > 0 ? Number(mediaGeral.toFixed(1)) : 80;
+                const meta = mediaGeral > 0 ? Number(Math.min(100, mediaGeral + 6).toFixed(1)) : 90;
+                const areaDona = qtd >= 8 ? 'Qualidade + Treinamento' : 'Qualidade';
+                gaps.push({
+                    id: this._buildAutoGapId(operacaoFonte, 'comum', nome),
+                    origemKey: this._buildOrigemKey(operacaoFonte, 'comum', nome),
+                    titulo: nome,
+                    alvo: topOps ? `${qtd} ocorr. de qualidade • ${topOps}` : `${qtd} ocorrência(s) em monitoria`,
+                    ocorrencias: qtd,
+                    criterioTipo: 'comum',
+                    criterioGap: `Principal Desvio #${idx + 1} (${qtd} ocorr.) • Item ofensor`,
+                    areaSugerida: areaDona,
+                    areaResponsavel: areaDona,
+                    operacao: operacaoFonte,
+                    aprId: aprRefId,
+                    origemApres: sourceLabel,
+                    qtLink: 'Aguardando execução',
+                    responsavel: '',
+                    etapa: 'P',
+                    acaoPlanejada: areaDona === 'Qualidade + Treinamento'
+                        ? 'Calibração de item recorrente + reforço operacional'
+                        : 'Feedback pontual nas monitorias e acompanhamento amostral',
+                    antesValor: antes,
+                    metaValor: meta,
+                    depoisValor: null,
+                    cicloNumero: 1,
+                    atualizadoPor: userNow,
+                    atualizadoEm: nowIso
+                });
             });
-        });
 
-        // 3) TODOS os Operadores abaixo da meta (< 92%) sem limite/slice
+        // 3) Top 5 Operadores Ofensores (< 92%, piores notas primeiro)
         const opsBase = Array.isArray(consolidado.rankOperadores) && consolidado.rankOperadores.length > 0
             ? [...consolidado.rankOperadores]
             : Object.values(consolidado.operadores || {});
-        opsBase.sort((a, b) => Number(a?.media ?? a?.notaMedia ?? 999) - Number(b?.media ?? b?.notaMedia ?? 999));
-        opsBase.forEach(op => {
-            const opNome = String(op?.nome || op?.operador || '').trim();
-            if (!opNome) return;
-            const totalMon = Number(op?.monitorias ?? (Array.isArray(op?.notas) ? op.notas.length : 0));
-            if (totalMon <= 0 && op?.media === undefined && op?.notaMedia === undefined) return;
-            const nota = Number(op?.media ?? op?.notaMedia ?? 0);
-            if (!Number.isFinite(nota) || nota >= 92) return;
-            const normOp = this._normTxt(opNome);
-            const matchedTrat = Object.entries(tratMap || {}).find(([k]) => this._normTxt(k).includes(normOp));
-            const emTratativa = Boolean(matchedTrat);
-            const statusTrat = String(matchedTrat?.[1]?.status || '').toLowerCase();
-            const metaAlvo = Number(Math.min(95, Math.max(85, nota + 10)).toFixed(1));
-            const gapPP = Number(Math.max(0, metaAlvo - nota).toFixed(1));
-            const areaDona = (statusTrat.includes('trein') || statusTrat.includes('recicl'))
-                ? 'Treinamento'
-                : (nota < 75 ? 'Treinamento' : 'Qualidade');
+        opsBase
+            .filter(op => {
+                const opNome = String(op?.nome || op?.operador || '').trim();
+                if (!opNome) return false;
+                const totalMon = Number(op?.monitorias ?? (Array.isArray(op?.notas) ? op.notas.length : 0));
+                if (totalMon <= 0 && op?.media === undefined && op?.notaMedia === undefined) return false;
+                const nota = Number(op?.media ?? op?.notaMedia ?? NaN);
+                return Number.isFinite(nota) && nota < 92;
+            })
+            .sort((a, b) => {
+                const nA = Number(a?.media ?? a?.notaMedia ?? 999);
+                const nB = Number(b?.media ?? b?.notaMedia ?? 999);
+                if (nA !== nB) return nA - nB;
+                return Number(b?.criticas ?? b?.falhasCriticas ?? 0) - Number(a?.criticas ?? a?.falhasCriticas ?? 0);
+            })
+            .slice(0, 5)
+            .forEach((op, idx) => {
+                const opNome = String(op.nome || op.operador).trim();
+                const totalMon = Number(op?.monitorias ?? (Array.isArray(op?.notas) ? op.notas.length : 0));
+                const nota = Number(op?.media ?? op?.notaMedia ?? 0);
+                const normOp = this._normTxt(opNome);
+                const matchedTrat = Object.entries(tratMap || {}).find(([k]) => this._normTxt(k).includes(normOp));
+                const emTratativa = Boolean(matchedTrat);
+                const statusTrat = String(matchedTrat?.[1]?.status || '').toLowerCase();
+                const metaAlvo = Number(Math.min(95, Math.max(85, nota + 10)).toFixed(1));
+                const gapPP = Number(Math.max(0, metaAlvo - nota).toFixed(1));
+                const areaDona = (statusTrat.includes('trein') || statusTrat.includes('recicl'))
+                    ? 'Treinamento'
+                    : (nota < 75 ? 'Treinamento' : 'Qualidade');
 
-            gaps.push({
-                id: this._buildAutoGapId(operacaoFonte, 'op', opNome),
-                origemKey: this._buildOrigemKey(operacaoFonte, 'op', opNome),
-                titulo: opNome,
-                alvo: op?.setor ? `${op.setor} • ${totalMon} mon.` : `${totalMon} monitorias`,
-                criterioTipo: 'nota',
-                criterioGap: `Nota ${this._formatNum(nota)} (< 92%) • Faltam ${gapPP.toFixed(1)} p.p. p/ meta`,
-                areaSugerida: areaDona,
-                areaResponsavel: areaDona,
-                operacao: operacaoFonte,
-                aprId: aprRefId,
-                origemApres: sourceLabel,
-                qtLink: emTratativa ? `Em tratativa Q&T (${matchedTrat[1]?.status || 'Ativa'})` : 'Aguardando execução',
-                responsavel: emTratativa ? (op?.supervisor || userNow || areaDona) : '',
-                etapa: emTratativa ? 'D' : 'P',
-                acaoPlanejada: emTratativa
-                    ? (matchedTrat[1]?.observacao || 'Acompanhamento ativo na aba Qualidade & Treinamento')
-                    : (areaDona === 'Treinamento'
-                        ? 'Reciclagem focada + simulado prático (nota abaixo de 75%)'
-                        : 'Feedback individual + monitoria assistida de qualidade'),
-                antesValor: Number(nota.toFixed(1)),
-                metaValor: metaAlvo,
-                depoisValor: null,
-                cicloNumero: 1,
-                atualizadoPor: userNow,
-                atualizadoEm: nowIso
+                gaps.push({
+                    id: this._buildAutoGapId(operacaoFonte, 'op', opNome),
+                    origemKey: this._buildOrigemKey(operacaoFonte, 'op', opNome),
+                    titulo: opNome,
+                    alvo: op?.setor ? `${op.setor} • ${totalMon} mon.` : `${totalMon} monitorias`,
+                    criterioTipo: 'nota',
+                    criterioGap: `Ofensor #${idx + 1} • Nota ${this._formatNum(nota)} (< 92%) • Faltam ${gapPP.toFixed(1)} p.p.`,
+                    areaSugerida: areaDona,
+                    areaResponsavel: areaDona,
+                    operacao: operacaoFonte,
+                    aprId: aprRefId,
+                    origemApres: sourceLabel,
+                    qtLink: emTratativa ? `Em tratativa Q&T (${matchedTrat[1]?.status || 'Ativa'})` : 'Aguardando execução',
+                    responsavel: emTratativa ? (op?.supervisor || userNow || areaDona) : '',
+                    etapa: emTratativa ? 'D' : 'P',
+                    acaoPlanejada: emTratativa
+                        ? (matchedTrat[1]?.observacao || 'Acompanhamento ativo na aba Qualidade & Treinamento')
+                        : (areaDona === 'Treinamento'
+                            ? 'Reciclagem focada + simulado prático (nota abaixo de 75%)'
+                            : 'Feedback individual + monitoria assistida de qualidade'),
+                    antesValor: Number(nota.toFixed(1)),
+                    metaValor: metaAlvo,
+                    depoisValor: null,
+                    cicloNumero: 1,
+                    atualizadoPor: userNow,
+                    atualizadoEm: nowIso
+                });
             });
-        });
 
         return gaps;
     },
@@ -74999,6 +75286,7 @@ app.pdcaTeste = {
 
             const novos = [];
             const batchSeenKeys = new Set();
+            const candidateIdsByOp = new Map();
             for (let si = 0; si < sources.length; si++) {
                 const src = sources[si];
                 const consolidado = this._readConsolidadoFromApr(src.id);
@@ -75010,9 +75298,12 @@ app.pdcaTeste = {
                     const forcedOp = (opTarget && opTarget !== 'TODAS' && this._sourceMatchesOperacao(src, opTarget)) ? opTarget : null;
                     const candidateGaps = this._extractAllGapsFromSource(src, consolidado, tratMap, forcedOp);
                     candidateGaps.forEach(gap => {
+                        const opK = this._normTxt(gap.operacao);
+                        if (!candidateIdsByOp.has(opK)) candidateIdsByOp.set(opK, new Set());
+                        candidateIdsByOp.get(opK).add(gap.id);
+
                         const kLower = String(gap.origemKey).toLowerCase();
                         const hKey = this._hashKey(gap.origemKey);
-                        const opK = this._normTxt(gap.operacao);
                         const semKey = `${opK}|${gap.criterioTipo}|${this._normTxt(gap.titulo)}`;
                         if (existingByKey.has(kLower) || existingBySemantic.has(semKey) || batchSeenKeys.has(kLower)) return;
                         if (this.ciclos[gap.id]) return;
@@ -75028,9 +75319,34 @@ app.pdcaTeste = {
                 }
             }
 
+            // Remove excedentes antigos de Top 3 Desvios / Top 5 Ofensores que ainda estejam na coluna P
+            const prunedPatch = {};
+            let prunedCount = 0;
+            if (candidateIdsByOp.size > 0) {
+                Object.entries(this.ciclos || {}).forEach(([cid, c]) => {
+                    if (!c || !String(cid).startsWith('pdca_auto_')) return;
+                    if (!['comum', 'nota'].includes(c.criterioTipo)) return;
+                    if (c.etapa && c.etapa !== 'P') return;
+                    const opK = this._normTxt(this._resolveOperacaoCiclo(c));
+                    const validSet = candidateIdsByOp.get(opK);
+                    if (validSet && !validSet.has(cid)) {
+                        delete this.ciclos[cid];
+                        prunedPatch[cid] = null;
+                        prunedCount++;
+                    }
+                });
+                if (prunedCount > 0) {
+                    this._saveLocalBackup();
+                    app.storage._writeFirebaseNodeFast(this.FIREBASE_NODE, prunedPatch, 'PATCH', 12000).catch(() => {});
+                }
+            }
+
             if (novos.length === 0) {
-                if (!silent) app.ui?.showToast?.('Todos os gaps disponíveis já estão sincronizados na nuvem.', 'info');
-                return 0;
+                if (prunedCount > 0 && renderAfter && app.currentTab === 'pdca_teste') {
+                    this.renderView();
+                }
+                if (!silent) app.ui?.showToast?.(prunedCount > 0 ? 'Quadro ajustado para Todos Críticos, Top 3 Desvios e Top 5 Ofensores.' : 'Todos os gaps disponíveis já estão sincronizados na nuvem.', 'info');
+                return prunedCount;
             }
 
             await this._persistBatchCiclos(novos);
@@ -75890,7 +76206,8 @@ app.pdcaTeste = {
         }
 
         const esc = app.utils.escapeHtml;
-        const allCiclos = Object.values(this.ciclos || {}).sort((a, b) => String(b?.atualizadoEm || '').localeCompare(String(a?.atualizadoEm || '')));
+        const allCiclosRaw = Object.values(this.ciclos || {}).sort((a, b) => String(b?.atualizadoEm || '').localeCompare(String(a?.atualizadoEm || '')));
+        const allCiclos = this._filterPrioridadesPorOperacao(allCiclosRaw);
         const opsExistentes = this._getOperacoesExistentes();
         const opCountMap = {};
         allCiclos.forEach(c => {
@@ -75898,7 +76215,7 @@ app.pdcaTeste = {
             opCountMap[k] = (opCountMap[k] || 0) + 1;
         });
 
-        const ciclosDaOperacao = allCiclos.filter(c => {
+        const ciclosDaOperacao = this._filterPrioridadesPorOperacao(allCiclosRaw.filter(c => {
             if (this.filtroOperacao && this.filtroOperacao !== 'TODAS') {
                 if (this._normTxt(this._resolveOperacaoCiclo(c)) !== this._normTxt(this.filtroOperacao)) return false;
             }
@@ -75906,7 +76223,7 @@ app.pdcaTeste = {
                 return false;
             }
             return true;
-        });
+        }));
 
         const cntQualidade = ciclosDaOperacao.filter(c => this._resolveArea(c) === 'Qualidade').length;
         const cntTreinamento = ciclosDaOperacao.filter(c => this._resolveArea(c) === 'Treinamento').length;
@@ -76063,9 +76380,9 @@ app.pdcaTeste = {
                             <div class="flex items-center gap-1 bg-slate-100/80 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200/70 dark:border-white/10 text-[11px] font-bold">
                                 ${[
                                     { id: 'TODOS', label: 'Todos Gaps' },
-                                    { id: 'critica', label: 'Críticas' },
-                                    { id: 'comum', label: 'Qualidade' },
-                                    { id: 'nota', label: 'Operadores' }
+                                    { id: 'critica', label: 'Todos Críticos' },
+                                    { id: 'comum', label: '3 Principais Desvios' },
+                                    { id: 'nota', label: '5 Ofensores' }
                                 ].map(t => {
                                     const active = this.filtroTipoGap === t.id;
                                     return `
@@ -76106,22 +76423,22 @@ app.pdcaTeste = {
                             <div class="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 px-3 py-2 flex items-start gap-2">
                                 <i class="fa-solid fa-fire text-rose-500 mt-0.5 shrink-0"></i>
                                 <div>
-                                    <div class="font-black text-slate-800 dark:text-white">1. Todas as Falhas Críticas</div>
+                                    <div class="font-black text-slate-800 dark:text-white">1. Todos os Críticos</div>
                                     <div class="text-slate-500 dark:text-slate-400">Importa 100% das falhas críticas da operação. Com 5+ ocorr. vai p/ <strong>Treinamento</strong>; senão <strong>Conjunto</strong>.</div>
                                 </div>
                             </div>
                             <div class="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 px-3 py-2 flex items-start gap-2">
                                 <i class="fa-solid fa-triangle-exclamation text-amber-500 mt-0.5 shrink-0"></i>
                                 <div>
-                                    <div class="font-black text-slate-800 dark:text-white">2. Todos os Gaps de Qualidade</div>
-                                    <div class="text-slate-500 dark:text-slate-400">Todos os itens ofensores apontados na apresentação entram automaticamente em <strong>P</strong>.</div>
+                                    <div class="font-black text-slate-800 dark:text-white">2. Top 3 Principais Desvios</div>
+                                    <div class="text-slate-500 dark:text-slate-400">Filtra os 3 desvios de qualidade com maior ocorrência na operação para foco direto em <strong>P</strong>.</div>
                                 </div>
                             </div>
                             <div class="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 px-3 py-2 flex items-start gap-2">
                                 <i class="fa-solid fa-chart-line text-sky-500 mt-0.5 shrink-0"></i>
                                 <div>
-                                    <div class="font-black text-slate-800 dark:text-white">3. Todos os Operadores &lt; 92%</div>
-                                    <div class="text-slate-500 dark:text-slate-400">Todos os operadores abaixo de 92% entram sem corte (&lt; 75% ➔ <strong>Treinamento</strong>). Quem já está em Q&amp;T nasce em <strong>D</strong>.</div>
+                                    <div class="font-black text-slate-800 dark:text-white">3. Top 5 Operadores Ofensores</div>
+                                    <div class="text-slate-500 dark:text-slate-400">Filtra os 5 piores desempenhos abaixo de 92% (&lt; 75% ➔ <strong>Treinamento</strong>). Quem já está em Q&amp;T nasce em <strong>D</strong>.</div>
                                 </div>
                             </div>
                         </div>
@@ -77771,5 +78088,1362 @@ app.mintZenTeste = {
         if (app.ui && typeof app.ui.showAlert === 'function') {
             app.ui.showAlert(title, `Cartão interativo de demonstração (${type}).\nNo layout definitivo, este clique abre diretamente o conteúdo do portal.`, 'info');
         }
+    }
+};
+
+// =========================================================================
+// MÓDULO EXCLUSIVO DA LIDERANÇA: DEMANDAS ENTRE GESTORES, GERÊNCIA E DEV
+// =========================================================================
+app.demandasGestao = {
+    STORAGE_KEY: 'soft_demandas_gestores_backup_v1',
+    FIREBASE_NODE: 'sistema_bonificacao/demandas_gestores',
+    demands: {},
+    _loadedCloud: false,
+    _loadingCloud: false,
+    _lastSyncLabel: '',
+    _modalId: 'demandas-gestao-modal',
+    _ui: {
+        scope: 'para_mim',
+        statusFilter: 'abertas',
+        viewMode: 'lista',
+        search: '',
+        ownerFilter: 'TODOS'
+    },
+
+    STATUS_META: {
+        pendente: { id: 'pendente', label: 'A Fazer', icon: 'fa-circle-dot', badge: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700' },
+        em_andamento: { id: 'em_andamento', label: 'Em Andamento', icon: 'fa-spinner', badge: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800' },
+        aguardando: { id: 'aguardando', label: 'Aguardando', icon: 'fa-hourglass-half', badge: 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800' },
+        concluida: { id: 'concluida', label: 'Concluída', icon: 'fa-circle-check', badge: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800' }
+    },
+
+    PRIO_META: {
+        urgente: { id: 'urgente', label: 'Urgente', dot: 'bg-rose-500', badge: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800' },
+        alta: { id: 'alta', label: 'Alta', dot: 'bg-amber-500', badge: 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800' },
+        normal: { id: 'normal', label: 'Normal', dot: 'bg-sky-500', badge: 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800' }
+    },
+
+    canAccess() {
+        if (app.isAdmin) return true;
+        if (!app.currentUser || app.isGuest) return false;
+        const tipo = String(app.currentUser.tipoAcesso || '').trim();
+        return ['Gestor', 'Gerente', 'Dev'].includes(tipo);
+    },
+
+    _normMat(mat) {
+        if (app.storage && typeof app.storage._normalizeMat === 'function') {
+            return app.storage._normalizeMat(mat);
+        }
+        return String(mat || '').trim().toUpperCase();
+    },
+
+    _getMe() {
+        if (app.isAdmin && !app.currentUser) {
+            return { matricula: 'ADMIN', nome: 'GESTÃO MASTER', tipoAcesso: 'Dev' };
+        }
+        const u = app.currentUser || {};
+        return {
+            matricula: this._normMat(u.matricula || 'ADMIN'),
+            nome: String(u.nome || u.matricula || 'Gestor').trim(),
+            tipoAcesso: String(u.tipoAcesso || 'Gestor').trim()
+        };
+    },
+
+    getEligibleLeaders() {
+        const map = new Map();
+        (app.users || []).forEach(u => {
+            if (!u) return;
+            const tipo = String(u.tipoAcesso || '').trim();
+            if (!['Gestor', 'Gerente', 'Dev'].includes(tipo)) return;
+            const mat = this._normMat(u.matricula);
+            if (!mat) return;
+            if (!map.has(mat)) {
+                map.set(mat, {
+                    matricula: mat,
+                    nome: String(u.nome || mat).trim(),
+                    tipoAcesso: tipo,
+                    foto: u.foto || ''
+                });
+            }
+        });
+        if (app.isAdmin && !map.has('ADMIN')) {
+            map.set('ADMIN', { matricula: 'ADMIN', nome: 'GESTÃO MASTER (ADMIN)', tipoAcesso: 'Admin', foto: '' });
+        }
+        return Array.from(map.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    },
+
+    _esc(v) {
+        return (app.utils && typeof app.utils.escapeHtml === 'function')
+            ? app.utils.escapeHtml(v)
+            : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    },
+
+    _loadLocal() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(this.STORAGE_KEY) || 'null');
+            if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                Object.keys(raw).forEach(k => {
+                    const item = raw[k];
+                    if (!item || !item.id) return;
+                    const cur = this.demands[item.id];
+                    if (!cur || Number(item.atualizadoEm || 0) >= Number(cur.atualizadoEm || 0)) {
+                        this.demands[item.id] = this._normalizeDemand(item);
+                    }
+                });
+            }
+        } catch (e) {}
+    },
+
+    _saveLocal() {
+        try {
+            localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.demands || {}));
+        } catch (e) {}
+    },
+
+    _normalizeDemand(raw) {
+        const d = (raw && typeof raw === 'object') ? { ...raw } : {};
+        if (!d.id) d.id = 'dmg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        d.titulo = String(d.titulo || '').trim();
+        d.descricao = String(d.descricao || '').trim();
+        d.area = String(d.area || 'Geral').trim() || 'Geral';
+        d.prioridade = this.PRIO_META[d.prioridade] ? d.prioridade : 'normal';
+        d.triad = ['importante', 'urgente', 'circunstancial'].includes(d.triad)
+            ? d.triad
+            : (d.prioridade === 'urgente' ? 'urgente' : 'importante');
+        d.status = this.STATUS_META[d.status] ? d.status : 'pendente';
+        d.prazo = String(d.prazo || '').trim();
+        d.criadorMat = this._normMat(d.criadorMat || '');
+        d.criadorNome = String(d.criadorNome || d.criadorMat || 'Liderança').trim();
+        d.criadorRole = String(d.criadorRole || '').trim();
+        d.responsavelMat = this._normMat(d.responsavelMat || '');
+        d.responsavelNome = String(d.responsavelNome || d.responsavelMat || 'Não definido').trim();
+        d.responsavelRole = String(d.responsavelRole || '').trim();
+        d.etapas = Array.isArray(d.etapas)
+            ? d.etapas.filter(Boolean).map((s, idx) => ({
+                id: String(s.id || ('et_' + idx + '_' + Date.now())),
+                texto: String(s.texto || '').trim(),
+                done: !!s.done
+            })).filter(s => s.texto)
+            : [];
+        d.historico = Array.isArray(d.historico)
+            ? d.historico.filter(Boolean).map(h => ({
+                autor: String(h.autor || 'Liderança').trim(),
+                role: String(h.role || '').trim(),
+                texto: String(h.texto || '').trim(),
+                ts: Number(h.ts || Date.now())
+            })).filter(h => h.texto)
+            : [];
+        d.criadoEm = Number(d.criadoEm || Date.now());
+        d.atualizadoEm = Number(d.atualizadoEm || d.criadoEm);
+        return d;
+    },
+
+    getMyOpenCount() {
+        if (!this.canAccess()) return 0;
+        this._loadLocal();
+        const me = this._getMe();
+        return Object.values(this.demands || {}).filter(d => d && d.responsavelMat === me.matricula && d.status !== 'concluida').length;
+    },
+
+    _findLinkedGtdNote(demandId) {
+        if (!demandId || !app.gtd || typeof app.gtd.loadNotes !== 'function') return null;
+        return app.gtd.loadNotes().find(n => n && n.linkedDemandId === demandId) || null;
+    },
+
+    _syncLocalGtdMirror(d) {
+        if (!d || !d.id || !app.gtd || typeof app.gtd.loadNotes !== 'function') return;
+        const linked = this._findLinkedGtdNote(d.id);
+        if (!linked) return;
+        const me = this._getMe();
+        const isSenderOnly = d.criadorMat === me.matricula && d.responsavelMat !== me.matricula;
+        const nextStatus = d.status === 'concluida'
+            ? 'concluida'
+            : (isSenderOnly
+                ? linked.gtdStatus
+                : (d.status === 'aguardando' ? 'aguardando' : (linked.gtdStatus === 'concluida' ? 'proxima' : linked.gtdStatus)));
+        app.gtd.updateNote(linked.id, {
+            triad: d.triad || linked.triad || 'importante',
+            dueDate: d.prazo || '',
+            delegatedTo: d.responsavelNome || linked.delegatedTo || '',
+            gtdStatus: nextStatus
+        });
+    },
+
+    _getDismissedKey() {
+        const mat = app.gtd && typeof app.gtd.getUserMat === 'function' ? app.gtd.getUserMat() : this._getMe().matricula;
+        return 'soft_gtd_dismissed_demands_' + String(mat || 'ADMIN');
+    },
+
+    _getDismissedSet() {
+        try {
+            const arr = JSON.parse(localStorage.getItem(this._getDismissedKey()) || '[]');
+            return new Set(Array.isArray(arr) ? arr : []);
+        } catch (e) {
+            return new Set();
+        }
+    },
+
+    markDismissedDemand(demandId) {
+        if (!demandId) return;
+        try {
+            const set = this._getDismissedSet();
+            set.add(String(demandId));
+            localStorage.setItem(this._getDismissedKey(), JSON.stringify(Array.from(set).slice(-120)));
+        } catch (e) {}
+    },
+
+    reconcileMyLinkedDemands(opts = {}) {
+        if (!this.canAccess() || !app.gtd || typeof app.gtd.loadNotes !== 'function') return;
+        if (this._reconcilingGtd) return;
+        this._reconcilingGtd = true;
+        try {
+            const me = this._getMe();
+            const dismissed = this._getDismissedSet();
+            const notes = app.gtd.loadNotes();
+            const byDemandId = new Map();
+            notes.forEach(n => {
+                if (n && n.linkedDemandId && !byDemandId.has(n.linkedDemandId)) {
+                    byDemandId.set(n.linkedDemandId, n);
+                }
+            });
+
+            let changed = false;
+            const stMap = { pendente: 'inbox', em_andamento: 'proxima', aguardando: 'aguardando', concluida: 'concluida' };
+            Object.values(this.demands || {}).forEach(d => {
+                if (!d || !d.id) return;
+                const existingNote = byDemandId.get(d.id);
+                if (existingNote) {
+                    const isSenderOnly = d.criadorMat === me.matricula && d.responsavelMat !== me.matricula;
+                    const wantDone = d.status === 'concluida';
+                    const isDone = existingNote.gtdStatus === 'concluida';
+                    const wantStatus = wantDone
+                        ? 'concluida'
+                        : (isSenderOnly ? existingNote.gtdStatus : (stMap[d.status] || existingNote.gtdStatus));
+                    if ((wantDone !== isDone) || (!isSenderOnly && wantStatus !== existingNote.gtdStatus) || (d.prazo && d.prazo !== existingNote.dueDate) || (d.triad && d.triad !== existingNote.triad)) {
+                        app.gtd.updateNote(existingNote.id, {
+                            triad: d.triad || existingNote.triad || '',
+                            dueDate: d.prazo || existingNote.dueDate || '',
+                            delegatedTo: d.responsavelNome || existingNote.delegatedTo || '',
+                            gtdStatus: wantStatus
+                        });
+                        changed = true;
+                    }
+                } else if (d.responsavelMat === me.matricula && d.status !== 'concluida' && !dismissed.has(d.id)) {
+                    const cardText = d.descricao ? `${d.titulo} — ${d.descricao}` : d.titulo;
+                    app.gtd.createNote({
+                        text: cardText,
+                        triad: d.triad || (d.prioridade === 'urgente' ? 'urgente' : 'importante'),
+                        gtdStatus: stMap[d.status] || 'inbox',
+                        dueDate: d.prazo || '',
+                        gtdContext: '@pc',
+                        assignedBy: d.criadorNome || '',
+                        assignedByMat: d.criadorMat || '',
+                        linkedDemandId: d.id
+                    });
+                    changed = true;
+                }
+            });
+            if (changed && !opts.skipRender && app.currentTab === 'produtividade_gtd' && app.ui) {
+                app.ui.gtdRefresh(false);
+            }
+        } finally {
+            this._reconcilingGtd = false;
+        }
+    },
+
+    syncFromGtdNoteUpdate(noteId) {
+        if (!this.canAccess() || !app.gtd || typeof app.gtd.loadNotes !== 'function') return;
+        const n = app.gtd.loadNotes().find(x => x && x.id === noteId);
+        if (!n || !n.linkedDemandId) return;
+        const d = this.demands[n.linkedDemandId];
+        if (!d) return;
+
+        const me = this._getMe();
+        const isResp = d.responsavelMat === me.matricula;
+        const stageToStatus = { inbox: 'pendente', proxima: 'em_andamento', projeto: 'em_andamento', aguardando: 'aguardando', algum_dia: 'pendente', concluida: 'concluida' };
+        let nextStatus = d.status;
+        if (n.gtdStatus === 'concluida') {
+            nextStatus = 'concluida';
+        } else if (isResp && stageToStatus[n.gtdStatus]) {
+            nextStatus = stageToStatus[n.gtdStatus];
+        } else if (!isResp && d.status === 'concluida' && n.gtdStatus !== 'concluida') {
+            nextStatus = 'em_andamento';
+        }
+
+        const nextTriad = ['importante', 'urgente', 'circunstancial'].includes(n.triad) ? n.triad : d.triad;
+        const nextPrazo = String(n.dueDate || '');
+        if (nextStatus === d.status && nextTriad === d.triad && nextPrazo === d.prazo) return;
+
+        const nextHist = [...(d.historico || [])];
+        if (nextStatus !== d.status && this.STATUS_META[nextStatus]) {
+            nextHist.push({ autor: me.nome, role: me.tipoAcesso, texto: `Atualizou via GTD para: ${this.STATUS_META[nextStatus].label}`, ts: Date.now() });
+        }
+        this._saveDemandItem({
+            ...d,
+            status: nextStatus,
+            triad: nextTriad,
+            prazo: nextPrazo,
+            historico: nextHist
+        }, { skipGtdMirror: true }).then(() => {
+            this._refreshActiveViews();
+        });
+    },
+
+    getCardBadgeHtml(n) {
+        if (!n || !n.linkedDemandId) return '';
+        const esc = (v) => this._esc(v);
+        this._loadLocal();
+        const d = this.demands[n.linkedDemandId];
+        if (!d) {
+            return `<button type="button" onclick="app.demandasGestao.openDetailModal('${esc(n.linkedDemandId)}')" class="px-1.5 py-0.5 rounded-full border border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 text-[10px] font-extrabold cursor-pointer"><i class="fa-solid fa-diagram-project text-[8px] mr-0.5"></i> Liderança</button>`;
+        }
+        const me = this._getMe();
+        const st = this.STATUS_META[d.status] || this.STATUS_META.pendente;
+        const isSender = d.criadorMat === me.matricula && d.responsavelMat !== me.matricula;
+        const whoTxt = isSender
+            ? `Para: ${d.responsavelNome.split(' ')[0]}`
+            : `De: ${d.criadorNome.split(' ')[0]}`;
+        const histCnt = Array.isArray(d.historico) ? d.historico.length : 0;
+        return `<button type="button" onclick="app.demandasGestao.openDetailModal('${esc(d.id)}')" class="px-1.5 py-0.5 rounded-full border text-[10px] font-extrabold cursor-pointer transition inline-flex items-center gap-1 ${st.badge}" title="Acompanhar demanda (${esc(st.label)})">
+            <i class="fa-solid ${isSender ? 'fa-paper-plane' : 'fa-user-check'} text-[8px]"></i>
+            <span>${esc(whoTxt)} · ${esc(st.label)}</span>
+            ${histCnt > 1 ? `<span class="opacity-75">(${histCnt})</span>` : ''}
+        </button>`;
+    },
+
+    addToMyGtd(id) {
+        if (!this.canAccess() || !app.gtd || typeof app.gtd.createNote !== 'function') return;
+        const d = this.demands[id];
+        if (!d) return;
+        const existing = this._findLinkedGtdNote(d.id);
+        if (existing) {
+            if (app.ui && typeof app.ui.showNotification === 'function') {
+                app.ui.showNotification('Esta demanda já está integrada no seu GTD & Tríade.', 'info', 1800);
+            }
+            return;
+        }
+        const stMap = { pendente: 'inbox', em_andamento: 'proxima', aguardando: 'aguardando', concluida: 'concluida' };
+        app.gtd.createNote({
+            text: `[Liderança] ${d.titulo}`,
+            triad: d.triad || (d.prioridade === 'urgente' ? 'urgente' : 'importante'),
+            gtdStatus: stMap[d.status] || 'proxima',
+            dueDate: d.prazo || '',
+            gtdContext: '@pc',
+            assignedBy: d.criadorNome || '',
+            assignedByMat: d.criadorMat || '',
+            linkedDemandId: d.id
+        });
+        if (app.ui && typeof app.ui.showNotification === 'function') {
+            app.ui.showNotification('Adicionada ao seu Fluxo GTD, Tríade e Calendário!', 'success', 2000);
+        }
+        this._refreshActiveViews();
+    },
+
+    syncFromGtdToggle(demandId, isDone) {
+        if (!this.canAccess() || !demandId) return;
+        const d = this.demands[demandId];
+        if (!d) return;
+        const nextStatus = isDone ? 'concluida' : 'em_andamento';
+        if (d.status === nextStatus) return;
+        const me = this._getMe();
+        const label = this.STATUS_META[nextStatus]?.label || nextStatus;
+        const nextHist = [...(d.historico || []), { autor: me.nome, role: me.tipoAcesso, texto: `${isDone ? 'Concluiu' : 'Reabriu'} pelo GTD (${label})`, ts: Date.now() }];
+        this._saveDemandItem({ ...d, status: nextStatus, historico: nextHist }, { skipGtdMirror: true }).then(() => {
+            this._refreshActiveViews();
+        });
+    },
+
+    _refreshActiveViews() {
+        this._updateSyncUi();
+        if (app.currentTab === 'produtividade_gtd' && app.ui) {
+            const st = app.ui._initGtdUiState();
+            if (st.viewTab === 'lideranca') {
+                const board = document.getElementById('gtd-board-body');
+                if (board) {
+                    board.innerHTML = this.buildEmbeddedHtml();
+                    return;
+                }
+            }
+            app.ui.gtdRefresh(false);
+        }
+    },
+
+    fetchFromCloud(force = false) {
+        if (!this.canAccess() || this._loadingCloud) return Promise.resolve(false);
+        this._loadLocal();
+        if (window.__TEST_MODE__ || !app.storage || !app.storage.firebaseConfig) {
+            this._loadedCloud = true;
+            return Promise.resolve(false);
+        }
+        if (this._loadedCloud && !force) return Promise.resolve(true);
+
+        this._loadingCloud = true;
+        this._updateSyncUi('Carregando...');
+        const dbBase = String(app.storage.firebaseConfig.databaseURL || '').replace(/\/+$/, '');
+        if (!dbBase || typeof fetch !== 'function') {
+            this._loadingCloud = false;
+            return Promise.resolve(false);
+        }
+
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 12000) : null;
+        const queryUrl = `${dbBase}/${this.FIREBASE_NODE}.json?orderBy=%22%24key%22&limitToLast=80`;
+
+        return fetch(queryUrl, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+            .then(async resp => {
+                if (resp.status === 401 || resp.status === 403) {
+                    throw new Error('Permissão negada no Firebase para demandas.');
+                }
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                return resp.json();
+            })
+            .then(val => {
+                if (val && typeof val === 'object') {
+                    Object.keys(val).forEach(k => {
+                        const remoteItem = val[k];
+                        if (!remoteItem || typeof remoteItem !== 'object') return;
+                        const normItem = this._normalizeDemand({ ...remoteItem, id: remoteItem.id || k });
+                        const localItem = this.demands[normItem.id];
+                        if (!localItem || Number(normItem.atualizadoEm || 0) >= Number(localItem.atualizadoEm || 0)) {
+                            this.demands[normItem.id] = normItem;
+                        }
+                    });
+                    this._saveLocal();
+                }
+                this._loadedCloud = true;
+                this._lastSyncLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                this.reconcileMyLinkedDemands({ skipRender: true });
+                this._refreshActiveViews();
+                return true;
+            })
+            .catch(err => {
+                console.warn('Aviso ao buscar demandas da liderança:', err);
+                this._lastSyncLabel = 'Offline (cópia local)';
+                return false;
+            })
+            .finally(() => {
+                if (timer) clearTimeout(timer);
+                this._loadingCloud = false;
+                this._updateSyncUi();
+            });
+    },
+
+    _saveDemandItem(item, opts = {}) {
+        const clean = this._normalizeDemand({ ...item, atualizadoEm: Date.now() });
+        this.demands[clean.id] = clean;
+        this._saveLocal();
+        if (!opts.skipGtdMirror) {
+            try { this._syncLocalGtdMirror(clean); } catch (e) {}
+        }
+
+        if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__ || !app.storage || typeof app.storage._writeFirebaseNodeFast !== 'function') {
+            return Promise.resolve(clean);
+        }
+        const safePayload = typeof app.storage.sanitizeFirebaseObject === 'function'
+            ? app.storage.sanitizeFirebaseObject(clean)
+            : clean;
+        return app.storage._writeFirebaseNodeFast(`${this.FIREBASE_NODE}/${clean.id}`, safePayload, 'PUT', 15000)
+            .then(() => {
+                this._lastSyncLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                this._updateSyncUi();
+                return clean;
+            })
+            .catch(err => {
+                console.warn('Falha ao gravar demanda na nuvem:', err);
+                if (app.ui && typeof app.ui.showNotification === 'function') {
+                    app.ui.showNotification('Salvo apenas neste computador (erro ao sincronizar demanda na nuvem).', 'warning', 4000);
+                }
+                return clean;
+            });
+    },
+
+    _deleteDemandItem(id) {
+        if (!id || !this.demands[id]) return Promise.resolve();
+        delete this.demands[id];
+        this._saveLocal();
+        if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__ || !app.storage || typeof app.storage._writeFirebaseNodeFast !== 'function') {
+            return Promise.resolve();
+        }
+        return app.storage._writeFirebaseNodeFast(`${this.FIREBASE_NODE}/${id}`, null, 'DELETE', 12000)
+            .catch(err => {
+                console.warn('Falha ao remover demanda na nuvem:', err);
+                if (app.ui && typeof app.ui.showNotification === 'function') {
+                    app.ui.showNotification('Erro ao excluir demanda na nuvem; removido apenas localmente.', 'warning', 3500);
+                }
+            });
+    },
+
+    _updateSyncUi(customTxt = null) {
+        const el = document.getElementById('dmg-sync-status');
+        if (el) {
+            el.textContent = customTxt || (this._lastSyncLabel ? `Nuvem: ${this._lastSyncLabel}` : 'Pronto');
+        }
+    },
+
+    _getFilteredDemands() {
+        const me = this._getMe();
+        const meMat = me.matricula;
+        const st = this._ui;
+        const q = String(st.search || '').trim().toLowerCase();
+
+        const prioWeight = { urgente: 0, alta: 1, normal: 2 };
+        const statusWeight = { em_andamento: 0, pendente: 1, aguardando: 2, concluida: 3 };
+
+        const all = Object.values(this.demands || {}).filter(Boolean);
+        return all.filter(d => {
+            if (st.scope === 'para_mim' && d.responsavelMat !== meMat) return false;
+            if (st.scope === 'criadas_por_mim' && d.criadorMat !== meMat) return false;
+
+            if (st.statusFilter === 'abertas' && d.status === 'concluida') return false;
+            if (st.statusFilter !== 'abertas' && st.statusFilter !== 'todas' && d.status !== st.statusFilter) return false;
+
+            if (st.ownerFilter && st.ownerFilter !== 'TODOS' && d.responsavelMat !== st.ownerFilter) return false;
+
+            if (q) {
+                const hay = `${d.titulo} ${d.descricao} ${d.area} ${d.responsavelNome} ${d.criadorNome}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        }).sort((a, b) => {
+            const sa = statusWeight[a.status] ?? 9;
+            const sb = statusWeight[b.status] ?? 9;
+            if (sa !== sb) return sa - sb;
+            const pa = prioWeight[a.prioridade] ?? 2;
+            const pb = prioWeight[b.prioridade] ?? 2;
+            if (pa !== pb) return pa - pb;
+            if (a.prazo && b.prazo && a.prazo !== b.prazo) return a.prazo.localeCompare(b.prazo);
+            if (a.prazo && !b.prazo) return -1;
+            if (!a.prazo && b.prazo) return 1;
+            return Number(b.atualizadoEm || 0) - Number(a.atualizadoEm || 0);
+        });
+    },
+
+    _formatPrazoBadge(prazoIso, status) {
+        if (!prazoIso) return `<span class="text-[11px] font-semibold text-slate-400">Sem prazo</span>`;
+        const parts = String(prazoIso).split('-');
+        const br = parts.length === 3 ? `${parts[2]}/${parts[1]}` : prazoIso;
+        if (status === 'concluida') {
+            return `<span class="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 text-[10px] font-bold tabular-nums">${br}</span>`;
+        }
+        const todayIso = (app.gtd && typeof app.gtd.getTodayIso === 'function')
+            ? app.gtd.getTodayIso()
+            : new Date().toISOString().slice(0, 10);
+        if (prazoIso < todayIso) {
+            return `<span class="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-black tabular-nums"><i class="fa-solid fa-clock mr-1"></i>Atrasada (${br})</span>`;
+        }
+        if (prazoIso === todayIso) {
+            return `<span class="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-black tabular-nums">Hoje (${br})</span>`;
+        }
+        return `<span class="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold tabular-nums">${br}</span>`;
+    },
+
+    _calcProgress(d) {
+        const steps = Array.isArray(d?.etapas) ? d.etapas : [];
+        if (steps.length === 0) return { done: 0, total: 0, pct: d.status === 'concluida' ? 100 : 0 };
+        const done = steps.filter(s => s.done).length;
+        return { done, total: steps.length, pct: Math.round((done / steps.length) * 100) };
+    },
+
+    renderView(containerArg = null) {
+        const container = containerArg || document.getElementById('gtd-board-body') || document.getElementById('view-container-demandas_gestores');
+        if (!container) return;
+        container.innerHTML = this.buildEmbeddedHtml();
+    },
+
+    buildEmbeddedHtml() {
+        if (!this.canAccess()) {
+            return `<div class="max-w-xl mx-auto my-8 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 border border-rose-200 dark:border-rose-900/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito a Gestores, Gerência e Dev</h3><p class="text-xs text-slate-500 mt-1">Somente a liderança pode acessar o acompanhamento de cards entre gestores.</p></div>`;
+        }
+
+        this._loadLocal();
+        this.reconcileMyLinkedDemands({ skipRender: true });
+        if (!this._loadedCloud && !this._loadingCloud) {
+            this.fetchFromCloud(false);
+        }
+
+        const esc = (v) => this._esc(v);
+        const me = this._getMe();
+        const st = this._ui;
+        const showDone = st.statusFilter === 'concluida' || st.statusFilter === 'todas';
+        const allDemands = Object.values(this.demands || {}).filter(Boolean);
+
+        const notes = (app.gtd && typeof app.gtd.loadNotes === 'function') ? app.gtd.loadNotes() : [];
+        const notesByDemand = new Map();
+        notes.forEach(n => { if (n && n.linkedDemandId) notesByDemand.set(n.linkedDemandId, n); });
+        const filteredIds = (app.ui && typeof app.ui._filterGtdNotes === 'function')
+            ? new Set(app.ui._filterGtdNotes(notes, true).map(n => n.id))
+            : null;
+
+        const matchSearch = (d, linkedNote) => {
+            if (linkedNote && filteredIds && !filteredIds.has(linkedNote.id)) return false;
+            const uiSt = app.ui && app.ui._initGtdUiState ? app.ui._initGtdUiState() : {};
+            const q = String(uiSt.search || '').trim().toLowerCase();
+            if (q && !linkedNote) {
+                const hay = `${d.titulo} ${d.descricao} ${d.criadorNome} ${d.responsavelNome}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            if (!linkedNote && uiSt.filterTriad && uiSt.filterTriad !== 'none' && d.triad !== uiSt.filterTriad) return false;
+            return true;
+        };
+
+        const recebidas = allDemands
+            .filter(d => d.responsavelMat === me.matricula && (showDone ? true : d.status !== 'concluida'))
+            .filter(d => matchSearch(d, notesByDemand.get(d.id)))
+            .sort((a, b) => Number(b.atualizadoEm || 0) - Number(a.atualizadoEm || 0));
+
+        const enviadas = allDemands
+            .filter(d => d.criadorMat === me.matricula && d.responsavelMat !== me.matricula && (showDone ? true : d.status !== 'concluida'))
+            .filter(d => matchSearch(d, notesByDemand.get(d.id)))
+            .sort((a, b) => Number(b.atualizadoEm || 0) - Number(a.atualizadoEm || 0));
+
+        const renderMirrorCard = (d) => {
+            const stMeta = this.STATUS_META[d.status] || this.STATUS_META.pendente;
+            const spMeta = d.triad && app.gtd ? app.gtd.TRIAD_SPHERES[d.triad] : null;
+            const lastHist = d.historico && d.historico.length > 0 ? d.historico[d.historico.length - 1] : null;
+            const prog = this._calcProgress(d);
+            return `
+                <div class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 ${spMeta ? spMeta.borderAccent : 'border-l-4 border-l-purple-400'} shadow-xs space-y-2.5">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 leading-snug ${d.status === 'concluida' ? 'line-through opacity-60' : ''}">${esc(d.titulo)}</div>
+                        <button type="button" onclick="app.demandasGestao.openDetailModal('${esc(d.id)}')" class="px-2 py-1 rounded-lg bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-600 text-purple-700 dark:text-purple-300 hover:text-white text-[10px] font-black shrink-0 cursor-pointer transition"><i class="fa-solid fa-eye mr-1"></i>Acompanhar</button>
+                    </div>
+                    ${lastHist ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 truncate"><i class="fa-regular fa-comment-dots mr-1"></i>${esc(lastHist.autor.split(' ')[0])}: ${esc(lastHist.texto)}</div>` : ''}
+                    <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        ${spMeta ? `<span class="px-1.5 py-0.5 rounded-full border text-[10px] font-extrabold ${spMeta.pillIdle}">${spMeta.short}</span>` : ''}
+                        <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${stMeta.badge}">${esc(d.criadorMat === me.matricula ? 'Para: ' + d.responsavelNome.split(' ')[0] : 'De: ' + d.criadorNome.split(' ')[0])} · ${esc(stMeta.label)}</span>
+                        ${prog.total > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">${prog.done}/${prog.total}</span>` : ''}
+                        ${this._formatPrazoBadge(d.prazo, d.status)}
+                        <button type="button" onclick="app.demandasGestao.addToMyGtd('${esc(d.id)}')" class="ml-auto px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-600 text-slate-600 dark:text-slate-300 hover:text-white text-[10px] font-bold cursor-pointer transition" title="Trazer card para o meu Fluxo GTD">+ Meu GTD</button>
+                    </div>
+                </div>
+            `;
+        };
+
+        const renderDemandAsGtdCard = (d) => {
+            const linked = notesByDemand.get(d.id);
+            if (linked && app.ui && typeof app.ui._buildGtdTaskCardHtml === 'function') {
+                return app.ui._buildGtdTaskCardHtml(linked, 'gtd');
+            }
+            return renderMirrorCard(d);
+        };
+
+        return `
+            <div class="space-y-4 animate-fade-in">
+                <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span class="font-bold text-slate-700 dark:text-slate-200"><i class="fa-solid fa-paper-plane text-purple-500 mr-1"></i> Cards compartilhados entre Gestores, Gerência e Dev</span>
+                        <span class="hidden sm:inline">• Dica: clique em <strong>Enviar</strong> em qualquer card do seu Fluxo GTD / Tríade.</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span id="dmg-sync-status" class="text-[11px] font-bold text-slate-400">${this._lastSyncLabel ? `Nuvem: ${esc(this._lastSyncLabel)}` : ''}</span>
+                        <button type="button" onclick="app.demandasGestao.setUiFilter('statusFilter', '${showDone ? 'abertas' : 'todas'}')" class="h-8 px-3 rounded-xl border text-[11px] font-extrabold cursor-pointer transition ${showDone ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}">
+                            ${showDone ? 'Ocultar Concluídas' : 'Ver Concluídas'}
+                        </button>
+                        <button type="button" onclick="app.demandasGestao.fetchFromCloud(true)" class="h-8 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer transition" title="Atualizar da nuvem">
+                            <i class="fa-solid fa-rotate mr-1"></i> Atualizar
+                        </button>
+                        <button type="button" onclick="app.demandasGestao.openCreateModal()" class="h-8 px-3.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-black shadow-xs cursor-pointer transition">
+                            <i class="fa-solid fa-plus mr-1"></i> Enviar Novo Card
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+                    <!-- Coluna GTD 1: Recebidas para Fazer -->
+                    <div class="rounded-2xl bg-slate-100/75 dark:bg-slate-900/55 border border-slate-200/80 dark:border-slate-800 p-3 space-y-2.5 min-h-[340px]">
+                        <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-800">
+                            <div class="min-w-0">
+                                <h3 class="text-[13px] font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-indigo-500"></span> Recebidas (Para Mim Fazer)</h3>
+                                <p class="text-[11px] text-slate-500 dark:text-slate-400">Cards atribuídos a você — edite igual ao GTD e marque ao concluir</p>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 tabular-nums">${recebidas.length}</span>
+                        </div>
+                        <div class="space-y-2">
+                            ${recebidas.length > 0
+                                ? recebidas.map(renderDemandAsGtdCard).join('')
+                                : `<div class="py-8 text-center text-[11px] text-slate-400 border border-dashed border-slate-300/70 dark:border-slate-700 rounded-xl">Nenhum card pendente atribuído para você agora.</div>`}
+                        </div>
+                    </div>
+
+                    <!-- Coluna GTD 2: Enviadas para Acompanhar -->
+                    <div class="rounded-2xl bg-slate-100/75 dark:bg-slate-900/55 border border-slate-200/80 dark:border-slate-800 p-3 space-y-2.5 min-h-[340px]">
+                        <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-800">
+                            <div class="min-w-0">
+                                <h3 class="text-[13px] font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-violet-500"></span> Enviadas para Acompanhar</h3>
+                                <p class="text-[11px] text-slate-500 dark:text-slate-400">Cards enviados para outros Gestores, Gerente ou Dev</p>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 tabular-nums">${enviadas.length}</span>
+                        </div>
+                        <div class="space-y-2">
+                            ${enviadas.length > 0
+                                ? enviadas.map(renderDemandAsGtdCard).join('')
+                                : `<div class="py-8 text-center text-[11px] text-slate-400 border border-dashed border-slate-300/70 dark:border-slate-700 rounded-xl">Use <strong>Enviar</strong> em qualquer card do GTD para delegar e acompanhar aqui.</div>`}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    },
+
+    openSendFromCardModal(noteId) {
+        if (!this.canAccess() || !app.gtd || typeof app.gtd.loadNotes !== 'function') return;
+        const n = app.gtd.loadNotes().find(x => x && x.id === noteId);
+        if (!n) return;
+        if (n.linkedDemandId) {
+            return this.openDetailModal(n.linkedDemandId);
+        }
+        const esc = (v) => this._esc(v);
+        const me = this._getMe();
+        const leaders = this.getEligibleLeaders().filter(l => l.matricula !== me.matricula);
+        const allLeaders = leaders.length > 0 ? leaders : this.getEligibleLeaders();
+        const modal = this._getOrCreateModalRoot();
+
+        modal.innerHTML = `
+            <div class="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl max-w-lg w-full border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col max-h-[92vh]">
+                <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-8 h-8 rounded-xl bg-purple-600 flex items-center justify-center text-sm"><i class="fa-solid fa-paper-plane"></i></span>
+                        <div>
+                            <h3 class="text-sm sm:text-base font-black leading-tight">Enviar Card GTD para Liderança</h3>
+                            <p class="text-[11px] text-slate-300">Exclusivo entre Gestores, Gerência e Dev</p>
+                        </div>
+                    </div>
+                    <button type="button" onclick="app.demandasGestao._closeModal()" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+
+                <div class="p-5 space-y-4 overflow-y-auto custom-scrollbar">
+                    <div>
+                        <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Texto do Card *</label>
+                        <textarea id="dmg-send-text" rows="2" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-purple-500">${esc(n.text || '')}</textarea>
+                    </div>
+
+                    <div>
+                        <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Enviar para *</label>
+                        <select id="dmg-send-resp" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 cursor-pointer">
+                            <option value="">Selecionar gestor, gerente ou dev...</option>
+                            ${allLeaders.map(l => `<option value="${esc(l.matricula)}">${esc(l.nome)} (${esc(l.tipoAcesso)})</option>`).join('')}
+                        </select>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Esfera (Tríade)</label>
+                            <select id="dmg-send-triad" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none cursor-pointer">
+                                <option value="importante" ${(n.triad || 'importante') === 'importante' ? 'selected' : ''}>Importante</option>
+                                <option value="urgente" ${n.triad === 'urgente' ? 'selected' : ''}>Urgente</option>
+                                <option value="circunstancial" ${n.triad === 'circunstancial' ? 'selected' : ''}>Circunstancial</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Prazo (Calendário)</label>
+                            <input id="dmg-send-prazo" type="date" value="${esc(n.dueDate || '')}" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none" />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Observação inicial (opcional)</label>
+                        <input id="dmg-send-obs" type="text" placeholder="Ex: Precisamos alinhar até sexta-feira..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none focus:ring-2 focus:ring-purple-500" />
+                    </div>
+
+                    <label class="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
+                        <input id="dmg-send-move-aguardando" type="checkbox" checked class="rounded text-purple-600" />
+                        <span>Mover meu card para <strong>Aguardando</strong> para continuar acompanhando</span>
+                    </label>
+                </div>
+
+                <div class="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
+                    <button type="button" onclick="app.demandasGestao._closeModal()" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 cursor-pointer">Cancelar</button>
+                    <button type="button" onclick="app.demandasGestao.submitSendFromCard('${esc(n.id)}')" class="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-black shadow-sm cursor-pointer transition"><i class="fa-solid fa-paper-plane mr-1"></i> Enviar &amp; Acompanhar</button>
+                </div>
+            </div>
+        `;
+    },
+
+    submitSendFromCard(noteId) {
+        if (!this.canAccess() || !app.gtd || typeof app.gtd.loadNotes !== 'function') return;
+        const titulo = String(document.getElementById('dmg-send-text')?.value || '').trim();
+        const respMat = this._normMat(document.getElementById('dmg-send-resp')?.value || '');
+        const triad = String(document.getElementById('dmg-send-triad')?.value || 'importante');
+        const prazo = String(document.getElementById('dmg-send-prazo')?.value || '').trim();
+        const obs = String(document.getElementById('dmg-send-obs')?.value || '').trim();
+        const moveAguardando = !!document.getElementById('dmg-send-move-aguardando')?.checked;
+
+        if (!titulo) return app.ui?.showNotification('Informe o texto do card.', 'warning', 1800);
+        if (!respMat) return app.ui?.showNotification('Selecione para qual Gestor, Gerente ou Dev enviar.', 'warning', 1800);
+
+        const targetLeader = this.getEligibleLeaders().find(l => l.matricula === respMat) || { matricula: respMat, nome: respMat, tipoAcesso: 'Gestor' };
+        const me = this._getMe();
+        const item = this._normalizeDemand({
+            id: 'dmg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            titulo,
+            descricao: obs,
+            area: 'GTD Liderança',
+            prioridade: triad === 'urgente' ? 'urgente' : 'normal',
+            triad,
+            status: 'pendente',
+            prazo,
+            criadorMat: me.matricula,
+            criadorNome: me.nome,
+            criadorRole: me.tipoAcesso,
+            responsavelMat: targetLeader.matricula,
+            responsavelNome: targetLeader.nome,
+            responsavelRole: targetLeader.tipoAcesso,
+            etapas: [],
+            historico: [{ autor: me.nome, role: me.tipoAcesso, texto: `Card GTD enviado para ${targetLeader.nome}.${obs ? ' Obs: ' + obs : ''}`, ts: Date.now() }],
+            criadoEm: Date.now(),
+            atualizadoEm: Date.now()
+        });
+
+        app.gtd.updateNote(noteId, {
+            text: titulo,
+            triad,
+            dueDate: prazo,
+            delegatedTo: targetLeader.nome,
+            linkedDemandId: item.id,
+            ...(moveAguardando ? { gtdStatus: 'aguardando' } : {})
+        });
+
+        this._closeModal();
+        this._saveDemandItem(item, { skipGtdMirror: true }).then(() => {
+            if (!window.__TEST_MODE__ && app.notifications && typeof app.notifications.sendTaskReminders === 'function') {
+                const targetUser = (app.users || []).find(u => u && this._normMat(u.matricula) === targetLeader.matricula);
+                if (targetUser) {
+                    try {
+                        app.notifications.sendTaskReminders({
+                            recipients: [targetUser],
+                            text: titulo,
+                            details: obs || `Card enviado por ${me.nome}`,
+                            triad: item.triad,
+                            dueDate: prazo,
+                            linkedDemandId: item.id,
+                            alsoAddGtd: true
+                        });
+                    } catch (e) {}
+                }
+            }
+            if (app.ui && typeof app.ui.showNotification === 'function') {
+                app.ui.showNotification(`Card enviado para ${targetLeader.nome}! Você pode acompanhar pelo seu GTD.`, 'success', 2400);
+            }
+            this._refreshActiveViews();
+        });
+    },
+
+    _buildContentHtml(list) {
+        const esc = (v) => this._esc(v);
+        if (!Array.isArray(list) || list.length === 0) {
+            return `
+                <div class="rounded-3xl bg-white/80 dark:bg-slate-900/75 border-2 border-dashed border-slate-200 dark:border-slate-800 p-12 text-center space-y-3">
+                    <div class="w-12 h-12 mx-auto rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center text-xl">
+                        <i class="fa-solid fa-check-double"></i>
+                    </div>
+                    <h3 class="text-sm font-black text-slate-800 dark:text-white">Nenhuma demanda encontrada neste filtro</h3>
+                    <p class="text-xs text-slate-500 max-w-md mx-auto">Crie uma nova demanda para atribuir a um gestor, gerente ou dev, ou ajuste os filtros acima.</p>
+                    <button type="button" onclick="app.demandasGestao.openCreateModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer transition"><i class="fa-solid fa-plus mr-1"></i> Criar Nova Demanda</button>
+                </div>
+            `;
+        }
+
+        if (this._ui.viewMode === 'quadro') {
+            const cols = ['pendente', 'em_andamento', 'aguardando', 'concluida'];
+            return `
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+                    ${cols.map(stKey => {
+                        const meta = this.STATUS_META[stKey];
+                        const items = list.filter(d => d.status === stKey);
+                        return `
+                            <div class="rounded-3xl bg-slate-50/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5 min-h-[260px]">
+                                <div class="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+                                    <span class="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5"><i class="fa-solid ${meta.icon}"></i> ${meta.label}</span>
+                                    <span class="px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 text-[11px] font-black border border-slate-200 dark:border-slate-700 tabular-nums">${items.length}</span>
+                                </div>
+                                <div class="space-y-2.5">
+                                    ${items.length > 0 ? items.map(d => {
+                                        const prio = this.PRIO_META[d.prioridade] || this.PRIO_META.normal;
+                                        const prog = this._calcProgress(d);
+                                        return `
+                                            <div onclick="app.demandasGestao.openDetailModal('${esc(d.id)}')" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-2xs hover:shadow-md hover:border-indigo-400 cursor-pointer transition space-y-2">
+                                                <div class="flex items-center justify-between gap-2">
+                                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-black ${prio.badge}"><span class="w-1.5 h-1.5 rounded-full ${prio.dot}"></span>${prio.label}</span>
+                                                    ${this._formatPrazoBadge(d.prazo, d.status)}
+                                                </div>
+                                                <div class="text-xs font-black text-slate-800 dark:text-white leading-snug line-clamp-2">${esc(d.titulo)}</div>
+                                                ${prog.total > 0 ? `<div class="text-[10px] font-bold text-slate-500">${prog.done}/${prog.total} etapas (${prog.pct}%)</div>` : ''}
+                                                <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] text-slate-500">
+                                                    <span class="truncate font-bold text-slate-700 dark:text-slate-300"><i class="fa-solid fa-user-check mr-1 text-indigo-500"></i>${esc(d.responsavelNome.split(' ')[0])}</span>
+                                                    <span class="truncate">De: ${esc(d.criadorNome.split(' ')[0])}</span>
+                                                </div>
+                                            </div>
+                                        `;
+                                    }).join('') : `<div class="py-8 text-center text-[11px] text-slate-400">Vazio</div>`}
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            `;
+        }
+
+        // Visão Lista Organizada (Padrão, compacta e sem poluição visual)
+        return `
+            <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+                ${list.map(d => {
+                    const prio = this.PRIO_META[d.prioridade] || this.PRIO_META.normal;
+                    const prog = this._calcProgress(d);
+                    const lastHist = d.historico && d.historico.length > 0 ? d.historico[d.historico.length - 1] : null;
+                    return `
+                        <div class="p-3.5 sm:px-5 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                            <div class="min-w-0 flex-1 flex items-start gap-3 cursor-pointer" onclick="app.demandasGestao.openDetailModal('${esc(d.id)}')">
+                                <span class="mt-1.5 w-2.5 h-2.5 rounded-full shrink-0 ${prio.dot}" title="Prioridade: ${prio.label}"></span>
+                                <div class="min-w-0 flex-1 space-y-1">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-sm font-black ${d.status === 'concluida' ? 'line-through text-slate-400' : 'text-slate-800 dark:text-white'} truncate max-w-2xl">${esc(d.titulo)}</span>
+                                        ${(() => {
+                                            const sp = app.gtd && app.gtd.TRIAD_SPHERES && app.gtd.TRIAD_SPHERES[d.triad || 'importante'];
+                                            return sp ? `<span class="px-2 py-0.2 rounded-full border text-[10px] font-extrabold ${sp.pillIdle}" title="Esfera na Tríade do Tempo">${sp.label}</span>` : '';
+                                        })()}
+                                        <span class="px-2 py-0.2 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-500 dark:text-slate-400">${esc(d.area)}</span>
+                                        ${prog.total > 0 ? `<span class="px-2 py-0.2 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-[10px] font-black text-indigo-700 dark:text-indigo-300 tabular-nums">${prog.done}/${prog.total} etapas</span>` : ''}
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                        <span><strong>De:</strong> ${esc(d.criadorNome)}</span>
+                                        <span><i class="fa-solid fa-arrow-right text-[9px] text-slate-400 mx-0.5"></i> <strong>Para:</strong> <span class="text-indigo-600 dark:text-indigo-400 font-bold">${esc(d.responsavelNome)}</span></span>
+                                        ${lastHist ? `<span class="truncate max-w-md text-slate-400"><i class="fa-regular fa-comment-dots mr-1"></i>${esc(lastHist.autor.split(' ')[0])}: "${esc(lastHist.texto)}"</span>` : ''}
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2 shrink-0 pl-5 lg:pl-0">
+                                ${this._formatPrazoBadge(d.prazo, d.status)}
+                                ${this._findLinkedGtdNote(d.id) ? `
+                                    <span class="h-8 px-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-black inline-flex items-center gap-1" title="Já sincronizada no seu Fluxo GTD / Tríade"><i class="fa-solid fa-check"></i> No GTD</span>
+                                ` : `
+                                    <button type="button" onclick="app.demandasGestao.addToMyGtd('${esc(d.id)}')" class="h-8 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-emerald-600 text-slate-600 dark:text-slate-300 hover:text-white border border-slate-200 dark:border-slate-700 text-[10px] font-black cursor-pointer transition" title="Enviar também para o meu Fluxo GTD, Tríade e Calendário"><i class="fa-solid fa-plus mr-0.5"></i> Meu GTD</button>
+                                `}
+                                <select onchange="app.demandasGestao.quickChangeStatus('${esc(d.id)}', this.value)" class="h-8 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-extrabold text-slate-700 dark:text-slate-200 outline-none cursor-pointer">
+                                    ${Object.values(this.STATUS_META).map(s => `<option value="${s.id}" ${d.status === s.id ? 'selected' : ''}>${s.label}</option>`).join('')}
+                                </select>
+                                <button type="button" onclick="app.demandasGestao.openDetailModal('${esc(d.id)}')" class="h-8 px-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white text-[11px] font-black border border-indigo-200 dark:border-indigo-800 cursor-pointer transition">
+                                    Acompanhar
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        `;
+    },
+
+    setUiFilter(field, value, boardOnly = false) {
+        this._ui[field] = value;
+        if (boardOnly) {
+            const box = document.getElementById('dmg-board-container');
+            if (box) {
+                box.innerHTML = this._buildContentHtml(this._getFilteredDemands());
+                return;
+            }
+        }
+        this._refreshActiveViews();
+    },
+
+    quickChangeStatus(id, nextStatus) {
+        if (!this.canAccess()) return;
+        const d = this.demands[id];
+        if (!d || !this.STATUS_META[nextStatus] || d.status === nextStatus) return;
+        const me = this._getMe();
+        const label = this.STATUS_META[nextStatus].label;
+        const nextHist = [...(d.historico || []), { autor: me.nome, role: me.tipoAcesso, texto: `Alterou status para: ${label}`, ts: Date.now() }];
+        this._saveDemandItem({ ...d, status: nextStatus, historico: nextHist }).then(() => {
+            if (app.ui && typeof app.ui.showNotification === 'function') {
+                app.ui.showNotification(`Status atualizado para "${label}".`, 'success', 1600);
+            }
+            this._refreshActiveViews();
+        });
+    },
+
+    _closeModal() {
+        const m = document.getElementById(this._modalId);
+        if (m) m.remove();
+    },
+
+    _getOrCreateModalRoot() {
+        let m = document.getElementById(this._modalId);
+        if (!m) {
+            m = document.createElement('div');
+            m.id = this._modalId;
+            m.className = 'fixed inset-0 z-[92] flex items-center justify-center bg-slate-900/75 dark:bg-black/80 backdrop-blur-sm p-3 sm:p-5 animate-fade-in';
+            m.onclick = (e) => { if (e.target === m) this._closeModal(); };
+            document.body.appendChild(m);
+        }
+        return m;
+    },
+
+    openCreateModal() {
+        if (!this.canAccess()) return;
+        const esc = (v) => this._esc(v);
+        const leaders = this.getEligibleLeaders();
+        const me = this._getMe();
+        const modal = this._getOrCreateModalRoot();
+
+        modal.innerHTML = `
+            <div class="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl max-w-xl w-full border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col max-h-[92vh]">
+                <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-8 h-8 rounded-xl bg-indigo-600 flex items-center justify-center text-sm"><i class="fa-solid fa-plus"></i></span>
+                        <div>
+                            <h3 class="text-base font-black leading-tight">Atribuir Nova Demanda</h3>
+                            <p class="text-[11px] text-slate-300">Exclusivo entre Gestores, Gerência e Dev</p>
+                        </div>
+                    </div>
+                    <button type="button" onclick="app.demandasGestao._closeModal()" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+
+                <div class="p-6 space-y-4 overflow-y-auto custom-scrollbar">
+                    <div>
+                        <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Título da Demanda *</label>
+                        <input id="dmg-new-titulo" type="text" placeholder="Ex: Ajustar relatório de monitorias da operação X..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500" />
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Atribuir para *</label>
+                            <select id="dmg-new-resp" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer">
+                                <option value="">Selecionar gestor/gerente/dev...</option>
+                                ${leaders.map(l => `<option value="${esc(l.matricula)}" ${l.matricula === me.matricula ? '' : ''}>${esc(l.nome)} (${esc(l.tipoAcesso)})</option>`).join('')}
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Operação / Área</label>
+                            <input id="dmg-new-area" type="text" value="Geral" placeholder="Ex: Amil, Sistemas, Treinamento..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500" />
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                            <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Esfera (Tríade do Tempo)</label>
+                            <select id="dmg-new-triad" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer">
+                                <option value="importante" selected>Importante (Meta 70%)</option>
+                                <option value="urgente">Urgente (Meta até 20%)</option>
+                                <option value="circunstancial">Circunstancial (Delegar/Rotina)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Prioridade</label>
+                            <select id="dmg-new-prio" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer">
+                                <option value="normal">Normal</option>
+                                <option value="alta">Alta</option>
+                                <option value="urgente">Urgente</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Prazo (vai p/ Calendário)</label>
+                            <input id="dmg-new-prazo" type="date" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none" />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">O que precisa ser feito</label>
+                        <textarea id="dmg-new-desc" rows="3" placeholder="Descreva o contexto, objetivo e resultado esperado..." class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+                    </div>
+
+                    <div>
+                        <label class="block text-[11px] font-black uppercase text-slate-500 mb-1">Etapas / Checklist (opcional, 1 por linha)</label>
+                        <textarea id="dmg-new-steps" rows="3" placeholder="Ex: Levantar dados da base&#10;Validar com coordenação&#10;Publicar ajuste" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+                    </div>
+
+                    <label class="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
+                        <input id="dmg-new-notify" type="checkbox" checked class="rounded text-indigo-600" />
+                        <span>Notificar responsável e incluir lembrete automático no GTD dele</span>
+                    </label>
+                </div>
+
+                <div class="px-6 py-4 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
+                    <button type="button" onclick="app.demandasGestao._closeModal()" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 cursor-pointer">Cancelar</button>
+                    <button type="button" onclick="app.demandasGestao.submitCreate()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-sm cursor-pointer transition"><i class="fa-solid fa-paper-plane mr-1"></i> Criar &amp; Atribuir</button>
+                </div>
+            </div>
+        `;
+        setTimeout(() => document.getElementById('dmg-new-titulo')?.focus(), 40);
+    },
+
+    submitCreate() {
+        if (!this.canAccess()) return;
+        const titulo = String(document.getElementById('dmg-new-titulo')?.value || '').trim();
+        const respMat = this._normMat(document.getElementById('dmg-new-resp')?.value || '');
+        const area = String(document.getElementById('dmg-new-area')?.value || 'Geral').trim() || 'Geral';
+        const prio = String(document.getElementById('dmg-new-prio')?.value || 'normal');
+        const triad = String(document.getElementById('dmg-new-triad')?.value || (prio === 'urgente' ? 'urgente' : 'importante'));
+        const prazo = String(document.getElementById('dmg-new-prazo')?.value || '').trim();
+        const descricao = String(document.getElementById('dmg-new-desc')?.value || '').trim();
+        const stepsRaw = String(document.getElementById('dmg-new-steps')?.value || '');
+        const notify = !!document.getElementById('dmg-new-notify')?.checked;
+
+        if (!titulo) return app.ui?.showNotification('Informe o título da demanda.', 'warning', 2000);
+        if (!respMat) return app.ui?.showNotification('Selecione o responsável pela demanda.', 'warning', 2000);
+
+        const leaders = this.getEligibleLeaders();
+        const targetLeader = leaders.find(l => l.matricula === respMat) || { matricula: respMat, nome: respMat, tipoAcesso: 'Gestor' };
+        const me = this._getMe();
+
+        const etapas = stepsRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean).map((texto, idx) => ({
+            id: 'et_' + Date.now() + '_' + idx,
+            texto,
+            done: false
+        }));
+
+        const item = this._normalizeDemand({
+            id: 'dmg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            titulo,
+            descricao,
+            area,
+            prioridade: prio,
+            triad,
+            status: 'pendente',
+            prazo,
+            criadorMat: me.matricula,
+            criadorNome: me.nome,
+            criadorRole: me.tipoAcesso,
+            responsavelMat: targetLeader.matricula,
+            responsavelNome: targetLeader.nome,
+            responsavelRole: targetLeader.tipoAcesso,
+            etapas,
+            historico: [{ autor: me.nome, role: me.tipoAcesso, texto: `Demanda criada e atribuída para ${targetLeader.nome}.`, ts: Date.now() }],
+            criadoEm: Date.now(),
+            atualizadoEm: Date.now()
+        });
+
+        this._closeModal();
+        this._saveDemandItem(item).then(() => {
+            if (notify) {
+                if (targetLeader.matricula === me.matricula && app.gtd && typeof app.gtd.createNote === 'function') {
+                    this.addToMyGtd(item.id);
+                } else if (!window.__TEST_MODE__ && app.notifications && typeof app.notifications.sendTaskReminders === 'function') {
+                    const targetUser = (app.users || []).find(u => u && this._normMat(u.matricula) === targetLeader.matricula);
+                    if (targetUser) {
+                        try {
+                            app.notifications.sendTaskReminders({
+                                recipients: [targetUser],
+                                text: `[Liderança] ${titulo}`,
+                                details: descricao || `Atribuído por ${me.nome}`,
+                                triad: item.triad,
+                                dueDate: prazo,
+                                linkedDemandId: item.id,
+                                alsoAddGtd: true
+                            });
+                        } catch (e) {}
+                    }
+                }
+            }
+            if (app.ui && typeof app.ui.showNotification === 'function') {
+                app.ui.showNotification(`Demanda atribuída para ${targetLeader.nome}!`, 'success', 2200);
+            }
+            this._refreshActiveViews();
+        });
+    },
+
+    openDetailModal(id) {
+        if (!this.canAccess()) return;
+        const d = this.demands[id];
+        if (!d) return;
+        const esc = (v) => this._esc(v);
+        const leaders = this.getEligibleLeaders();
+        const prog = this._calcProgress(d);
+        const modal = this._getOrCreateModalRoot();
+
+        modal.innerHTML = `
+            <div class="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl max-w-2xl w-full border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col max-h-[92vh]">
+                <div class="px-6 py-4 bg-slate-900 text-white flex items-start justify-between gap-3">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-2 mb-1">
+                            <span class="px-2 py-0.5 rounded bg-white/15 text-[10px] font-black uppercase">${esc(d.area)}</span>
+                            <span class="text-[11px] text-slate-300">De: <strong>${esc(d.criadorNome)}</strong> • Para: <strong>${esc(d.responsavelNome)}</strong></span>
+                        </div>
+                        <h3 class="text-base sm:text-lg font-black leading-snug">${esc(d.titulo)}</h3>
+                    </div>
+                    <button type="button" onclick="app.demandasGestao._closeModal()" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+
+                <div class="p-6 space-y-5 overflow-y-auto custom-scrollbar">
+                    <!-- Controles rápidos + Tríade do Tempo -->
+                    <div class="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                        <div>
+                            <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Status</label>
+                            <select onchange="app.demandasGestao.updateFieldAndRefreshModal('${esc(d.id)}', 'status', this.value)" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-extrabold outline-none cursor-pointer">
+                                ${Object.values(this.STATUS_META).map(s => `<option value="${s.id}" ${d.status === s.id ? 'selected' : ''}>${s.label}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Esfera (Tríade)</label>
+                            <select onchange="app.demandasGestao.updateFieldAndRefreshModal('${esc(d.id)}', 'triad', this.value)" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-extrabold outline-none cursor-pointer">
+                                <option value="importante" ${d.triad === 'importante' ? 'selected' : ''}>Importante</option>
+                                <option value="urgente" ${d.triad === 'urgente' ? 'selected' : ''}>Urgente</option>
+                                <option value="circunstancial" ${d.triad === 'circunstancial' ? 'selected' : ''}>Circunstancial</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Prioridade</label>
+                            <select onchange="app.demandasGestao.updateFieldAndRefreshModal('${esc(d.id)}', 'prioridade', this.value)" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-extrabold outline-none cursor-pointer">
+                                ${Object.values(this.PRIO_META).map(p => `<option value="${p.id}" ${d.prioridade === p.id ? 'selected' : ''}>${p.label}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Prazo</label>
+                            <input type="date" value="${esc(d.prazo || '')}" onchange="app.demandasGestao.updateFieldAndRefreshModal('${esc(d.id)}', 'prazo', this.value)" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none" />
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Responsável</label>
+                            <select onchange="app.demandasGestao.reassignOwner('${esc(d.id)}', this.value)" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none cursor-pointer">
+                                ${leaders.map(l => `<option value="${esc(l.matricula)}" ${d.responsavelMat === l.matricula ? 'selected' : ''}>${esc(l.nome)}</option>`).join('')}
+                            </select>
+                        </div>
+                    </div>
+
+                    ${d.descricao ? `
+                        <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">${esc(d.descricao)}</div>
+                    ` : ''}
+
+                    <!-- Checklist de Execução -->
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">Etapas para Fazer (${prog.done}/${prog.total})</span>
+                            ${prog.total > 0 ? `<span class="text-xs font-black text-indigo-600 dark:text-indigo-400 tabular-nums">${prog.pct}%</span>` : ''}
+                        </div>
+                        ${prog.total > 0 ? `<div class="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"><div style="width:${prog.pct}%" class="h-full bg-indigo-600 transition-all"></div></div>` : ''}
+                        <div class="space-y-1.5">
+                            ${(d.etapas || []).map(step => `
+                                <label class="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 cursor-pointer hover:border-indigo-400 transition">
+                                    <input type="checkbox" ${step.done ? 'checked' : ''} onchange="app.demandasGestao.toggleStep('${esc(d.id)}', '${esc(step.id)}')" class="rounded text-indigo-600" />
+                                    <span class="text-xs font-semibold flex-1 ${step.done ? 'line-through text-slate-400' : 'text-slate-800 dark:text-slate-100'}">${esc(step.texto)}</span>
+                                </label>
+                            `).join('')}
+                        </div>
+                        <div class="flex items-center gap-2 pt-1">
+                            <input id="dmg-add-step-inp" type="text" placeholder="Adicionar nova etapa..." onkeydown="if(event.key==='Enter'){event.preventDefault();app.demandasGestao.addStep('${esc(d.id)}');}" class="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:ring-2 focus:ring-indigo-500" />
+                            <button type="button" onclick="app.demandasGestao.addStep('${esc(d.id)}')" class="px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-white text-xs font-bold cursor-pointer">+ Passo</button>
+                        </div>
+                    </div>
+
+                    <!-- Acompanhamento / Timeline -->
+                    <div class="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <span class="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 block">Histórico de Acompanhamento</span>
+                        <div class="space-y-2 max-h-44 overflow-y-auto custom-scrollbar pr-1">
+                            ${(d.historico || []).slice().reverse().map(h => `
+                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 text-xs">
+                                    <div class="flex items-center justify-between text-[10px] text-slate-400 font-bold mb-0.5">
+                                        <span class="text-slate-700 dark:text-slate-200">${esc(h.autor)}${h.role ? ` (${esc(h.role)})` : ''}</span>
+                                        <span>${new Date(h.ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                                    </div>
+                                    <div class="text-slate-700 dark:text-slate-300">${esc(h.texto)}</div>
+                                </div>
+                            `).join('')}
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <input id="dmg-comment-inp" type="text" placeholder="Registrar atualização de acompanhamento..." onkeydown="if(event.key==='Enter'){event.preventDefault();app.demandasGestao.addComment('${esc(d.id)}');}" class="flex-1 px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none focus:ring-2 focus:ring-indigo-500" />
+                            <button type="button" onclick="app.demandasGestao.addComment('${esc(d.id)}')" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer">Registrar</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="px-6 py-4 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" onclick="if(confirm('Excluir esta demanda?')){app.demandasGestao.deleteDemand('${esc(d.id)}');}" class="px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"><i class="fa-solid fa-trash-can mr-1"></i> Excluir</button>
+                        ${!this._findLinkedGtdNote(d.id) ? `
+                            <button type="button" onclick="app.demandasGestao.addToMyGtd('${esc(d.id)}');app.demandasGestao.openDetailModal('${esc(d.id)}');" class="px-3 py-2 rounded-xl bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-600 text-purple-700 dark:text-purple-300 hover:text-white border border-purple-200 dark:border-purple-800 text-xs font-bold cursor-pointer transition"><i class="fa-solid fa-plus mr-1"></i> Enviar p/ Meu GTD</button>
+                        ` : `
+                            <span class="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-bold"><i class="fa-solid fa-link mr-1"></i> Sincronizada no seu GTD</span>
+                        `}
+                    </div>
+                    <div class="flex items-center gap-2">
+                        ${d.status !== 'concluida' ? `
+                            <button type="button" onclick="app.demandasGestao.updateFieldAndRefreshModal('${esc(d.id)}', 'status', 'concluida')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer transition"><i class="fa-solid fa-check mr-1"></i> Concluir Demanda</button>
+                        ` : ''}
+                        <button type="button" onclick="app.demandasGestao._closeModal()" class="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer">Fechar</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    },
+
+    updateFieldAndRefreshModal(id, field, val) {
+        if (!this.canAccess()) return;
+        const d = this.demands[id];
+        if (!d) return;
+        const me = this._getMe();
+        const next = { ...d, [field]: val };
+        if (field === 'status' && this.STATUS_META[val]) {
+            next.historico = [...(d.historico || []), { autor: me.nome, role: me.tipoAcesso, texto: `Alterou status para: ${this.STATUS_META[val].label}`, ts: Date.now() }];
+        }
+        this._saveDemandItem(next).then(() => {
+            this.openDetailModal(id);
+            this._refreshActiveViews();
+        });
+    },
+
+    reassignOwner(id, nextMat) {
+        if (!this.canAccess()) return;
+        const d = this.demands[id];
+        if (!d || !nextMat) return;
+        const leader = this.getEligibleLeaders().find(l => l.matricula === nextMat);
+        if (!leader) return;
+        const me = this._getMe();
+        const next = {
+            ...d,
+            responsavelMat: leader.matricula,
+            responsavelNome: leader.nome,
+            responsavelRole: leader.tipoAcesso,
+            historico: [...(d.historico || []), { autor: me.nome, role: me.tipoAcesso, texto: `Reatribuído para ${leader.nome}.`, ts: Date.now() }]
+        };
+        this._saveDemandItem(next).then(() => {
+            this.openDetailModal(id);
+            this._refreshActiveViews();
+        });
+    },
+
+    toggleStep(id, stepId) {
+        if (!this.canAccess()) return;
+        const d = this.demands[id];
+        if (!d) return;
+        const nextSteps = (d.etapas || []).map(s => s.id === stepId ? { ...s, done: !s.done } : s);
+        const allDone = nextSteps.length > 0 && nextSteps.every(s => s.done);
+        const nextStatus = allDone && d.status !== 'concluida' ? 'em_andamento' : d.status;
+        this._saveDemandItem({ ...d, etapas: nextSteps, status: nextStatus }).then(() => {
+            this.openDetailModal(id);
+            this._refreshActiveViews();
+        });
+    },
+
+    addStep(id) {
+        if (!this.canAccess()) return;
+        const inp = document.getElementById('dmg-add-step-inp');
+        const txt = String(inp?.value || '').trim();
+        if (!txt) return;
+        const d = this.demands[id];
+        if (!d) return;
+        const nextSteps = [...(d.etapas || []), { id: 'et_' + Date.now(), texto: txt, done: false }];
+        this._saveDemandItem({ ...d, etapas: nextSteps }).then(() => {
+            this.openDetailModal(id);
+            this._refreshActiveViews();
+        });
+    },
+
+    addComment(id) {
+        if (!this.canAccess()) return;
+        const inp = document.getElementById('dmg-comment-inp');
+        const txt = String(inp?.value || '').trim();
+        if (!txt) return;
+        const d = this.demands[id];
+        if (!d) return;
+        const me = this._getMe();
+        const nextHist = [...(d.historico || []), { autor: me.nome, role: me.tipoAcesso, texto: txt, ts: Date.now() }];
+        this._saveDemandItem({ ...d, historico: nextHist }).then(() => {
+            this.openDetailModal(id);
+            this._refreshActiveViews();
+        });
+    },
+
+    deleteDemand(id) {
+        if (!this.canAccess()) return;
+        this._closeModal();
+        this._deleteDemandItem(id).then(() => {
+            this._refreshActiveViews();
+        });
     }
 };
