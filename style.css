@@ -903,5 +903,52 @@ input:not(.home-hero-search-input):focus, textarea:focus, select:focus {
     color: rgba(248, 250, 252, 0.45) !important;
 }
 
+/* Editor Rico estilo Word (Diário de Bordo) e Pré-visualização de E-mail */
+.db-rich-editor-area:empty::before {
+    content: attr(placeholder);
+    color: #94a3b8;
+    pointer-events: none;
+}
+.db-rich-editor-area h2,
+#email-pronto-preview h2 {
+    font-size: 1.15rem;
+    font-weight: 800;
+    margin: 0.45rem 0 0.3rem;
+}
+.db-rich-editor-area h3,
+#email-pronto-preview h3 {
+    font-size: 1rem;
+    font-weight: 700;
+    margin: 0.4rem 0 0.25rem;
+}
+.db-rich-editor-area ul,
+#email-pronto-preview ul {
+    list-style-type: disc;
+    padding-left: 1.35rem;
+    margin: 0.3rem 0;
+}
+.db-rich-editor-area ol,
+#email-pronto-preview ol {
+    list-style-type: decimal;
+    padding-left: 1.35rem;
+    margin: 0.3rem 0;
+}
+.db-rich-editor-area blockquote,
+#email-pronto-preview blockquote {
+    border-left: 3px solid #10b981;
+    padding-left: 0.75rem;
+    margin: 0.4rem 0;
+    color: #475569;
+    font-style: italic;
+}
+.dark .db-rich-editor-area blockquote {
+    color: #cbd5e1;
+}
+.db-rich-editor-area hr {
+    border: 0;
+    border-top: 1px solid #cbd5e1;
+    margin: 0.65rem 0;
+}
+
 
 

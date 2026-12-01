@@ -716,13 +716,19 @@ storage: {
                             this._applyHydratedData(out);
                             if (app.currentUser && !app.isAdmin) {
                                 const mNorm = this._normalizeMat(app.currentUser.matricula);
-                                const freshUser = (app.users || []).find(u => this._normalizeMat(u.matricula) === mNorm);
+                                const candidates = (app.users || []).filter(u => u && this._normalizeMat(u.matricula) === mNorm);
+                                const freshUser = candidates.length > 1
+                                    ? candidates.slice().sort((a, b) => Number((b.gtdData && b.gtdData.updatedAt) || 0) - Number((a.gtdData && a.gtdData.updatedAt) || 0))[0]
+                                    : candidates[0];
                                 if (freshUser) {
                                     app.currentUser = freshUser;
                                     if (app.ui && typeof app.ui.applyGlobalHomeTheme === 'function') {
                                         app.ui.applyGlobalHomeTheme();
                                     }
                                 }
+                            }
+                            if (app.gtd && typeof app.gtd.syncFromUser === 'function') {
+                                app.gtd.syncFromUser({ forceFetch: loaded.includes('users') || app.currentTab === 'produtividade_gtd' });
                             }
                             if (typeof app.syncOperacoesFromSetorial === 'function') app.syncOperacoesFromSetorial();
                             if (app.faltasIntegracao && typeof app.faltasIntegracao.updateHeaderPill === 'function') app.faltasIntegracao.updateHeaderPill();
@@ -853,6 +859,17 @@ storage: {
                                 } else if (prevLoc && !u.foto && prevLoc.foto && this._userSaveInFlight > 0) {
                                     u.foto = prevLoc.foto;
                                     if (prevLoc.fotoUpdatedAt) u.fotoUpdatedAt = prevLoc.fotoUpdatedAt;
+                                }
+                                // Preserva gtdData mais recente apenas se houver alteracao local ainda nao confirmada na nuvem ou envio em andamento
+                                if (prevLoc && prevLoc.gtdData && typeof prevLoc.gtdData === 'object' && prevLoc.gtdData.initialized && !prevLoc.gtdData.isDefaultSeed) {
+                                    const remGtdTs = Number((u.gtdData && u.gtdData.updatedAt) || 0);
+                                    const locGtdTs = Number(prevLoc.gtdData.updatedAt || 0);
+                                    const localGtdMeta = (mKey && app.gtd && typeof app.gtd._readLocalMeta === 'function')
+                                        ? app.gtd._readLocalMeta(u.matricula || mKey)
+                                        : { dirty: false };
+                                    if ((localGtdMeta.dirty || this._userSaveInFlight > 0) && locGtdTs > remGtdTs) {
+                                        u.gtdData = prevLoc.gtdData;
+                                    }
                                 }
                                 if (u.senha && app.utils && typeof app.utils.encryptPassword === 'function') {
                                     if (!String(u.senha).startsWith('enc$v1$') && mKey) {
@@ -1263,7 +1280,8 @@ storage: {
                         'pdca_teste': ['apresentacoes', 'actions', 'diarioBordo'],
                         'mint_zen_teste': ['apresentacoes', 'actions', 'diarioBordo', 'monitorias'],
                         'treinamentos': ['softlingo', 'softlingo_temas', 'csatNpsProvas', 'fcrProvas'],
-                        'pesquisa_treinamento': ['turmas_treinamento', 'csatNpsProvas']
+                        'pesquisa_treinamento': ['turmas_treinamento', 'csatNpsProvas'],
+                        'produtividade_gtd': ['users']
                     };
                     const deps = tabDependsOn[tab];
                     if (deps && deps.some(k => loadedKeys.includes(k)) && app.ui?.renderTab) {
@@ -1410,9 +1428,15 @@ storage: {
                         console.log("Fase 1 (Auth/Config) carregada com sucesso!");
 
                         if (app.currentUser && !app.isAdmin) {
-                            const updatedUser = app.users.find(u => u.matricula === app.currentUser.matricula);
+                            const curNorm = this._normalizeMat(app.currentUser.matricula);
+                            const matches = (app.users || []).filter(u => u && this._normalizeMat(u.matricula) === curNorm);
+                            const updatedUser = matches.length > 1
+                                ? matches.slice().sort((a, b) => Number((b.gtdData && b.gtdData.updatedAt) || 0) - Number((a.gtdData && a.gtdData.updatedAt) || 0))[0]
+                                : matches[0];
                             if (updatedUser) app.currentUser = updatedUser;
-                            if (app.gtd && typeof app.gtd.syncFromUser === 'function') app.gtd.syncFromUser();
+                        }
+                        if ((app.currentUser || app.isAdmin) && app.gtd && typeof app.gtd.syncFromUser === 'function') {
+                            app.gtd.syncFromUser({ forceFetch: true });
                         }
 
                         // Link compartilhado (Guest)
@@ -1966,8 +1990,8 @@ storage: {
                                 if (!this._userKeyMap) this._userKeyMap = new Map();
                                 this._userKeyMap.set(mKey, remoteKey);
 
-                                // Se houver registros duplicados da mesma matricula, sincroniza perfil/operacoes em TODOS no Firebase
-                                const targetKeys = isProfileSyncPayload && matchingKeys.length > 1 ? matchingKeys : [remoteKey];
+                                // Se houver registros duplicados da mesma matricula, sincroniza perfil/operacoes/GTD em TODOS no Firebase
+                                const targetKeys = (isProfileSyncPayload || payload.gtdData !== undefined) && matchingKeys.length > 1 ? matchingKeys : [remoteKey];
                                 const multiPatch = {};
                                 targetKeys.forEach(rk => {
                                     Object.keys(payload).forEach(pk => {
@@ -5050,13 +5074,21 @@ storage: {
                     texto += `Atenciosamente,\n${app.currentUser?.nome || 'Equipe de Qualidade & Treinamento'}`;
 
                     const modal = document.getElementById('email-pronto-modal');
+                    const previewEl = document.getElementById('email-pronto-preview');
                     const textarea = document.getElementById('email-pronto-textarea');
+                    const escHtml = (app.utils && typeof app.utils.escapeHtml === 'function')
+                        ? app.utils.escapeHtml
+                        : (v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+                    const htmlFormatted = `<div style="font-family: Arial, sans-serif; font-size: 13px; line-height: 1.6;">${escHtml(texto).replace(/\n/g, '<br>')}</div>`;
                     if (textarea) textarea.value = texto;
+                    if (previewEl) previewEl.innerHTML = htmlFormatted;
                     if (modal) modal.classList.remove('hidden');
 
-                    const copyFn = (app.diarioBordo && typeof app.diarioBordo._copyTextSilently === 'function')
-                        ? app.diarioBordo._copyTextSilently(texto, textarea)
-                        : (navigator.clipboard ? navigator.clipboard.writeText(texto).catch(() => {}) : Promise.resolve());
+                    const copyFn = (app.diarioBordo && typeof app.diarioBordo._copyRichAndPlain === 'function')
+                        ? app.diarioBordo._copyRichAndPlain(htmlFormatted, texto, previewEl, textarea)
+                        : ((app.diarioBordo && typeof app.diarioBordo._copyTextSilently === 'function')
+                            ? app.diarioBordo._copyTextSilently(texto, textarea)
+                            : (navigator.clipboard ? navigator.clipboard.writeText(texto).catch(() => {}) : Promise.resolve()));
                     Promise.resolve(copyFn).then(() => {
                         app.ui.showAlert("Texto de E-mail Copiado!", "O resumo das ações foi copiado para a área de transferência (Ctrl+V).", "success");
                     });
@@ -6502,6 +6534,244 @@ storage: {
             turmaEmEdicao: null,
             diarioEmEdicao: null,
             chartInstance: null,
+            _relatoSavedRange: null,
+
+            _sanitizeRichHtml(html) {
+                const raw = String(html || '');
+                if (!raw.trim()) return '';
+                try {
+                    const tpl = document.createElement('template');
+                    tpl.innerHTML = raw;
+                    const blockedTags = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META', 'BASE', 'FORM']);
+                    const walk = (node) => {
+                        const children = Array.from(node.childNodes || []);
+                        children.forEach(ch => {
+                            if (ch.nodeType === 1) {
+                                if (blockedTags.has(ch.tagName)) {
+                                    ch.remove();
+                                    return;
+                                }
+                                Array.from(ch.attributes || []).forEach(attr => {
+                                    const name = String(attr.name || '').toLowerCase();
+                                    const val = String(attr.value || '').trim();
+                                    if (name.startsWith('on') || ((name === 'href' || name === 'src') && /^javascript:/i.test(val))) {
+                                        ch.removeAttribute(attr.name);
+                                    }
+                                });
+                                walk(ch);
+                            }
+                        });
+                    };
+                    walk(tpl.content);
+                    return tpl.innerHTML.trim();
+                } catch (e) {
+                    return raw.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '').trim();
+                }
+            },
+
+            _toEditorHtml(raw) {
+                const str = String(raw || '').trim();
+                if (!str) return '';
+                if (/<(p|div|br|b|strong|i|em|u|s|strike|ul|ol|li|h[1-6]|blockquote|span|font|hr)\b/i.test(str)) {
+                    return this._sanitizeRichHtml(str);
+                }
+                return this._escapeDbHtml(str).replace(/\r?\n/g, '<br>');
+            },
+
+            _stripHtmlToText(raw) {
+                const str = String(raw || '').trim();
+                if (!str) return '';
+                if (!/[<>]/.test(str)) return str;
+                try {
+                    let pre = str
+                        .replace(/<\s*br\s*\/?>/gi, '\n')
+                        .replace(/<\/\s*(p|div|h[1-6]|blockquote|tr)\s*>/gi, '\n')
+                        .replace(/<\s*hr\s*\/?>/gi, '\n---\n')
+                        .replace(/<\s*li\b[^>]*>/gi, '\n• ')
+                        .replace(/<\/\s*li\s*>/gi, '');
+                    const tmp = document.createElement('div');
+                    tmp.innerHTML = pre;
+                    const txt = (tmp.textContent || tmp.innerText || '')
+                        .replace(/\u00A0/g, ' ')
+                        .replace(/[ \t]+\n/g, '\n')
+                        .replace(/\n{3,}/g, '\n\n')
+                        .trim();
+                    return txt;
+                } catch (e) {
+                    return str.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+                }
+            },
+
+            _getRelatoEmojis() {
+                const defs = [
+                    ['Livros / Conteúdo', [0x1F4DA]],
+                    ['Aprovado / Concluído', [0x2705]],
+                    ['Atenção / Alerta', [0x26A0, 0xFE0F]],
+                    ['Ideia / Insight', [0x1F4A1]],
+                    ['Meta / Objetivo', [0x1F3AF]],
+                    ['Parabéns / Destaque', [0x1F44F]],
+                    ['Evolução / Foguete', [0x1F680]],
+                    ['Estrela / Mérito', [0x2B50]],
+                    ['Anotação / Registro', [0x1F4DD]],
+                    ['Diálogo / Dinâmica', [0x1F4AC]],
+                    ['Agenda / Data', [0x1F4C5]],
+                    ['Turma / Equipe', [0x1F465]],
+                    ['Crescimento / Gráfico', [0x1F4C8]],
+                    ['Engajamento / Energia', [0x1F525]],
+                    ['Alinhamento / Parceria', [0x1F91D]],
+                    ['Formatura / Treino', [0x1F393]],
+                    ['Sistema / Prática', [0x1F4BB]],
+                    ['Horário / Tempo', [0x1F552]],
+                    ['Positivo / Cordial', [0x1F642]],
+                    ['Confirmado / Joinha', [0x1F44D]]
+                ];
+                return defs.map(([label, pts]) => ({
+                    label,
+                    char: String.fromCodePoint(...pts)
+                }));
+            },
+
+            _saveRelatoSelection() {
+                const editor = document.getElementById('db-input-relato-rich');
+                const sel = window.getSelection ? window.getSelection() : null;
+                if (!editor || !sel || sel.rangeCount === 0) return;
+                const range = sel.getRangeAt(0);
+                if (editor.contains(range.commonAncestorContainer)) {
+                    this._relatoSavedRange = range.cloneRange();
+                }
+            },
+
+            _restoreRelatoSelection() {
+                const editor = document.getElementById('db-input-relato-rich');
+                if (!editor) return null;
+                editor.focus();
+                if (this._relatoSavedRange && window.getSelection) {
+                    try {
+                        const sel = window.getSelection();
+                        sel.removeAllRanges();
+                        sel.addRange(this._relatoSavedRange);
+                    } catch (e) {}
+                }
+                return editor;
+            },
+
+            _syncRelatoFromEditor() {
+                const editor = document.getElementById('db-input-relato-rich');
+                const hiddenEl = document.getElementById('db-input-relato');
+                if (!editor) return '';
+                const plain = this._stripHtmlToText(editor.innerHTML);
+                const cleanHtml = plain ? this._sanitizeRichHtml(editor.innerHTML) : '';
+                if (hiddenEl) hiddenEl.value = cleanHtml;
+                if (this.diarioEmEdicao) this.diarioEmEdicao.relatoGeral = cleanHtml;
+                return cleanHtml;
+            },
+
+            _execRelatoCmd(cmd, value = null) {
+                const editor = this._restoreRelatoSelection();
+                if (!editor) return;
+                try { document.execCommand('styleWithCSS', false, true); } catch (e) {}
+                try { document.execCommand(cmd, false, value); } catch (e) {}
+                this._saveRelatoSelection();
+                this._syncRelatoFromEditor();
+            },
+
+            _toggleRelatoEmojiPicker(forceOpen = null) {
+                const pop = document.getElementById('db-relato-emoji-popover');
+                if (!pop) return;
+                this._saveRelatoSelection();
+                const shouldOpen = forceOpen !== null ? !!forceOpen : pop.classList.contains('hidden');
+                if (shouldOpen && !pop.dataset.built) {
+                    const emojis = this._getRelatoEmojis();
+                    pop.innerHTML = `
+                        <div class="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2 px-1">Inserir Emoji no Descritivo</div>
+                        <div class="grid grid-cols-5 gap-1.5">
+                            ${emojis.map((em, idx) => `
+                                <button type="button" onclick="app.diarioBordo._insertRelatoEmoji(${idx})" title="${this._escapeDbHtml(em.label)}" class="h-8 rounded-lg bg-slate-50 dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-slate-200 dark:border-slate-700 text-base flex items-center justify-center cursor-pointer transition hover:scale-110">${em.char}</button>
+                            `).join('')}
+                        </div>
+                    `;
+                    pop.dataset.built = '1';
+                }
+                pop.classList.toggle('hidden', !shouldOpen);
+            },
+
+            _insertRelatoEmoji(idx) {
+                const emojis = this._getRelatoEmojis();
+                const picked = emojis[Number(idx)];
+                if (!picked) return;
+                const editor = this._restoreRelatoSelection();
+                if (!editor) return;
+                let inserted = false;
+                try {
+                    inserted = document.execCommand('insertText', false, picked.char + ' ');
+                } catch (e) {}
+                if (!inserted) {
+                    const sel = window.getSelection ? window.getSelection() : null;
+                    if (sel && sel.rangeCount > 0 && editor.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+                        const r = sel.getRangeAt(0);
+                        r.deleteContents();
+                        const node = document.createTextNode(picked.char + ' ');
+                        r.insertNode(node);
+                        r.setStartAfter(node);
+                        r.collapse(true);
+                        sel.removeAllRanges();
+                        sel.addRange(r);
+                    } else {
+                        editor.innerHTML += picked.char + ' ';
+                    }
+                }
+                this._saveRelatoSelection();
+                this._syncRelatoFromEditor();
+                this._toggleRelatoEmojiPicker(false);
+            },
+
+            _copyRichAndPlain(html, texto, previewEl = null, textarea = null) {
+                const cleanText = String(texto || '');
+                const cleanHtml = String(html || '');
+                if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof window.ClipboardItem === 'function') {
+                    try {
+                        const item = new ClipboardItem({
+                            'text/html': new Blob([cleanHtml], { type: 'text/html' }),
+                            'text/plain': new Blob([cleanText], { type: 'text/plain' })
+                        });
+                        return navigator.clipboard.write([item]).catch(() => {
+                            return this._copyRichViaSelection(cleanHtml, cleanText, previewEl, textarea);
+                        });
+                    } catch (e) {}
+                }
+                return this._copyRichViaSelection(cleanHtml, cleanText, previewEl, textarea);
+            },
+
+            _copyRichViaSelection(html, texto, previewEl = null, textarea = null) {
+                try {
+                    const target = previewEl || document.createElement('div');
+                    let tempCreated = false;
+                    if (!previewEl) {
+                        tempCreated = true;
+                        target.innerHTML = html;
+                        target.style.position = 'fixed';
+                        target.style.left = '-99999px';
+                        target.style.top = '0';
+                        target.style.background = '#ffffff';
+                        target.style.color = '#0f172a';
+                        document.body.appendChild(target);
+                    }
+                    const sel = window.getSelection ? window.getSelection() : null;
+                    if (sel) {
+                        const range = document.createRange();
+                        range.selectNodeContents(target);
+                        sel.removeAllRanges();
+                        sel.addRange(range);
+                        const ok = document.execCommand('copy');
+                        sel.removeAllRanges();
+                        if (tempCreated) target.remove();
+                        if (ok) return Promise.resolve();
+                    } else if (tempCreated) {
+                        target.remove();
+                    }
+                } catch (e) {}
+                return this._copyTextSilently(texto, textarea);
+            },
 
             _normMatDb(m) {
                 const raw = String(m || '').replace(/^#+/, '').trim().toLowerCase();
@@ -6952,7 +7222,8 @@ storage: {
                 const presentes = cont.PR;
                 const taxaPresenca = prev > 0 ? Math.round((presentes / prev) * 100) : 0;
 
-                const relatoClean = String(d.relatoGeral || '').trim();
+                const relatoHtml = this._sanitizeRichHtml(d.relatoGeral || '');
+                const relatoClean = this._stripHtmlToText(relatoHtml || d.relatoGeral || '');
                 const maxLen = 220;
                 const foiTruncado = relatoClean.length > maxLen;
                 const resumoCurto = foiTruncado
@@ -6978,6 +7249,7 @@ storage: {
                     deslItems,
                     altItems: altArr,
                     relatoClean,
+                    relatoHtml,
                     resumoCurto,
                     foiTruncado,
                     hasRelato: relatoClean.length > 0,
@@ -7251,30 +7523,53 @@ storage: {
                 }
                 const textoExecutivo = partesTexto.join(' ');
 
+                const esc = (v) => this._escapeDbHtml(v);
+                const periodoDt = `${this._formatDataBr(t.dataInicio)} até ${this._formatDataBr(t.previsaoEntrega)}`;
                 const linhasCopia = [
-                    `*RESUMO DA TURMA: ${t.numeroTurma} (${t.operacao})*`,
+                    `RESUMO DA TURMA: ${t.numeroTurma} (${t.operacao})`,
+                    '',
                     `• Status / Fase: ${t.status || 'Em Andamento'} — ${faseAtualLabel}`,
                     `• Instrutor(a): ${isIntegracao ? (t.responsavelIntegracaoNome || '-') : (t.treinadorNome || '-')}`,
-                    `• Período: ${this._formatDataBr(t.dataInicio)} até ${this._formatDataBr(t.previsaoEntrega)}`
+                    `• Período: ${periodoDt}`
+                ];
+                const htmlLinhas = [
+                    `<div style="font-family: Arial, sans-serif; font-size: 13px; line-height: 1.65; color: #0f172a;">`,
+                    `<p style="margin: 0 0 12px 0;"><strong>RESUMO DA TURMA: ${esc(t.numeroTurma)} (${esc(t.operacao)})</strong></p>`,
+                    `<p style="margin: 0 0 6px 0;">• <strong>Status / Fase:</strong> ${esc(t.status || 'Em Andamento')} — ${esc(faseAtualLabel)}</p>`,
+                    `<p style="margin: 0 0 6px 0;">• <strong>Instrutor(a):</strong> ${esc(isIntegracao ? (t.responsavelIntegracaoNome || '-') : (t.treinadorNome || '-'))}</p>`,
+                    `<p style="margin: 0 0 10px 0;">• <strong>Período:</strong> <strong>${esc(periodoDt)}</strong></p>`
                 ];
                 if (isIntegracao) {
-                    linhasCopia.push(`• Presenteísmo: ${presentesIntegracao}/${totalInicial} (${pctPresenteismoIntegracao ?? 0}%)`);
+                    const pTxt = `${presentesIntegracao}/${totalInicial} (${pctPresenteismoIntegracao ?? 0}%)`;
+                    linhasCopia.push(`• Presenteísmo: ${pTxt}`);
+                    htmlLinhas.push(`<p style="margin: 0 0 6px 0;">• <strong>Presenteísmo:</strong> ${esc(pTxt)}</p>`);
                 } else {
                     if (totalInicial > 0) {
-                        linhasCopia.push(`• Quadro: ${ativos}/${totalInicial} ativos (${pctRetencao}% retenção | ${toCount} T.O)`);
+                        const qTxt = `${ativos}/${totalInicial} ativos (${pctRetencao}% retenção | ${toCount} T.O)`;
+                        linhasCopia.push(`• Quadro: ${qTxt}`);
+                        htmlLinhas.push(`<p style="margin: 0 0 6px 0;">• <strong>Quadro:</strong> ${esc(qTxt)}</p>`);
                     }
-                    linhasCopia.push(`• Diários lançados: ${totalDiarios} (${diasSala} Sala / ${diasAlo} Alô) | Frequência média: ${mediaPresencaPct !== null ? mediaPresencaPct + '%' : 'N/A'}`);
+                    const dTxt = `${totalDiarios} (${diasSala} Sala / ${diasAlo} Alô) | Frequência média: ${mediaPresencaPct !== null ? mediaPresencaPct + '%' : 'N/A'}`;
+                    linhasCopia.push(`• Diários lançados: ${dTxt}`);
+                    htmlLinhas.push(`<p style="margin: 0 0 10px 0;">• <strong>Diários lançados:</strong> ${esc(dTxt)}</p>`);
                     if (ultimoDiario) {
-                        linhasCopia.push(`• Último diário (${ultimoDiario.dataBr}): ${ultimoDiario.presentes}/${ultimoDiario.prev} pres. | ${ultimoDiario.absCount} ABS | ${ultimoDiario.deslCount} T.O`);
+                        const ultInfo = `${ultimoDiario.presentes}/${ultimoDiario.prev} pres. | ${ultimoDiario.absCount} ABS | ${ultimoDiario.deslCount} T.O`;
+                        linhasCopia.push('', `• Último diário (${ultimoDiario.dataBr}): ${ultInfo}`);
+                        htmlLinhas.push(`<p style="margin: 10px 0 6px 0;">• <strong>Último diário (${esc(ultimoDiario.dataBr)}):</strong> ${esc(ultInfo)}</p>`);
                         if (ultimoDiario.hasRelato) {
-                            linhasCopia.push(`• Resumo da última aula: ${ultimoDiario.resumoCurto}`);
+                            linhasCopia.push(`  Resumo da última aula: ${ultimoDiario.resumoCurto}`);
+                            htmlLinhas.push(`<p style="margin: 0 0 8px 12px;"><strong>Resumo da última aula:</strong> ${esc(ultimoDiario.resumoCurto)}</p>`);
                         }
                     }
                 }
                 if (alertasSaude.length > 0) {
-                    linhasCopia.push(`• Pontos de atenção: ${alertasSaude.join(' ')}`);
+                    const aTxt = alertasSaude.join(' ');
+                    linhasCopia.push('', `• Pontos de atenção: ${aTxt}`);
+                    htmlLinhas.push(`<p style="margin: 10px 0 0 0;">• <strong>Pontos de atenção:</strong> ${esc(aTxt)}</p>`);
                 }
+                htmlLinhas.push(`</div>`);
                 const textoCopiavel = linhasCopia.join('\n');
+                const htmlCopiavel = htmlLinhas.join('');
 
                 return {
                     t,
@@ -7312,7 +7607,8 @@ storage: {
                     saudeMotivo,
                     alertasSaude,
                     textoExecutivo,
-                    textoCopiavel
+                    textoCopiavel,
+                    htmlCopiavel
                 };
             },
 
@@ -7384,18 +7680,14 @@ storage: {
                 if (!resumo) return app.ui.showAlert("Aviso", "Turma não encontrada para gerar o resumo.", "warning");
                 const doneMsg = () => {
                     if (app.ui && typeof app.ui.showToast === 'function') {
-                        app.ui.showToast("Resumo copiado! Pronto para colar no Teams ou WhatsApp.", "success");
+                        app.ui.showToast("Resumo copiado! Datas e títulos em negrito prontos para colar.", "success");
                     } else {
                         app.ui.showAlert("Resumo Copiado", "Resumo da turma copiado para a área de transferência!", "success");
                     }
                 };
-                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-                    navigator.clipboard.writeText(resumo.textoCopiavel).then(doneMsg).catch(() => {
-                        app.ui.showAlert("Resumo da Turma", resumo.textoCopiavel, "info");
-                    });
-                } else {
+                this._copyRichAndPlain(resumo.htmlCopiavel || resumo.textoCopiavel, resumo.textoCopiavel).then(doneMsg).catch(() => {
                     app.ui.showAlert("Resumo da Turma", resumo.textoCopiavel, "info");
-                }
+                });
             },
 
             toggleExpandirRelatoDetalhe(diarioId) {
@@ -10936,7 +11228,12 @@ storage: {
                 }
                 if (recAbsEl) d.absQtd = Math.max(0, parseInt(recAbsEl.value, 10) || 0);
                 if (recDeslEl) d.deslQtd = Math.max(0, parseInt(recDeslEl.value, 10) || 0);
-                if (relatoEl) d.relatoGeral = relatoEl.value;
+                const relatoRichEl = document.getElementById('db-input-relato-rich');
+                if (relatoRichEl) {
+                    d.relatoGeral = this._syncRelatoFromEditor();
+                } else if (relatoEl) {
+                    d.relatoGeral = relatoEl.value;
+                }
                 if (treinadorNomeEl) d.treinadorNome = treinadorNomeEl.value.trim();
                 if (treinadorMatEl) d.treinadorMatricula = treinadorMatEl.value.trim();
 
@@ -11059,7 +11356,10 @@ storage: {
                     horaFim: '17:00',
                     autor: d.treinadorNome || (app.currentUser ? app.currentUser.nome : 'Instrutor'),
                     matricula: d.treinadorMatricula || (app.currentUser ? app.currentUser.matricula : 'TREINAMENTO'),
-                    obs: `Diário de Bordo registrado para a turma "${d.turma}" (${d.operacao}). Previstos: ${P}, Presentes: ${PR}, ABS: ${A}, T.O: ${D}.${d.relatoGeral ? ' Relato: ' + d.relatoGeral : ''}`,
+                    obs: (() => {
+                        const relTxt = this._stripHtmlToText(d.relatoGeral || '');
+                        return `Diário de Bordo registrado para a turma "${d.turma}" (${d.operacao}). Previstos: ${P}, Presentes: ${PR}, ABS: ${A}, T.O: ${D}.${relTxt ? ' Relato: ' + relTxt : ''}`;
+                    })(),
                     status: 'Finalizado',
                     timestamp: Date.now()
                 };
@@ -11972,13 +12272,18 @@ storage: {
             _resolveDiarioTargetForExport(diarioId = null) {
                 const isEditingTarget = this.diarioEmEdicao && (!diarioId || this.diarioEmEdicao.id === diarioId);
                 if (isEditingTarget) {
+                    const relatoRichEl = document.getElementById('db-input-relato-rich');
                     const relatoEl = document.getElementById('db-input-relato');
                     const dataEl = document.getElementById('db-input-data');
                     const recTemaEl = document.getElementById('db-input-rec-tema');
                     const recDinEl = document.getElementById('db-input-rec-dinamica');
                     const recObsEl = document.getElementById('db-input-rec-obs');
                     const prevVisEl = document.getElementById('db-input-previstos-vis');
-                    if (relatoEl) this.diarioEmEdicao.relatoGeral = relatoEl.value;
+                    if (relatoRichEl) {
+                        this.diarioEmEdicao.relatoGeral = this._syncRelatoFromEditor();
+                    } else if (relatoEl) {
+                        this.diarioEmEdicao.relatoGeral = relatoEl.value;
+                    }
                     if (dataEl && dataEl.value) this.diarioEmEdicao.data = dataEl.value;
                     if (recTemaEl) this.diarioEmEdicao.temaReciclagem = recTemaEl.value.trim();
                     if (recDinEl) {
@@ -12468,10 +12773,11 @@ storage: {
                 // ==========================================
                 // RELATO DO INSTRUTOR COM PAGINAÇÃO AUTOMÁTICA (NUNCA CORTA NA PÁGINA)
                 // ==========================================
-                if (diario.relatoGeral && diario.relatoGeral.trim()) {
+                const relatoPdfTxt = this._stripHtmlToText(diario.relatoGeral || '');
+                if (relatoPdfTxt) {
                     this._drawPdfTextBoxPaginated(doc, {
                         title: "RELATO DO DIA / OBSERVAÇÕES DO INSTRUTOR",
-                        text: diario.relatoGeral,
+                        text: relatoPdfTxt,
                         startY: bottomY,
                         marginX,
                         contentWidth,
@@ -12561,10 +12867,11 @@ storage: {
                 app.ui.showAlert("PDF Gerado com Sucesso", `O arquivo "${filename}" foi baixado no formato A4 Horizontal!`, "success");
             },
 
-            gerarTextoEmailFormatado(diarioId = null) {
+            gerarEmailFormatadoBundle(diarioId = null) {
                 const diario = this._resolveDiarioTargetForExport(diarioId);
-                if (!diario) return '';
+                if (!diario) return { texto: '', html: '' };
 
+                const esc = (v) => this._escapeDbHtml(v);
                 const op = (diario.operacao || 'OPERAÇÃO').toUpperCase();
                 const turma = (diario.turma || '').toUpperCase();
                 const tBase = this.findTurmaForDiario(diario);
@@ -12589,31 +12896,60 @@ storage: {
                     return Number(a.criadoEm || 0) - Number(b.criadoEm || 0);
                 });
 
-                let texto = isReciclagem
-                    ? `Prezados Gestores\nSegue diário de bordo da turma de reciclagem ${op} turma ${turma}.\n\n`
-                    : `Prezados Gestores\nSegue diário de bordo de novos colaboradores ${op} turma ${turma}.\n\n`;
+                const tituloTxt = isReciclagem
+                    ? `DIÁRIO DE BORDO (RECICLAGEM) — ${op} | TURMA ${turma}`
+                    : `DIÁRIO DE BORDO — ${op} | TURMA ${turma}`;
+                const subSaudacaoTxt = isReciclagem
+                    ? `Segue o diário de bordo atualizado da turma de reciclagem ${op} — Turma ${turma}.`
+                    : `Segue o diário de bordo atualizado dos novos colaboradores — ${op} | Turma ${turma}.`;
+
+                let texto = `${tituloTxt}\n\nPrezados Gestores,\n${subSaudacaoTxt}\n\n`;
+                const htmlParts = [
+                    `<div style="font-family: Arial, Helvetica, sans-serif; font-size: 13px; line-height: 1.65; color: #0f172a;">`,
+                    `<p style="margin: 0 0 12px 0; font-size: 14px;"><strong>${esc(tituloTxt)}</strong></p>`,
+                    `<p style="margin: 0 0 14px 0;">Prezados Gestores,<br>${esc(subSaudacaoTxt)}</p>`
+                ];
 
                 if (isReciclagem) {
                     const cRec = this.getDiarioContagens(diario);
                     const presRec = parseInt(diario.quantidadeParticipantes, 10) || cRec.PR || cRec.P || 0;
-                    texto += `Participantes presentes: ${presRec} colaborador${presRec === 1 ? '' : 'es'}\n`;
                     const temaRec = String(diario.temaReciclagem || (tBase && tBase.temaReciclagem) || '').trim();
                     const obsRec = String(diario.observacoesReciclagem || (tBase && tBase.observacoesReciclagem) || '').trim();
-                    if (temaRec) texto += `Tema: ${temaRec}\n`;
-                    if (obsRec) texto += `Observações / Eventos Importantes: ${obsRec}\n`;
+
+                    texto += `INFORMAÇÕES DA RECICLAGEM\n`;
+                    texto += `• Participantes presentes: ${presRec} colaborador${presRec === 1 ? '' : 'es'}\n`;
+                    if (temaRec) texto += `• Tema: ${temaRec}\n`;
+                    if (obsRec) texto += `• Observações / Eventos Importantes: ${obsRec}\n`;
                     texto += `\n`;
+
+                    htmlParts.push(`<p style="margin: 14px 0 6px 0;"><strong>INFORMAÇÕES DA RECICLAGEM</strong></p>`);
+                    htmlParts.push(`<p style="margin: 0 0 4px 0;">• <strong>Participantes presentes:</strong> ${esc(String(presRec))} colaborador${presRec === 1 ? '' : 'es'}</p>`);
+                    if (temaRec) htmlParts.push(`<p style="margin: 0 0 4px 0;">• <strong>Tema:</strong> ${esc(temaRec)}</p>`);
+                    if (obsRec) htmlParts.push(`<p style="margin: 0 0 10px 0;">• <strong>Observações / Eventos Importantes:</strong> ${esc(obsRec)}</p>`);
                 }
 
                 // Histórico de aulas ministradas dia a dia
-                if (diariosTurma.length > 0) {
-                    diariosTurma.forEach((d, idx) => {
+                const aulasLista = diariosTurma.length > 0 ? diariosTurma : (diario.relatoGeral ? [diario] : []);
+                if (aulasLista.length > 0) {
+                    texto += `HISTÓRICO DE AULAS MINISTRADAS\n\n`;
+                    htmlParts.push(`<p style="margin: 16px 0 8px 0;"><strong>HISTÓRICO DE AULAS MINISTRADAS</strong></p>`);
+                    aulasLista.forEach((d, idx) => {
                         const dtFmt = d.data ? d.data.split('-').reverse().join('/') : '--/--/----';
-                        const relato = d.relatoGeral ? d.relatoGeral.trim() : 'Conteúdo programático e atividades práticas ministradas em sala.';
-                        texto += `${idx + 1}º - ${dtFmt}: ${relato}\n\n`;
+                        const diaTitulo = `${idx + 1}º Dia — ${dtFmt}`;
+                        const rawRel = d.relatoGeral || '';
+                        const relPlain = this._stripHtmlToText(rawRel) || 'Conteúdo programático e atividades práticas ministradas em sala.';
+                        const relHtml = this._stripHtmlToText(rawRel)
+                            ? this._toEditorHtml(rawRel)
+                            : esc('Conteúdo programático e atividades práticas ministradas em sala.');
+
+                        texto += `${diaTitulo}\n${relPlain}\n\n`;
+                        htmlParts.push(
+                            `<div style="margin: 0 0 14px 0; padding-left: 10px; border-left: 3px solid #cbd5e1;">` +
+                            `<div style="margin: 0 0 4px 0;"><strong>${esc(diaTitulo)}</strong></div>` +
+                            `<div style="margin: 0;">${relHtml}</div>` +
+                            `</div>`
+                        );
                     });
-                } else if (diario.relatoGeral) {
-                    const dtFmt = diario.data ? diario.data.split('-').reverse().join('/') : '--/--/----';
-                    texto += `1º - ${dtFmt}: ${diario.relatoGeral.trim()}\n\n`;
                 }
 
                 // DESLIGAMENTOS
@@ -12647,8 +12983,12 @@ storage: {
 
                 if (desligados.length > 0) {
                     texto += `DESLIGAMENTOS\n`;
+                    htmlParts.push(`<p style="margin: 16px 0 6px 0;"><strong>DESLIGAMENTOS</strong></p>`);
                     desligados.forEach(d => {
-                        texto += `${d.matricula} ${d.nome} (${d.motivo})${d.data ? ' (' + d.data + ')' : ''}\n`;
+                        const dtSuffixTxt = d.data ? ` (${d.data})` : '';
+                        const dtSuffixHtml = d.data ? ` (<strong>${esc(d.data)}</strong>)` : '';
+                        texto += `• ${d.matricula} ${d.nome} — ${d.motivo}${dtSuffixTxt}\n`;
+                        htmlParts.push(`<p style="margin: 0 0 4px 0;">• ${esc(d.matricula)} ${esc(d.nome)} — ${esc(d.motivo)}${dtSuffixHtml}</p>`);
                     });
                     texto += `\n`;
                 }
@@ -12662,7 +13002,8 @@ storage: {
                                 nome: alt.nome || 'Colaborador',
                                 matricula: alt.matricula || '-',
                                 operacao: alt.destino || alt.paraOndeVai || d.operacao || op,
-                                chamado: alt.chamado && alt.chamado !== '-' ? alt.chamado : ''
+                                chamado: alt.chamado && alt.chamado !== '-' ? alt.chamado : '',
+                                data: d.data ? d.data.split('-').reverse().join('/') : ''
                             });
                         });
                     }
@@ -12670,8 +13011,13 @@ storage: {
 
                 if (alteracoes.length > 0) {
                     texto += `ALTERAÇÕES DE QUADRO\n`;
+                    htmlParts.push(`<p style="margin: 16px 0 6px 0;"><strong>ALTERAÇÕES DE QUADRO</strong></p>`);
                     alteracoes.forEach(alt => {
-                        texto += `${alt.nome} ${alt.matricula} - Alteração de quadro (${alt.operacao})${alt.chamado ? ' (' + alt.chamado + ')' : ''}\n`;
+                        const chTxt = alt.chamado ? ` (${alt.chamado})` : '';
+                        const dtTxt = alt.data ? ` — ${alt.data}` : '';
+                        const dtHtml = alt.data ? ` — <strong>${esc(alt.data)}</strong>` : '';
+                        texto += `• ${alt.nome} (${alt.matricula}) — Alteração de quadro: ${alt.operacao}${chTxt}${dtTxt}\n`;
+                        htmlParts.push(`<p style="margin: 0 0 4px 0;">• ${esc(alt.nome)} (${esc(alt.matricula)}) — Alteração de quadro: ${esc(alt.operacao)}${esc(chTxt)}${dtHtml}</p>`);
                     });
                     texto += `\n`;
                 }
@@ -12700,14 +13046,24 @@ storage: {
                 }
 
                 if (faltasDia.length > 0) {
-                    texto += `ABS\n`;
+                    const dtHoje = diario.data ? diario.data.split('-').reverse().join('/') : '';
+                    const absHdrTxt = dtHoje ? `ABS — ${dtHoje}` : `ABS`;
+                    const absHdrHtml = dtHoje ? `<strong>ABS — ${esc(dtHoje)}</strong>` : `<strong>ABS</strong>`;
+                    texto += `${absHdrTxt}\n`;
+                    htmlParts.push(`<p style="margin: 16px 0 6px 0;">${absHdrHtml}</p>`);
                     faltasDia.forEach(f => {
-                        texto += `${f.matricula} ${f.nome} (${f.motivo})\n`;
+                        texto += `• ${f.matricula} ${f.nome} (${f.motivo})\n`;
+                        htmlParts.push(`<p style="margin: 0 0 4px 0;">• ${esc(f.matricula)} ${esc(f.nome)} (${esc(f.motivo)})</p>`);
                     });
                     texto += `\n`;
                 }
 
-                return texto.trim();
+                htmlParts.push(`</div>`);
+                return { texto: texto.trim(), html: htmlParts.join('') };
+            },
+
+            gerarTextoEmailFormatado(diarioId = null) {
+                return this.gerarEmailFormatadoBundle(diarioId).texto;
             },
 
             _copyTextSilently(texto, textarea = null) {
@@ -12735,18 +13091,23 @@ storage: {
                 if (!isEditingTarget && !this.canEditDiario(targetDiario)) {
                     return app.ui.showAlert("Acesso Restrito", "Você não tem permissão para acessar o diário de bordo de outro colaborador.", "warning");
                 }
-                const texto = this.gerarTextoEmailFormatado(diarioId);
+                const bundle = this.gerarEmailFormatadoBundle(diarioId);
+                const texto = bundle.texto;
+                const html = bundle.html;
                 if (!texto) {
                     return app.ui.showAlert("Aviso", "Nenhum dado encontrado para gerar o e-mail.", "warning");
                 }
 
+                this._lastEmailBundle = bundle;
                 const modal = document.getElementById('email-pronto-modal');
+                const previewEl = document.getElementById('email-pronto-preview');
                 const textarea = document.getElementById('email-pronto-textarea');
                 if (textarea) textarea.value = texto;
+                if (previewEl) previewEl.innerHTML = html;
                 if (modal) modal.classList.remove('hidden');
 
-                this._copyTextSilently(texto, textarea).then(() => {
-                    app.ui.showAlert("E-mail Copiado!", "O formato pronto foi copiado para sua área de transferência (Ctrl+V) e aberto para visualização.", "success");
+                this._copyRichAndPlain(html, texto, previewEl, textarea).then(() => {
+                    app.ui.showAlert("E-mail Copiado!", "O formato pronto com títulos e datas em negrito foi copiado (Ctrl+V) e aberto para visualização.", "success");
                 });
             },
 
@@ -12763,11 +13124,15 @@ storage: {
             },
 
             executarCopiarTextoEmail() {
+                const previewEl = document.getElementById('email-pronto-preview');
                 const textarea = document.getElementById('email-pronto-textarea');
-                if (!textarea) return;
-                textarea.select();
-                this._copyTextSilently(textarea.value, textarea).then(() => {
-                    app.ui.showAlert("Copiado com Sucesso!", "Texto pronto copiado para colar no e-mail (Ctrl+V).", "success");
+                const texto = textarea ? textarea.value : (previewEl ? previewEl.innerText : '');
+                const html = (this._lastEmailBundle && this._lastEmailBundle.texto === texto && this._lastEmailBundle.html)
+                    ? this._lastEmailBundle.html
+                    : (previewEl ? previewEl.innerHTML : '');
+                if (!texto && !html) return;
+                this._copyRichAndPlain(html || texto, texto, previewEl, textarea).then(() => {
+                    app.ui.showAlert("Copiado com Sucesso!", "Texto formatado em negrito copiado para colar no e-mail (Ctrl+V).", "success");
                 });
             },
 
@@ -12927,7 +13292,7 @@ storage: {
                         dtFmt,
                         fase,
                         `${PR} pres / ${A} abs / ${D} to`,
-                        d.relatoGeral ? d.relatoGeral.trim() : 'Conteúdo aplicado conforme cronograma.'
+                        this._stripHtmlToText(d.relatoGeral || '') || 'Conteúdo aplicado conforme cronograma.'
                     ];
                 });
 
@@ -13694,20 +14059,44 @@ storage: {
                 }
             },
 
-            // --- CORRETOR ORTOGRÁFICO E TIPOGRÁFICO AUTOMÁTICO ---
+            // --- CORRETOR ORTOGRÁFICO E TIPOGRÁFICO AUTOMÁTICO PT-BR INTEGRADO ---
             spellchecker: {
+                _globalBound: false,
+                _storageKey: 'soft_spellchecker_enabled',
+                _ignoredKey: 'soft_spellchecker_ignored',
                 dictionary: {
-                    'nao': 'não', 'voce': 'você', 'tambem': 'também', 'ate': 'até',
-                    'usuario': 'usuário', 'usuarios': 'usuários', 'operacao': 'operação', 'operacoes': 'operações',
-                    'monitoria': 'monitoria', 'monitorias': 'monitorias', 'avaliacao': 'avaliação', 'avaliacoes': 'avaliações',
-                    'reuniao': 'reunião', 'reunioes': 'reuniões', 'calibracao': 'calibração', 'calibracoes': 'calibrações',
-                    'informacao': 'informação', 'informacoes': 'informações', 'atencao': 'atenção',
-                    'situacao': 'situação', 'situacoes': 'situações', 'acao': 'ação', 'acoes': 'ações',
-                    'padrao': 'padrão', 'padroes': 'padrões', 'duvida': 'dúvida', 'duvidas': 'dúvidas',
+                    // Pronomes, advérbios, conjunções e abreviações comuns
+                    'nao': 'não', 'voce': 'você', 'voces': 'vocês', 'tambem': 'também', 'tbm': 'também',
+                    'ate': 'até', 'ja': 'já', 'so': 'só', 'entao': 'então', 'porem': 'porém', 'alias': 'aliás',
+                    'alem': 'além', 'alguem': 'alguém', 'ninguem': 'ninguém', 'atraves': 'através', 'apos': 'após',
+                    'sao': 'são', 'estao': 'estão', 'sera': 'será', 'serao': 'serão', 'fara': 'fará', 'farao': 'farão',
+                    'vc': 'você', 'vcs': 'vocês', 'pq': 'porque', 'obg': 'obrigado', 'qnd': 'quando', 'mto': 'muito',
+                    'msm': 'mesmo', 'cmg': 'comigo', 'hj': 'hoje', 'amanha': 'amanhã', 'parabens': 'parabéns',
+                    'concerteza': 'com certeza', 'derrepente': 'de repente', 'geito': 'jeito',
+                    // Erros ortográficos frequentes
+                    'excessao': 'exceção', 'excecao': 'exceção', 'excecoes': 'exceções',
+                    'ancioso': 'ansioso', 'anciosa': 'ansiosa', 'anciedade': 'ansiedade',
+                    'impecilho': 'empecilho', 'beneficiente': 'beneficente', 'compania': 'companhia',
+                    'previlegio': 'privilégio', 'preveligio': 'privilégio', 'privilegio': 'privilégio',
+                    'asteristico': 'asterisco', 'reinvidicar': 'reivindicar', 'advinhar': 'adivinhar',
+                    'cabecalho': 'cabeçalho', 'cabecalhos': 'cabeçalhos',
+                    // Dias, meses e tempo
+                    'sabado': 'sábado', 'terca': 'terça', 'marco': 'março', 'mes': 'mês', 'tres': 'três',
                     'horario': 'horário', 'horarios': 'horários', 'periodo': 'período', 'periodos': 'períodos',
+                    'diario': 'diário', 'diarios': 'diários', 'calendario': 'calendário', 'calendarios': 'calendários',
+                    'inicio': 'início', 'inicios': 'inícios', 'termino': 'término', 'aniversario': 'aniversário',
+                    // Qualidade, treinamento, monitoria e gestão
+                    'usuario': 'usuário', 'usuarios': 'usuários', 'operacao': 'operação', 'operacoes': 'operações',
+                    'avaliacao': 'avaliação', 'avaliacoes': 'avaliações', 'reuniao': 'reunião', 'reunioes': 'reuniões',
+                    'calibracao': 'calibração', 'calibracoes': 'calibrações', 'informacao': 'informação', 'informacoes': 'informações',
+                    'atencao': 'atenção', 'situacao': 'situação', 'situacoes': 'situações', 'acao': 'ação', 'acoes': 'ações',
+                    'padrao': 'padrão', 'padroes': 'padrões', 'duvida': 'dúvida', 'duvidas': 'dúvidas',
                     'responsavel': 'responsável', 'responsaveis': 'responsáveis', 'relatorio': 'relatório', 'relatorios': 'relatórios',
                     'modulo': 'módulo', 'modulos': 'módulos', 'politica': 'política', 'politicas': 'políticas',
                     'servico': 'serviço', 'servicos': 'serviços', 'numero': 'número', 'numeros': 'números',
+                    'codigo': 'código', 'codigos': 'códigos', 'indice': 'índice', 'indices': 'índices',
+                    'nivel': 'nível', 'niveis': 'níveis', 'grafico': 'gráfico', 'graficos': 'gráficos',
+                    'pagina': 'página', 'paginas': 'páginas', 'area': 'área', 'areas': 'áreas',
                     'analise': 'análise', 'analises': 'análises', 'critico': 'crítico', 'criticos': 'críticos',
                     'critica': 'crítica', 'criticas': 'críticas', 'publico': 'público', 'publicos': 'públicos',
                     'conclusao': 'conclusão', 'conclusoes': 'conclusões', 'solucao': 'solução', 'solucoes': 'soluções',
@@ -13715,43 +14104,381 @@ storage: {
                     'orientacao': 'orientação', 'orientacoes': 'orientações', 'pontuacao': 'pontuação', 'pontuacoes': 'pontuações',
                     'observacao': 'observação', 'observacoes': 'observações', 'producao': 'produção', 'comunicacao': 'comunicação',
                     'satisfacao': 'satisfação', 'resolucao': 'resolução', 'motivacao': 'motivação', 'lideranca': 'liderança',
+                    'lider': 'líder', 'lideres': 'líderes', 'equilibrio': 'equilíbrio',
                     'eficiencia': 'eficiência', 'experiencia': 'experiência', 'excelencia': 'excelência', 'urgencia': 'urgência',
-                    'tendencia': 'tendência', 'frequencia': 'frequência', 'consistencia': 'consistência'
+                    'tendencia': 'tendência', 'frequencia': 'frequência', 'consistencia': 'consistência',
+                    'aderencia': 'aderência', 'coerencia': 'coerência', 'insistencia': 'insistência', 'resistencia': 'resistência',
+                    'evidencia': 'evidência', 'evidencias': 'evidências', 'pendencia': 'pendência', 'pendencias': 'pendências',
+                    'ocorrencia': 'ocorrência', 'ocorrencias': 'ocorrências', 'consequencia': 'consequência', 'sequencia': 'sequência',
+                    'competencia': 'competência', 'preferencia': 'preferência', 'referencia': 'referência', 'audiencia': 'audiência',
+                    'emergencia': 'emergência', 'providencia': 'providência', 'paciencia': 'paciência', 'consciencia': 'consciência',
+                    // Adjetivos e substantivos acentuados
+                    'possivel': 'possível', 'possiveis': 'possíveis', 'impossivel': 'impossível',
+                    'disponivel': 'disponível', 'disponiveis': 'disponíveis', 'indisponivel': 'indisponível',
+                    'necessario': 'necessário', 'necessaria': 'necessária', 'necessarios': 'necessários',
+                    'proximo': 'próximo', 'proxima': 'próxima', 'proximos': 'próximos', 'proximas': 'próximas',
+                    'ultimo': 'último', 'ultima': 'última', 'ultimos': 'últimos', 'ultimas': 'últimas',
+                    'unico': 'único', 'unica': 'única', 'unicos': 'únicos', 'unicas': 'únicas',
+                    'facil': 'fácil', 'faceis': 'fáceis', 'dificil': 'difícil', 'dificeis': 'difíceis',
+                    'rapido': 'rápido', 'rapida': 'rápida', 'rapidos': 'rápidos', 'rapidas': 'rápidas',
+                    'logico': 'lógico', 'logica': 'lógica', 'basico': 'básico', 'basica': 'básica',
+                    'pratico': 'prático', 'pratica': 'prática', 'tecnico': 'técnico', 'tecnica': 'técnica',
+                    'dinamico': 'dinâmico', 'dinamica': 'dinâmica', 'diagnostico': 'diagnóstico',
+                    'conteudo': 'conteúdo', 'conteudos': 'conteúdos', 'saude': 'saúde',
+                    'medio': 'médio', 'media': 'média', 'medias': 'médias',
+                    'minimo': 'mínimo', 'minima': 'mínima', 'maximo': 'máximo', 'maxima': 'máxima',
+                    'otimo': 'ótimo', 'otima': 'ótima', 'otimos': 'ótimos', 'pessimo': 'péssimo', 'pessima': 'péssima',
+                    'salario': 'salário', 'salarios': 'salários', 'beneficio': 'benefício', 'beneficios': 'benefícios',
+                    'exercicio': 'exercício', 'exercicios': 'exercícios', 'comentario': 'comentário', 'comentarios': 'comentários',
+                    'cenario': 'cenário', 'cenarios': 'cenários', 'funcionario': 'funcionário', 'funcionarios': 'funcionários',
+                    'estagiario': 'estagiário', 'estagiarios': 'estagiários', 'temporario': 'temporário',
+                    'obrigatorio': 'obrigatório', 'obrigatoria': 'obrigatória', 'criterio': 'critério', 'criterios': 'critérios',
+                    'serio': 'sério', 'seria': 'séria', 'obvio': 'óbvio', 'obvia': 'óbvia',
+                    'proprio': 'próprio', 'propria': 'própria', 'proprios': 'próprios',
+                    'memoria': 'memória', 'historia': 'história', 'historico': 'histórico', 'vitoria': 'vitória',
+                    'trajetoria': 'trajetória', 'familia': 'família', 'auxilio': 'auxílio', 'dominio': 'domínio',
+                    'comercio': 'comércio', 'convenio': 'convênio', 'silencio': 'silêncio',
+                    'negocio': 'negócio', 'negocios': 'negócios', 'escritorio': 'escritório', 'territorio': 'território',
+                    'laboratorio': 'laboratório', 'diretorio': 'diretório',
+                    'flexivel': 'flexível', 'acessivel': 'acessível', 'compativel': 'compatível', 'incompativel': 'incompatível',
+                    'visivel': 'visível', 'invisivel': 'invisível', 'razoavel': 'razoável', 'saudavel': 'saudável',
+                    'amigavel': 'amigável', 'estavel': 'estável', 'instavel': 'instável', 'favoravel': 'favorável',
+                    'desfavoravel': 'desfavorável', 'duravel': 'durável', 'variavel': 'variável', 'confiavel': 'confiável',
+                    'rentavel': 'rentável', 'aceitavel': 'aceitável', 'notavel': 'notável', 'agradavel': 'agradável',
+                    'desagradavel': 'desagradável', 'inevitavel': 'inevitável', 'sustentavel': 'sustentável', 'respeitavel': 'respeitável',
+                    'portatil': 'portátil', 'util': 'útil', 'inutil': 'inútil', 'fragil': 'frágil', 'agil': 'ágil',
+                    // Cedilha e terminações -ção / -são / -ões
+                    'preco': 'preço', 'precos': 'preços', 'almoco': 'almoço', 'comeco': 'começo', 'esforco': 'esforço',
+                    'reforco': 'reforço', 'espaco': 'espaço', 'espacos': 'espaços', 'abraco': 'abraço', 'avanco': 'avanço',
+                    'balanco': 'balanço', 'cabeca': 'cabeça', 'peca': 'peça', 'pecas': 'peças', 'forca': 'força',
+                    'orcamento': 'orçamento', 'lancamento': 'lançamento', 'comecar': 'começar', 'alcancar': 'alcançar',
+                    'avancar': 'avançar', 'reforcar': 'reforçar', 'esforcar': 'esforçar', 'agradeco': 'agradeço',
+                    'peco': 'peço', 'conheco': 'conheço', 'endereco': 'endereço', 'enderecos': 'endereços',
+                    'diferenca': 'diferença', 'diferencas': 'diferenças', 'presenca': 'presença', 'ausencia': 'ausência',
+                    'licenca': 'licença', 'mudanca': 'mudança', 'mudancas': 'mudanças', 'confianca': 'confiança',
+                    'seguranca': 'segurança', 'cobranca': 'cobrança', 'cobrancas': 'cobranças',
+                    'esperanca': 'esperança', 'lembranca': 'lembrança',
+                    'educacao': 'educação', 'formacao': 'formação', 'capacitacao': 'capacitação', 'integracao': 'integração',
+                    'organizacao': 'organização', 'atualizacao': 'atualização', 'aplicacao': 'aplicação', 'validacao': 'validação',
+                    'aprovacao': 'aprovação', 'reprovacao': 'reprovação', 'classificacao': 'classificação', 'verificacao': 'verificação',
+                    'notificacao': 'notificação', 'explicacao': 'explicação', 'simulacao': 'simulação', 'simulacoes': 'simulações',
+                    'alteracao': 'alteração', 'alteracoes': 'alterações', 'movimentacao': 'movimentação',
+                    'contratacao': 'contratação', 'participacao': 'participação', 'apresentacao': 'apresentação', 'apresentacoes': 'apresentações',
+                    'recomendacao': 'recomendação', 'recomendacoes': 'recomendações', 'solicitacao': 'solicitação',
+                    'confirmacao': 'confirmação', 'manutencao': 'manutenção', 'retencao': 'retenção', 'intencao': 'intenção',
+                    'prevencao': 'prevenção', 'intervencao': 'intervenção', 'compreensao': 'compreensão',
+                    'dimensao': 'dimensão', 'extensao': 'extensão', 'sessao': 'sessão', 'sessoes': 'sessões',
+                    'revisao': 'revisão', 'revisoes': 'revisões', 'previsao': 'previsão', 'divisao': 'divisão',
+                    'decisao': 'decisão', 'decisoes': 'decisões', 'precisao': 'precisão', 'comissao': 'comissão',
+                    'emissao': 'emissão', 'missao': 'missão', 'permissao': 'permissão', 'admissao': 'admissão',
+                    'demissao': 'demissão', 'discussao': 'discussão', 'repercussao': 'repercussão',
+                    'impressao': 'impressão', 'impressoes': 'impressões', 'expressao': 'expressão', 'profissao': 'profissão',
+                    'gestao': 'gestão', 'questao': 'questão', 'questoes': 'questões', 'sugestao': 'sugestão', 'sugestoes': 'sugestões',
+                    'razao': 'razão', 'razoes': 'razões', 'coracao': 'coração', 'versao': 'versão', 'versoes': 'versões',
+                    'funcao': 'função', 'funcoes': 'funções', 'licao': 'lição', 'licoes': 'lições',
+                    'nocao': 'noção', 'opcao': 'opção', 'opcoes': 'opções', 'posicao': 'posição', 'posicoes': 'posições',
+                    'condicao': 'condição', 'condicoes': 'condições', 'edicao': 'edição', 'medicao': 'medição',
+                    'dedicacao': 'dedicação', 'indicacao': 'indicação', 'evolucao': 'evolução',
+                    'distribuicao': 'distribuição', 'contribuicao': 'contribuição', 'atribuicao': 'atribuição',
+                    'substituicao': 'substituição', 'restituicao': 'restituição', 'constituicao': 'constituição',
+                    'instituicao': 'instituição', 'execucao': 'execução', 'reducao': 'redução',
+                    'conducao': 'condução', 'introducao': 'introdução', 'traducao': 'tradução',
+                    'construcao': 'construção', 'instrucao': 'instrução', 'instrucoes': 'instruções'
                 },
-                correctText(text) {
-                    if (!text || typeof text !== 'string') return text;
-                    let result = text;
-                    result = result.replace(/\s{2,}/g, ' ');
-                    result = result.replace(/\s+([,.;:?!])/g, '$1');
-                    result = result.replace(/([,.;:?!])(?=[^\s\d])/g, '$1 ');
 
-                    const words = result.split(/(\b[a-zA-ZÀ-ÿ]+\b)/g);
-                    for (let i = 0; i < words.length; i++) {
-                        const rawWord = words[i];
-                        const lower = rawWord.toLowerCase();
-                        if (this.dictionary[lower]) {
-                            const replacement = this.dictionary[lower];
-                            if (rawWord === rawWord.toUpperCase() && rawWord.length > 1) {
-                                words[i] = replacement.toUpperCase();
-                            } else if (rawWord[0] === rawWord[0].toUpperCase()) {
-                                words[i] = replacement.charAt(0).toUpperCase() + replacement.slice(1);
-                            } else {
-                                words[i] = replacement;
-                            }
-                        }
+                isEnabled() {
+                    try {
+                        const raw = localStorage.getItem(this._storageKey);
+                        return raw !== '0' && raw !== 'false';
+                    } catch (e) {
+                        return true;
                     }
-                    return words.join('');
                 },
-                autoCorrectElement(el) {
-                    if (!el || typeof el.value !== 'string') return;
-                    const original = el.value;
-                    const corrected = this.correctText(original);
-                    if (original !== corrected) {
-                        el.value = corrected;
-                        if (app.ui && typeof app.ui.showNotification === 'function') {
-                            app.ui.showNotification("Ortografia corrigida automaticamente!", "info");
+
+                setEnabled(flag) {
+                    const on = !!flag;
+                    try { localStorage.setItem(this._storageKey, on ? '1' : '0'); } catch (e) {}
+                    this._refreshToggleButtons();
+                    if (app.ui && typeof app.ui.showNotification === 'function') {
+                        app.ui.showNotification(
+                            on ? 'Corretor automático PT-BR ativado em todo o portal.' : 'Corretor automático PT-BR pausado.',
+                            on ? 'success' : 'info',
+                            2000
+                        );
+                    }
+                    return on;
+                },
+
+                toggleEnabled() {
+                    return this.setEnabled(!this.isEnabled());
+                },
+
+                _refreshToggleButtons() {
+                    const on = this.isEnabled();
+                    document.querySelectorAll('[data-spellchecker-toggle]').forEach(btn => {
+                        btn.innerHTML = `<i class="fa-solid fa-spell-check ${on ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}"></i> <span>${on ? 'Auto PT-BR: ON' : 'Auto PT-BR: OFF'}</span>`;
+                        btn.title = on ? 'Corretor automático PT-BR ativo ao digitar (clique para pausar)' : 'Corretor automático PT-BR pausado (clique para ativar)';
+                    });
+                },
+
+                _getIgnoredSet() {
+                    try {
+                        const raw = JSON.parse(localStorage.getItem(this._ignoredKey) || '[]');
+                        return new Set(Array.isArray(raw) ? raw.map(w => String(w || '').toLowerCase()) : []);
+                    } catch (e) {
+                        return new Set();
+                    }
+                },
+
+                ignoreWord(word) {
+                    const w = String(word || '').trim().toLowerCase();
+                    if (!w) return;
+                    const set = this._getIgnoredSet();
+                    set.add(w);
+                    try { localStorage.setItem(this._ignoredKey, JSON.stringify(Array.from(set))); } catch (e) {}
+                },
+
+                _matchReplacementCase(rawWord, replacement, isLiveTyping = false) {
+                    if (!rawWord || !replacement) return replacement;
+                    // Protege siglas curtas em caixa alta (ex: TMA, NPS, FCR, GTD, ABS)
+                    if (isLiveTyping && rawWord === rawWord.toUpperCase() && rawWord.length <= 5) {
+                        return rawWord;
+                    }
+                    if (rawWord === rawWord.toUpperCase() && rawWord.length > 1) {
+                        return replacement.toUpperCase();
+                    }
+                    if (rawWord[0] === rawWord[0].toUpperCase() && rawWord.slice(1) === rawWord.slice(1).toLowerCase()) {
+                        return replacement.charAt(0).toUpperCase() + replacement.slice(1);
+                    }
+                    return replacement;
+                },
+
+                _lookupWord(rawWord, isLiveTyping = false, ignoredSet = null) {
+                    if (!rawWord) return rawWord;
+                    const lower = rawWord.toLowerCase();
+                    const ignored = ignoredSet || this._getIgnoredSet();
+                    if (ignored.has(lower)) return rawWord;
+                    const rep = this.dictionary[lower];
+                    if (!rep) return rawWord;
+                    return this._matchReplacementCase(rawWord, rep, isLiveTyping);
+                },
+
+                correctText(text, opts = {}) {
+                    if (!text || typeof text !== 'string') return text;
+                    const ignored = this._getIgnoredSet();
+                    // Protege URLs, e-mails, menções e números decimais contra alterações indevidas
+                    const protectedTokens = [];
+                    let safeText = text.replace(/(https?:\/\/\S+|www\.\S+|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, (m) => {
+                        const tok = `__SCPROT_${protectedTokens.length}__`;
+                        protectedTokens.push(m);
+                        return tok;
+                    });
+
+                    if (opts.normalizeSpacing) {
+                        safeText = safeText.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([,.;:?!])/g, '$1');
+                    }
+
+                    const parts = safeText.split(/(\b[a-zA-ZÀ-ÿ]+\b)/g);
+                    for (let i = 0; i < parts.length; i++) {
+                        const w = parts[i];
+                        if (/^[a-zA-ZÀ-ÿ]+$/.test(w)) {
+                            parts[i] = this._lookupWord(w, false, ignored);
                         }
                     }
+                    let out = parts.join('');
+                    protectedTokens.forEach((orig, idx) => {
+                        out = out.replace(`__SCPROT_${idx}__`, orig);
+                    });
+                    return out;
+                },
+
+                _isEligibleElement(el) {
+                    if (!el || el.nodeType !== 1) return false;
+                    if (el.readOnly || el.disabled) return false;
+                    if (el.dataset && el.dataset.noSpellcheck === '1') return false;
+                    const tag = String(el.tagName || '').toUpperCase();
+                    const isCE = el.isContentEditable || el.getAttribute('contenteditable') === 'true';
+                    if (tag !== 'TEXTAREA' && tag !== 'INPUT' && !isCE) return false;
+
+                    if (tag === 'INPUT') {
+                        const type = String(el.type || 'text').toLowerCase();
+                        if (type !== 'text') return false;
+                        const id = String(el.id || '').toLowerCase();
+                        const name = String(el.name || '').toLowerCase();
+                        if (/^(login|pwd|senha|cpf|mat|email|url|search|command-input)/.test(id)) return false;
+                        if (/(filtro|filter|search|busca|matricula|senha|cpf|email|url|token|key)/.test(id + ' ' + name)) return false;
+                    }
+                    return true;
+                },
+
+                _liveCorrectInputOrTextarea(el, sepLen = 1) {
+                    if (!el || typeof el.value !== 'string') return false;
+                    const pos = typeof el.selectionStart === 'number' ? el.selectionStart : -1;
+                    if (pos <= sepLen) return false;
+                    const beforeSep = el.value.slice(0, pos - sepLen);
+                    // Evita corrigir trechos que fazem parte de URL/e-mail
+                    if (/(https?:\/\/\S*|www\.\S*|\S+@\S*)$/.test(beforeSep)) return false;
+                    const m = beforeSep.match(/([a-zA-ZÀ-ÿ]+)$/);
+                    if (!m) return false;
+                    const rawWord = m[1];
+                    const fixed = this._lookupWord(rawWord, true);
+                    if (!fixed || fixed === rawWord) return false;
+
+                    const wordStart = beforeSep.length - rawWord.length;
+                    const wordEnd = beforeSep.length;
+                    el.dataset._scSelf = '1';
+                    try {
+                        if (typeof el.setRangeText === 'function') {
+                            const delta = fixed.length - rawWord.length;
+                            el.setRangeText(fixed, wordStart, wordEnd, 'preserve');
+                            el.setSelectionRange(pos + delta, pos + delta);
+                        } else {
+                            const tail = el.value.slice(wordEnd);
+                            el.value = el.value.slice(0, wordStart) + fixed + tail;
+                            const newPos = pos + (fixed.length - rawWord.length);
+                            if (typeof el.setSelectionRange === 'function') el.setSelectionRange(newPos, newPos);
+                        }
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                    } finally {
+                        delete el.dataset._scSelf;
+                    }
+                    return true;
+                },
+
+                _liveCorrectContentEditable(el, sepLen = 1) {
+                    const sel = window.getSelection ? window.getSelection() : null;
+                    if (!sel || !sel.isCollapsed || sel.rangeCount === 0) return false;
+                    const anchor = sel.anchorNode;
+                    if (!anchor || anchor.nodeType !== 3 || !el.contains(anchor)) return false;
+                    const offset = sel.anchorOffset;
+                    if (offset <= sepLen) return false;
+
+                    const text = anchor.nodeValue || '';
+                    const beforeSep = text.slice(0, offset - sepLen);
+                    if (/(https?:\/\/\S*|www\.\S*|\S+@\S*)$/.test(beforeSep)) return false;
+                    const m = beforeSep.match(/([a-zA-ZÀ-ÿ]+)$/);
+                    if (!m) return false;
+
+                    const rawWord = m[1];
+                    const fixed = this._lookupWord(rawWord, true);
+                    if (!fixed || fixed === rawWord) return false;
+
+                    const wordStart = beforeSep.length - rawWord.length;
+                    const wordEnd = beforeSep.length;
+                    const delta = fixed.length - rawWord.length;
+                    el.dataset._scSelf = '1';
+                    try {
+                        anchor.nodeValue = text.slice(0, wordStart) + fixed + text.slice(wordEnd);
+                        const r = document.createRange();
+                        const newOffset = Math.max(0, Math.min(anchor.nodeValue.length, offset + delta));
+                        r.setStart(anchor, newOffset);
+                        r.collapse(true);
+                        sel.removeAllRanges();
+                        sel.addRange(r);
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                    } finally {
+                        delete el.dataset._scSelf;
+                    }
+                    return true;
+                },
+
+                autoCorrectElement(el, opts = {}) {
+                    if (!el) return false;
+                    if (!opts.force && !this.isEnabled()) return false;
+                    let changed = false;
+
+                    if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
+                        try {
+                            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+                            let node = walker.nextNode();
+                            while (node) {
+                                const orig = node.nodeValue || '';
+                                const fixed = this.correctText(orig, { normalizeSpacing: !!opts.force });
+                                if (fixed !== orig) {
+                                    node.nodeValue = fixed;
+                                    changed = true;
+                                }
+                                node = walker.nextNode();
+                            }
+                            if (changed) {
+                                el.dataset._scSelf = '1';
+                                try { el.dispatchEvent(new Event('input', { bubbles: true })); } finally { delete el.dataset._scSelf; }
+                            }
+                        } catch (e) {}
+                    } else if (typeof el.value === 'string') {
+                        const original = el.value;
+                        const corrected = this.correctText(original, { normalizeSpacing: !!opts.force });
+                        if (original !== corrected) {
+                            el.dataset._scSelf = '1';
+                            try {
+                                el.value = corrected;
+                                el.dispatchEvent(new Event('input', { bubbles: true }));
+                            } finally {
+                                delete el.dataset._scSelf;
+                            }
+                            changed = true;
+                        }
+                    }
+
+                    if (opts.notify && app.ui && typeof app.ui.showNotification === 'function') {
+                        if (changed) {
+                            app.ui.showNotification('Ortografia PT-BR corrigida automaticamente!', 'success', 1800);
+                        } else if (opts.force) {
+                            app.ui.showNotification('Nenhum erro encontrado no dicionário PT-BR.', 'info', 1600);
+                        }
+                    }
+                    return changed;
+                },
+
+                bindGlobalListeners() {
+                    if (this._globalBound || typeof document === 'undefined') return;
+                    this._globalBound = true;
+                    try { document.documentElement.setAttribute('lang', 'pt-BR'); } catch (e) {}
+
+                    document.addEventListener('focusin', (e) => {
+                        const el = e.target;
+                        if (!this._isEligibleElement(el)) return;
+                        try {
+                            el.setAttribute('lang', 'pt-BR');
+                            el.setAttribute('spellcheck', 'true');
+                            if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') el.setAttribute('autocorrect', 'on');
+                        } catch (err) {}
+                    }, true);
+
+                    document.addEventListener('input', (e) => {
+                        const el = e.target;
+                        if (!el || (el.dataset && el.dataset._scSelf === '1')) return;
+                        if (!this.isEnabled() || !this._isEligibleElement(el)) return;
+                        if (e.isComposing) return;
+
+                        const dataStr = typeof e.data === 'string' ? e.data : '';
+                        const isSep = dataStr.length === 1 && /[\s\u00A0,.;:?!)(\]]/.test(dataStr);
+                        if (!isSep) return;
+
+                        if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
+                            this._liveCorrectContentEditable(el, 1);
+                        } else {
+                            this._liveCorrectInputOrTextarea(el, 1);
+                        }
+                    }, true);
+
+                    document.addEventListener('keydown', (e) => {
+                        const el = e.target;
+                        if (!el || e.isComposing || e.key !== 'Enter') return;
+                        if (!this.isEnabled() || !this._isEligibleElement(el)) return;
+                        if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
+                            this._liveCorrectContentEditable(el, 0);
+                        } else if (typeof el.value === 'string') {
+                            this._liveCorrectInputOrTextarea(el, 0);
+                        }
+                    }, true);
+
+                    document.addEventListener('focusout', (e) => {
+                        const el = e.target;
+                        if (!el || (el.dataset && el.dataset._scSelf === '1')) return;
+                        if (!this.isEnabled() || !this._isEligibleElement(el)) return;
+                        this.autoCorrectElement(el, { silent: true });
+                    }, true);
                 }
             },
 
@@ -16366,9 +17093,60 @@ storage: {
 
                 _syncTimers: {},
                 _adminCloudCache: null,
+                _gtdNodeCache: {},
+                _cloudFetchedMats: {},
+                _syncStatusByMat: {},
+                _activeFetchPromises: {},
+                _lastSaveErrToastAt: 0,
                 _adminFetchDone: false,
                 _lastHydratedMat: null,
                 _unloadBound: false,
+
+                _getCloudNodePath(mat = null) {
+                    const raw = String(mat || this.getUserMat() || 'admin').trim();
+                    if (!raw || raw.toLowerCase() === 'admin' || (app.isAdmin && raw === 'admin')) {
+                        return 'sistema_bonificacao/gtd_users/admin';
+                    }
+                    const norm = app.storage && typeof app.storage._normalizeMat === 'function'
+                        ? app.storage._normalizeMat(raw)
+                        : raw.toUpperCase();
+                    const safe = (app.storage && typeof app.storage.sanitizeFirebaseKey === 'function')
+                        ? app.storage.sanitizeFirebaseKey(norm)
+                        : norm.replace(/[.#$\[\]\/]/g, '_');
+                    return 'sistema_bonificacao/gtd_users/' + encodeURIComponent(safe || 'user');
+                },
+
+                getCloudSyncBadgeMeta(mat = null) {
+                    const targetMat = mat || this.getUserMat();
+                    const st = this._syncStatusByMat[targetMat];
+                    const localMeta = this._readLocalMeta(targetMat);
+                    if (st && st.state === 'saving') {
+                        return { state: 'saving', label: 'Salvando...', cls: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800', icon: 'fa-spinner fa-spin', title: 'Enviando alterações do GTD para a nuvem' };
+                    }
+                    if (st && st.state === 'loading') {
+                        return { state: 'loading', label: 'Buscando nuvem...', cls: 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800', icon: 'fa-cloud-arrow-down fa-fade', title: 'Verificando versão mais recente do GTD na nuvem' };
+                    }
+                    if (st && st.state === 'error') {
+                        return { state: 'error', label: 'Erro nuvem (tentar)', cls: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-700', icon: 'fa-triangle-exclamation', title: st.err || 'Falha ao sincronizar com a nuvem. Clique para tentar novamente.' };
+                    }
+                    if (localMeta.dirty) {
+                        return { state: 'pending', label: 'Pendente envio', cls: 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700', icon: 'fa-cloud-arrow-up', title: 'Há alterações locais aguardando envio para a nuvem. Clique para sincronizar agora.' };
+                    }
+                    if (this._cloudFetchedMats[targetMat] || (st && st.state === 'synced')) {
+                        const hhmm = st && st.ts ? new Date(st.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+                        return { state: 'synced', label: hhmm ? `Nuvem OK ${hhmm}` : 'Nuvem OK', cls: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800', icon: 'fa-cloud-check', title: 'Sincronizado na nuvem (disponível em qualquer computador). Clique para atualizar.' };
+                    }
+                    return { state: 'idle', label: 'Sincronizar nuvem', cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700', icon: 'fa-cloud', title: 'Clique para sincronizar manualmente seu GTD com a nuvem' };
+                },
+
+                _updateStatusBadgeInDom(mat = null) {
+                    const btn = document.getElementById('gtd-cloud-status-btn');
+                    if (!btn) return;
+                    const m = this.getCloudSyncBadgeMeta(mat);
+                    btn.className = `inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[10px] font-bold transition cursor-pointer ${m.cls}`;
+                    btn.title = m.title;
+                    btn.innerHTML = `<i class="fa-solid ${m.icon} text-[9px]"></i><span>${m.label}</span>`;
+                },
 
                 getUserMat() {
                     const currentUser = app.currentUser || { matricula: 'admin' };
@@ -16491,14 +17269,24 @@ storage: {
                 _getCloudGtdForMat(mat) {
                     if (app.isGuest || mat === 'guest') return null;
                     if (app.isAdmin && mat === 'admin') {
-                        return (this._adminCloudCache && typeof this._adminCloudCache === 'object') ? this._adminCloudCache : null;
+                        return (this._gtdNodeCache.admin && typeof this._gtdNodeCache.admin === 'object')
+                            ? this._gtdNodeCache.admin
+                            : ((this._adminCloudCache && typeof this._adminCloudCache === 'object') ? this._adminCloudCache : null);
                     }
+                    const nodeGtd = (this._gtdNodeCache[mat] && typeof this._gtdNodeCache[mat] === 'object') ? this._gtdNodeCache[mat] : null;
                     const u = this._getUserByMat(mat);
-                    return (u && u.gtdData && typeof u.gtdData === 'object') ? u.gtdData : null;
+                    const userGtd = (u && u.gtdData && typeof u.gtdData === 'object') ? u.gtdData : null;
+                    const nodeValid = !!(nodeGtd && nodeGtd.initialized && !nodeGtd.isDefaultSeed);
+                    const userValid = !!(userGtd && userGtd.initialized && !userGtd.isDefaultSeed);
+                    if (nodeValid && userValid) {
+                        return Number(nodeGtd.updatedAt || 0) >= Number(userGtd.updatedAt || 0) ? nodeGtd : userGtd;
+                    }
+                    return nodeValid ? nodeGtd : (userValid ? userGtd : (nodeGtd || userGtd));
                 },
 
                 _setMemoryGtdForMat(mat, payload) {
                     if (app.isGuest || mat === 'guest') return;
+                    this._gtdNodeCache[mat] = payload;
                     if (app.isAdmin && mat === 'admin') {
                         this._adminCloudCache = payload;
                         return;
@@ -16509,8 +17297,11 @@ storage: {
                         app.currentUser.gtdData = payload;
                     }
                     if (Array.isArray(app.users)) {
-                        const idx = app.users.findIndex(u => u && app.storage && app.storage._normalizeMat(u.matricula) === mNorm);
-                        if (idx > -1) app.users[idx].gtdData = payload;
+                        app.users.forEach(u => {
+                            if (u && app.storage && app.storage._normalizeMat(u.matricula) === mNorm) {
+                                u.gtdData = payload;
+                            }
+                        });
                     }
                 },
 
@@ -16593,19 +17384,26 @@ storage: {
                     }, Math.max(0, Number(debounceMs) || 0));
                 },
 
-                flushCloudSync(targetMat = null) {
+                flushCloudSync(targetMat = null, keepalive = true) {
                     const mats = targetMat ? [targetMat] : Object.keys(this._syncTimers || {});
                     mats.forEach(m => {
                         if (this._syncTimers[m]) {
                             clearTimeout(this._syncTimers[m]);
                             delete this._syncTimers[m];
-                            this._pushCloudSync(m);
+                            this._pushCloudSync(m, { keepalive });
                         }
                     });
+                    if (!targetMat && this._shouldPersistCloud(this.getUserMat())) {
+                        const curMat = this.getUserMat();
+                        const meta = this._readLocalMeta(curMat);
+                        if (meta.dirty && !mats.includes(curMat)) {
+                            this._pushCloudSync(curMat, { keepalive });
+                        }
+                    }
                 },
 
-                _pushCloudSync(mat) {
-                    if (!this._shouldPersistCloud(mat)) return Promise.resolve();
+                _pushCloudSync(mat, opts = {}) {
+                    if (!this._shouldPersistCloud(mat)) return Promise.resolve(false);
                     const curMeta = this._readLocalMeta(mat);
                     const payload = this._buildPayloadFromLocal(mat, curMeta.updatedAt || this._nextTimestamp());
                     this._setMemoryGtdForMat(mat, payload);
@@ -16613,47 +17411,101 @@ storage: {
                         ? app.storage.sanitizeFirebaseObject(payload)
                         : payload;
                     const sentTs = Number(cleanPayload.updatedAt || payload.updatedAt || 0);
+                    const nodePath = this._getCloudNodePath(mat);
+
+                    this._syncStatusByMat[mat] = { state: 'saving', ts: Date.now() };
+                    this._updateStatusBadgeInDom(mat);
+
+                    if (opts && opts.keepalive && app.storage && app.storage.firebaseConfig && typeof fetch === 'function') {
+                        try {
+                            const dbBase = String(app.storage.firebaseConfig.databaseURL || '').replace(/\/+$/, '');
+                            if (dbBase) {
+                                fetch(`${dbBase}/${nodePath}.json`, {
+                                    method: 'PUT',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify(cleanPayload),
+                                    keepalive: true
+                                }).catch(() => {});
+                            }
+                        } catch (e) {}
+                    }
+
+                    const writeDedicated = (app.storage && typeof app.storage._writeFirebaseNodeFast === 'function')
+                        ? app.storage._writeFirebaseNodeFast(nodePath, cleanPayload, 'PUT', 15000)
+                        : firebase.database().ref(nodePath).set(cleanPayload);
 
                     const onDone = () => {
+                        this._cloudFetchedMats[mat] = true;
                         const latestMeta = this._readLocalMeta(mat);
                         if (Number(latestMeta.updatedAt || 0) <= sentTs) {
                             this._writeLocalMeta(mat, { updatedAt: sentTs, dirty: false, migrated: true });
                         }
+                        this._syncStatusByMat[mat] = { state: 'synced', ts: Date.now() };
+                        this._updateStatusBadgeInDom(mat);
+                        return true;
+                    };
+
+                    const onErr = (err) => {
+                        const errMsg = String((err && err.message) || err || 'Erro desconhecido ao salvar na nuvem');
+                        console.warn('Falha ao salvar GTD na nuvem (' + mat + '):', err);
+                        this._syncStatusByMat[mat] = { state: 'error', ts: Date.now(), err: errMsg };
+                        this._updateStatusBadgeInDom(mat);
+                        const nowMs = Date.now();
+                        if (app.ui && typeof app.ui.showNotification === 'function' && (nowMs - (this._lastSaveErrToastAt || 0) > 15000)) {
+                            this._lastSaveErrToastAt = nowMs;
+                            app.ui.showNotification('Atenção: alterações salvas apenas neste computador (falha ao enviar GTD para a nuvem).', 'warning', 4500);
+                        }
+                        return false;
                     };
 
                     if (app.isAdmin && mat === 'admin') {
-                        return firebase.database().ref('sistema_bonificacao/gtd_users/admin').set(cleanPayload)
-                            .then(onDone)
-                            .catch(err => console.warn('Aviso ao salvar GTD admin na nuvem:', err));
+                        return Promise.resolve(writeDedicated).then(onDone).catch(onErr);
                     }
 
-                    if (app.storage && typeof app.storage.saveUserByMatricula === 'function') {
-                        return app.storage.saveUserByMatricula(mat, { gtdData: cleanPayload })
-                            .then(onDone)
-                            .catch(err => console.warn('Aviso ao salvar GTD no usuário:', err));
-                    }
-                    return Promise.resolve();
+                    const mirrorUserPromise = (app.storage && typeof app.storage.saveUserByMatricula === 'function')
+                        ? app.storage.saveUserByMatricula(mat, { gtdData: cleanPayload }).catch(errU => {
+                            console.warn('Aviso espelho GTD no usuario:', errU);
+                            return Promise.reject(errU);
+                        })
+                        : Promise.reject(new Error('saveUserByMatricula indisponivel'));
+
+                    return Promise.resolve(writeDedicated)
+                        .then(() => {
+                            mirrorUserPromise.catch(() => {});
+                            return onDone();
+                        })
+                        .catch(() => mirrorUserPromise.then(onDone).catch(onErr));
                 },
 
-                _reconcileBundle(mat) {
+                _reconcileBundle(mat, opts = {}) {
                     const cloud = this._getCloudGtdForMat(mat);
                     const localMeta = this._readLocalMeta(mat);
                     const localRaw = this._readRawLocalBundle(mat);
                     const cloudValid = !!(cloud && typeof cloud === 'object' && cloud.initialized && !cloud.isDefaultSeed);
+                    const cloudConfirmed = Boolean((opts && opts.cloudConfirmed) || this._cloudFetchedMats[mat]);
 
                     const localHasArray = Array.isArray(localRaw.notes);
                     const localReviewDone = !!(localRaw.review && Object.values(localRaw.review).some(Boolean));
                     const localFocusUsed = !!(localRaw.focus && (localRaw.focus.focusText || localRaw.focus.noteId || Number(localRaw.focus.completedCycles || 0) > 0 || localRaw.focus.active));
                     const localHasRealData = (localHasArray && (!this._isDefaultStarterNotes(localRaw.notes) || localRaw.notes.length !== 2)) || localReviewDone || localFocusUsed;
 
+                    let changedLocalFromCloud = false;
+
                     if (cloudValid) {
                         const cloudTs = Number(cloud.updatedAt || 0);
                         const localTs = Number(localMeta.updatedAt || 0);
-                        if (localMeta.dirty && localTs > cloudTs) {
+                        if (localMeta.dirty && localTs > cloudTs && localHasArray) {
                             const payload = this._buildPayloadFromLocal(mat, localTs);
                             this._setMemoryGtdForMat(mat, payload);
                             this._scheduleCloudSync(mat, 80);
                         } else {
+                            // Faz copia de seguranca antes de aplicar os dados da nuvem se havia notas locais diferentes
+                            if (localHasArray && localRaw.notes.length > 0 && localTs !== cloudTs) {
+                                try {
+                                    localStorage.setItem('soft_user_gtd_prev_backup_' + mat, JSON.stringify({ ts: localTs || Date.now(), notes: localRaw.notes }));
+                                } catch (e) {}
+                            }
+                            const prevJson = JSON.stringify(localRaw.notes || null);
                             const cloudNotes = this._extractNotesArray(cloud.notes);
                             const cloudReview = (cloud.review && typeof cloud.review === 'object' && !Array.isArray(cloud.review)) ? { ...cloud.review } : {};
                             const cloudFocus = this._normalizeFocusObj(cloud.focus);
@@ -16662,9 +17514,12 @@ storage: {
                                 dirty: false,
                                 migrated: true
                             });
+                            if (JSON.stringify(cloudNotes) !== prevJson) changedLocalFromCloud = true;
+                            this._syncStatusByMat[mat] = { state: 'synced', ts: Date.now() };
                         }
-                    } else if (localHasRealData) {
-                        const ts = this._nextTimestamp(localMeta.updatedAt);
+                    } else if (localMeta.dirty || (cloudConfirmed && localHasRealData)) {
+                        // Nunca sobrescreve nuvem antes de confirmar que a nuvem realmente nao possui dados ou houve edicao local explicita
+                        const ts = localMeta.updatedAt || this._nextTimestamp(0);
                         const payload = this._buildPayloadFromLocal(mat, ts);
                         this._setMemoryGtdForMat(mat, payload);
                         this._writeLocalMeta(mat, { updatedAt: ts, dirty: true, migrated: true });
@@ -16672,37 +17527,107 @@ storage: {
                     }
 
                     this._lastHydratedMat = mat;
+                    this._updateStatusBadgeInDom(mat);
+                    return changedLocalFromCloud;
                 },
 
-                syncFromUser() {
+                _refreshOpenGtdTabSafe() {
+                    if (app.currentTab !== 'produtividade_gtd' || !app.ui) return;
+                    const activeEl = document.activeElement;
+                    const isEditingText = activeEl && (activeEl.tagName === 'TEXTAREA' || (activeEl.tagName === 'INPUT' && activeEl.id !== 'gtd-capture-input'));
+                    if (isEditingText) return;
+                    if (app.ui._gtdUi && app.ui._gtdUi.wizardOpen) return;
+                    const captureDraft = document.getElementById('gtd-capture-input')?.value || '';
+                    app.ui.gtdRefresh(false);
+                    if (captureDraft) {
+                        const restoredInp = document.getElementById('gtd-capture-input');
+                        if (restoredInp) restoredInp.value = captureDraft;
+                    }
+                },
+
+                _fetchCloudGtd(mat, { forceRefreshView = true } = {}) {
+                    if (!mat || mat === 'guest' || app.isGuest || window.__TEST_MODE__ || !app.storage || typeof app.storage._fetchFirebaseNodeFast !== 'function') {
+                        return Promise.resolve(false);
+                    }
+                    if (this._activeFetchPromises[mat]) return this._activeFetchPromises[mat];
+
+                    const nodePath = this._getCloudNodePath(mat);
+                    const prevState = this._syncStatusByMat[mat];
+                    if (!prevState || prevState.state !== 'saving') {
+                        this._syncStatusByMat[mat] = { state: 'loading', ts: Date.now() };
+                        this._updateStatusBadgeInDom(mat);
+                    }
+
+                    this._activeFetchPromises[mat] = app.storage._fetchFirebaseNodeFast(nodePath, 350, 12000)
+                        .then(res => {
+                            if (res && res.ok) {
+                                this._cloudFetchedMats[mat] = true;
+                                if (res.val && typeof res.val === 'object') {
+                                    this._gtdNodeCache[mat] = res.val;
+                                    if (mat === 'admin') this._adminCloudCache = res.val;
+                                }
+                                const changed = this._reconcileBundle(mat, { cloudConfirmed: true });
+                                if (changed && forceRefreshView) {
+                                    this._refreshOpenGtdTabSafe();
+                                }
+                                if (this._syncStatusByMat[mat]?.state === 'loading') {
+                                    this._syncStatusByMat[mat] = { state: 'synced', ts: Date.now() };
+                                    this._updateStatusBadgeInDom(mat);
+                                }
+                                return true;
+                            }
+                            if (prevState && prevState.state === 'synced') {
+                                this._syncStatusByMat[mat] = prevState;
+                            } else {
+                                this._syncStatusByMat[mat] = { state: 'error', ts: Date.now(), err: res && res.permDenied ? 'Permissão negada no Firebase.' : 'Sem resposta da nuvem.' };
+                            }
+                            this._updateStatusBadgeInDom(mat);
+                            return false;
+                        })
+                        .catch(() => false)
+                        .finally(() => {
+                            delete this._activeFetchPromises[mat];
+                        });
+
+                    return this._activeFetchPromises[mat];
+                },
+
+                forceSyncNow() {
+                    const mat = this.getUserMat();
+                    if (!mat || mat === 'guest' || app.isGuest) return Promise.resolve(false);
+                    const meta = this._readLocalMeta(mat);
+                    if (meta.dirty) {
+                        return this._pushCloudSync(mat, { keepalive: false }).then(ok => {
+                            if (ok && app.ui && typeof app.ui.showNotification === 'function') {
+                                app.ui.showNotification('GTD sincronizado na nuvem com sucesso!', 'success', 1800);
+                            }
+                            return ok;
+                        });
+                    }
+                    return this._fetchCloudGtd(mat, { forceRefreshView: true }).then(ok => {
+                        if (ok && app.ui && typeof app.ui.showNotification === 'function') {
+                            app.ui.showNotification('GTD atualizado com a versão mais recente da nuvem!', 'success', 1800);
+                        }
+                        return ok;
+                    });
+                },
+
+                syncFromUser(opts = {}) {
                     this._bindUnloadFlush();
                     if (!app.isAdmin && !app.currentUser) return;
                     if (app.isGuest) return;
                     const mat = this.getUserMat();
                     if (!mat || mat === 'guest') return;
 
-                    if (app.isAdmin && mat === 'admin') {
-                        this._reconcileBundle('admin');
-                        if (!this._adminFetchDone && !window.__TEST_MODE__ && typeof firebase !== 'undefined' && firebase.database) {
-                            this._adminFetchDone = true;
-                            firebase.database().ref('sistema_bonificacao/gtd_users/admin').once('value').then(snap => {
-                                const val = snap.val();
-                                if (val && typeof val === 'object') {
-                                    this._adminCloudCache = val;
-                                    this._reconcileBundle('admin');
-                                    if (app.ui && app.isAdmin && app.currentTab === 'produtividade_gtd') {
-                                        const activeContainer = document.getElementById('view-container-' + app.currentTab);
-                                        if (activeContainer) {
-                                            app.ui.renderView_ProdutividadeGTD(activeContainer);
-                                        }
-                                    }
-                                }
-                            }).catch(err => console.warn('Aviso ao ler GTD admin da nuvem:', err));
-                        }
-                        return;
+                    const changedImmediate = this._reconcileBundle(mat, { cloudConfirmed: !!this._cloudFetchedMats[mat] });
+                    if (changedImmediate && app.currentTab === 'produtividade_gtd') {
+                        this._refreshOpenGtdTabSafe();
                     }
-
-                    this._reconcileBundle(mat);
+                    if (opts && opts.forceFetch === true) {
+                        this._fetchCloudGtd(mat, { forceRefreshView: true });
+                    } else if (!this._cloudFetchedMats[mat]) {
+                        this._fetchCloudGtd(mat, { forceRefreshView: true });
+                    }
                 },
 
                 _ensureHydrated() {
@@ -22955,6 +23880,10 @@ storage: {
                                                 <button type="button" onclick="document.execCommand('foreColor', false, '#2563eb')" class="w-5 h-5 rounded-full bg-blue-600" title="Azul"></button>
                                                 <button type="button" onclick="document.execCommand('hiliteColor', false, '#fef08a')" class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 font-bold text-[10px]" title="Destacar"><i class="fa-solid fa-highlighter"></i></button>
                                                 <button type="button" onclick="document.execCommand('removeFormat', false, null)" class="px-1.5 py-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 text-[10px] font-semibold" title="Limpar Formatação"><i class="fa-solid fa-eraser"></i></button>
+                                                <div class="ml-auto flex items-center gap-1">
+                                                    <button type="button" onclick="app.spellchecker.autoCorrectElement(document.getElementById('ata-fortes-rich'), { force: true, notify: true })" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer" title="Corrigir ortografia PT-BR agora"><i class="fa-solid fa-wand-magic-sparkles text-emerald-600"></i> Corrigir PT-BR</button>
+                                                    <button type="button" data-spellchecker-toggle="1" onclick="app.spellchecker.toggleEnabled()" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"></button>
+                                                </div>
                                             </div>
                                             <div id="ata-fortes-rich" contenteditable="true"
                                                 oninput="const el=document.getElementById('ata-fortes'); if(el) el.value=this.innerHTML;"
@@ -27931,7 +28860,7 @@ storage: {
 
                                                         ${item.relatoGeral ? `
                                                             <p class="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 italic mb-4">
-                                                                "${item.relatoGeral}"
+                                                                "${app.diarioBordo._escapeDbHtml(app.diarioBordo._stripHtmlToText(item.relatoGeral))}"
                                                             </p>
                                                         ` : ''}
                                                     </div>
@@ -28408,14 +29337,80 @@ storage: {
 
                                 <!-- DESCRITIVO DE COMO FOI A AULA (LÁ NO FINAL - SOMENTE TURMAS REGULARES) -->
                                 <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-slate-200 dark:border-slate-700 space-y-3">
-                                    <div class="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-700">
-                                        <i class="fa-solid fa-comment-dots text-emerald-600"></i>
-                                        <h3 class="font-bold text-sm text-slate-800 dark:text-white uppercase tracking-wider">Descritivo da Aula (Como foi a Dinâmica do Dia)</h3>
+                                    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700">
+                                        <div class="flex items-center gap-2">
+                                            <i class="fa-solid fa-comment-dots text-emerald-600"></i>
+                                            <h3 class="font-bold text-sm text-slate-800 dark:text-white uppercase tracking-wider">Descritivo da Aula (Como foi a Dinâmica do Dia)</h3>
+                                        </div>
+                                        <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Editor Rico • Estilo Word</span>
                                     </div>
                                     <p class="text-xs text-slate-500 dark:text-slate-400">
                                         Descreva como foi a dinâmica da turma no dia, conteúdos e sistemas apresentados, simulações realizadas, pontos fortes e pontos a reforçar:
                                     </p>
-                                    <textarea id="db-input-relato" autocomplete="off" rows="5" oninput="if(app.diarioBordo.diarioEmEdicao) app.diarioBordo.diarioEmEdicao.relatoGeral = this.value;" placeholder="Ex: Apresentação de sistemas, técnicas de atendimento cordial e seguro, escutas operacionais, simulação prática..." class="w-full p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 leading-relaxed">${app.diarioBordo._escapeDbHtml(d.relatoGeral || '')}</textarea>
+
+                                    <div class="w-full rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-visible focus-within:ring-2 focus-within:ring-emerald-500 transition-all">
+                                        <!-- Barra de Formatação Completa estilo Word + Emojis -->
+                                        <div class="bg-slate-100/90 dark:bg-slate-800/95 border-b border-slate-200 dark:border-slate-700 p-2 rounded-t-2xl flex flex-wrap items-center gap-1 text-xs select-none relative">
+                                            <select onchange="if(this.value){ app.diarioBordo._execRelatoCmd('formatBlock', this.value); this.value=''; }" class="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-semibold text-[11px] outline-none cursor-pointer" title="Estilo de bloco">
+                                                <option value="">Estilo</option>
+                                                <option value="p">Normal</option>
+                                                <option value="h2">Título</option>
+                                                <option value="h3">Subtítulo</option>
+                                                <option value="blockquote">Destaque / Citação</option>
+                                            </select>
+                                            <select onchange="if(this.value){ app.diarioBordo._execRelatoCmd('fontSize', this.value); this.value=''; }" class="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-semibold text-[11px] outline-none cursor-pointer" title="Tamanho da fonte">
+                                                <option value="">Tamanho</option>
+                                                <option value="2">Pequeno</option>
+                                                <option value="3">Normal</option>
+                                                <option value="4">Médio</option>
+                                                <option value="5">Grande</option>
+                                            </select>
+                                            <div class="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-0.5"></div>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('bold')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-black text-xs cursor-pointer" title="Negrito">B</button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('italic')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 italic font-serif text-xs cursor-pointer" title="Itálico">I</button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('underline')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 underline text-xs cursor-pointer" title="Sublinhado">U</button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('strikeThrough')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 line-through text-xs cursor-pointer" title="Tachado">S</button>
+                                            <div class="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-0.5"></div>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('justifyLeft')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs cursor-pointer" title="Alinhar à esquerda"><i class="fa-solid fa-align-left"></i></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('justifyCenter')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs cursor-pointer" title="Centralizar"><i class="fa-solid fa-align-center"></i></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('justifyRight')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs cursor-pointer" title="Alinhar à direita"><i class="fa-solid fa-align-right"></i></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('justifyFull')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs cursor-pointer" title="Justificar"><i class="fa-solid fa-align-justify"></i></button>
+                                            <div class="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-0.5"></div>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('insertUnorderedList')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs cursor-pointer" title="Lista com marcadores"><i class="fa-solid fa-list-ul"></i></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('insertOrderedList')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs cursor-pointer" title="Lista numerada"><i class="fa-solid fa-list-ol"></i></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('outdent')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs cursor-pointer" title="Diminuir recuo"><i class="fa-solid fa-outdent"></i></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('indent')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs cursor-pointer" title="Aumentar recuo"><i class="fa-solid fa-indent"></i></button>
+                                            <div class="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-0.5"></div>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('foreColor', '#0f172a')" class="w-5 h-5 rounded-full bg-slate-900 border border-slate-300 cursor-pointer" title="Cor padrão"></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('foreColor', '#16a34a')" class="w-5 h-5 rounded-full bg-emerald-600 cursor-pointer" title="Verde"></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('foreColor', '#dc2626')" class="w-5 h-5 rounded-full bg-red-600 cursor-pointer" title="Vermelho"></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('foreColor', '#2563eb')" class="w-5 h-5 rounded-full bg-blue-600 cursor-pointer" title="Azul"></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('foreColor', '#d97706')" class="w-5 h-5 rounded-full bg-amber-600 cursor-pointer" title="Laranja"></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('hiliteColor', '#fef08a')" class="px-1.5 py-1 rounded-lg bg-amber-200 text-amber-900 font-bold text-[10px] cursor-pointer" title="Marca-texto amarelo"><i class="fa-solid fa-highlighter"></i></button>
+                                            <div class="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-0.5"></div>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('insertHorizontalRule')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs cursor-pointer" title="Linha divisória"><i class="fa-solid fa-minus"></i></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('undo')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs cursor-pointer" title="Desfazer"><i class="fa-solid fa-rotate-left"></i></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('redo')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs cursor-pointer" title="Refazer"><i class="fa-solid fa-rotate-right"></i></button>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._execRelatoCmd('removeFormat')" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 text-xs cursor-pointer" title="Limpar formatação"><i class="fa-solid fa-eraser"></i></button>
+                                            <div class="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-0.5"></div>
+                                            <button type="button" onmousedown="event.preventDefault()" onclick="app.spellchecker.autoCorrectElement(document.getElementById('db-input-relato-rich'), { force: true, notify: true })" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer transition" title="Corrigir ortografia PT-BR agora"><i class="fa-solid fa-wand-magic-sparkles text-emerald-600"></i> Corrigir PT-BR</button>
+                                            <button type="button" onmousedown="event.preventDefault()" data-spellchecker-toggle="1" onclick="app.spellchecker.toggleEnabled()" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer transition"></button>
+                                            <div class="relative ml-auto">
+                                                <button type="button" onmousedown="event.preventDefault()" onclick="app.diarioBordo._toggleRelatoEmojiPicker()" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition" title="Inserir emoji no descritivo">
+                                                    <i class="fa-regular fa-face-smile text-amber-500"></i> Emojis
+                                                </button>
+                                                <div id="db-relato-emoji-popover" class="hidden absolute right-0 bottom-full mb-2 w-60 p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl z-40"></div>
+                                            </div>
+                                        </div>
+                                        <div id="db-input-relato-rich" contenteditable="true"
+                                            oninput="app.diarioBordo._syncRelatoFromEditor();"
+                                            onkeyup="app.diarioBordo._saveRelatoSelection();"
+                                            onmouseup="app.diarioBordo._saveRelatoSelection();"
+                                            onblur="app.diarioBordo._syncRelatoFromEditor();"
+                                            placeholder="Ex: Apresentação de sistemas, técnicas de atendimento cordial e seguro, escutas operacionais, simulação prática..."
+                                            class="db-rich-editor-area w-full p-4 min-h-[210px] max-h-[420px] overflow-y-auto rounded-b-2xl bg-white dark:bg-slate-900 text-xs sm:text-sm text-slate-800 dark:text-slate-100 outline-none cursor-text resize-y leading-relaxed"></div>
+                                        <input type="hidden" id="db-input-relato" value="${app.diarioBordo._escapeDbHtml(d.relatoGeral || '')}">
+                                    </div>
                                 </div>
                                 ` : ''}
 
@@ -28440,9 +29435,12 @@ storage: {
                         `;
 
                         setTimeout(() => {
+                            const rRichEl = document.getElementById('db-input-relato-rich');
                             const rEl = document.getElementById('db-input-relato');
-                            if (rEl && app.diarioBordo && app.diarioBordo.diarioEmEdicao) {
-                                rEl.value = app.diarioBordo.diarioEmEdicao.relatoGeral || '';
+                            if (app.diarioBordo && app.diarioBordo.diarioEmEdicao) {
+                                const rawRel = app.diarioBordo.diarioEmEdicao.relatoGeral || '';
+                                if (rRichEl) rRichEl.innerHTML = app.diarioBordo._toEditorHtml(rawRel);
+                                if (rEl) rEl.value = rawRel;
                             }
                             if (app.diarioBordo && typeof app.diarioBordo.renderTabelaChamada === 'function') {
                                 app.diarioBordo.renderTabelaChamada();
@@ -46088,8 +47086,8 @@ storage: {
                     // 2. Salva-Vidas (Rascunho em LocalStorage) sem duplicar eventListeners
                     root.querySelectorAll('textarea:not([data-ux-bound]), input[type="text"]:not([data-ux-bound])').forEach(el => {
                         el.setAttribute('data-ux-bound', '1');
-                        // Ignora campos sem ID, campos de filtro, ou somente leitura
-                        if(!el.id || el.id.includes('filtro') || el.readOnly) return;
+                        // Ignora campos sem ID, campos de filtro, captura rápida GTD, busca da home, data-no-draft ou somente leitura
+                        if (!el.id || el.id.includes('filtro') || el.readOnly || el.dataset.noDraft === '1' || el.id === 'gtd-capture-input' || el.id === 'home-speed-dial-search') return;
                         
                         const draftKey = 'draft_ux_' + el.id;
                         
@@ -60501,6 +61499,10 @@ Object.assign(app.ui, {
 
                     // Digitação fluida, auto-expansão de textarea e corretor ortográfico
                     initSmoothTyping(container = document) {
+                        if (app.spellchecker) {
+                            if (typeof app.spellchecker.bindGlobalListeners === 'function') app.spellchecker.bindGlobalListeners();
+                            if (typeof app.spellchecker._refreshToggleButtons === 'function') app.spellchecker._refreshToggleButtons();
+                        }
                         const textareas = container.querySelectorAll('textarea');
                         textareas.forEach(ta => {
                             if (ta.dataset.smoothAttached) return;
@@ -60518,13 +61520,6 @@ Object.assign(app.ui, {
 
                             ta.addEventListener('input', autoResize);
                             if (ta.value) setTimeout(autoResize, 50);
-
-                            // Atalho para correção ortográfica automática no blur
-                            ta.addEventListener('blur', () => {
-                                if (app.spellchecker && typeof app.spellchecker.autoCorrectElement === 'function') {
-                                    app.spellchecker.autoCorrectElement(ta);
-                                }
-                            });
                         });
 
                         const inputs = container.querySelectorAll('input[type="text"], input[type="search"]');
@@ -60533,6 +61528,14 @@ Object.assign(app.ui, {
                             inp.dataset.smoothAttached = 'true';
                             inp.setAttribute('spellcheck', 'true');
                             inp.setAttribute('lang', 'pt-BR');
+                        });
+
+                        const richEditors = container.querySelectorAll('[contenteditable="true"]');
+                        richEditors.forEach(ce => {
+                            if (ce.dataset.smoothAttached) return;
+                            ce.dataset.smoothAttached = 'true';
+                            ce.setAttribute('spellcheck', 'true');
+                            ce.setAttribute('lang', 'pt-BR');
                         });
                     },
 
@@ -61098,60 +62101,150 @@ Object.assign(app.ui, {
                             }
                         };
 
-                        if (!force) {
-                            try {
-                                const cachedRaw = localStorage.getItem(cacheKey);
-                                if (cachedRaw) {
-                                    const cached = JSON.parse(cachedRaw);
-                                    if (cached && cached.ts && (Date.now() - cached.ts) < 10 * 60 * 1000 && cached.data) {
+                        let staleCachedData = null;
+                        try {
+                            const cachedRaw = localStorage.getItem(cacheKey);
+                            if (cachedRaw) {
+                                const cached = JSON.parse(cachedRaw);
+                                if (cached && cached.data && Number.isFinite(Number(cached.data.temp))) {
+                                    staleCachedData = cached.data;
+                                    if (!force && cached.ts && (Date.now() - cached.ts) < 10 * 60 * 1000) {
                                         renderWeather(cached.data);
                                         return;
                                     }
                                 }
-                            } catch (e) {}
-                        }
+                            }
+                        } catch (e) {}
 
+                        const fetchJsonWithTimeout = async (url, timeoutMs = 6500) => {
+                            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                            const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
+                            try {
+                                const resp = await fetch(url, {
+                                    cache: 'no-store',
+                                    signal: ctrl ? ctrl.signal : undefined
+                                });
+                                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                                return await resp.json();
+                            } finally {
+                                if (timer) clearTimeout(timer);
+                            }
+                        };
+
+                        const mapWttrCodeToWmo = (wwoCode) => {
+                            const c = Number(wwoCode || 0);
+                            if (c === 113) return 0;
+                            if (c === 116) return 2;
+                            if (c === 119 || c === 122) return 3;
+                            if (c === 143 || c === 248 || c === 260) return 45;
+                            if ([176, 263, 266, 281, 293, 296, 353].includes(c)) return 51;
+                            if ([299, 302, 305, 308, 311, 314, 356, 359].includes(c)) return 63;
+                            if ([200, 386, 389, 392, 395].includes(c)) return 95;
+                            return 1;
+                        };
+
+                        let payload = null;
+
+                        // Provedor 1: Open-Meteo Completo
                         try {
                             const url = 'https://api.open-meteo.com/v1/forecast?latitude=-25.4284&longitude=-49.2733&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=precipitation_probability,precipitation,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=America%2FSao_Paulo&forecast_days=1';
-                            const resp = await fetch(url);
-                            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-                            const json = await resp.json();
-                            const cur = json.current || {};
-                            const daily = json.daily || {};
-                            const hourly = json.hourly || {};
-                            const hTimes = Array.isArray(hourly.time) ? hourly.time : [];
-                            const hProbs = Array.isArray(hourly.precipitation_probability) ? hourly.precipitation_probability : [];
-                            const hPrecs = Array.isArray(hourly.precipitation) ? hourly.precipitation : [];
-                            const hCodes = Array.isArray(hourly.weather_code) ? hourly.weather_code : [];
+                            const json = await fetchJsonWithTimeout(url, 6500);
+                            const cur = json && json.current ? json.current : null;
+                            if (cur && Number.isFinite(Number(cur.temperature_2m))) {
+                                const daily = json.daily || {};
+                                const hourly = json.hourly || {};
+                                const hTimes = Array.isArray(hourly.time) ? hourly.time : [];
+                                const hProbs = Array.isArray(hourly.precipitation_probability) ? hourly.precipitation_probability : [];
+                                const hPrecs = Array.isArray(hourly.precipitation) ? hourly.precipitation : [];
+                                const hCodes = Array.isArray(hourly.weather_code) ? hourly.weather_code : [];
 
-                            const rainSlots = [];
-                            hTimes.forEach((isoT, i) => {
-                                const hhmm = String(isoT || '').slice(11, 16);
-                                const prob = Number(hProbs[i] ?? 0);
-                                const prec = Number(hPrecs[i] ?? 0);
-                                const code = Number(hCodes[i] ?? 0);
-                                if (isRainCode(code) || prec >= 0.2 || prob >= 45) {
-                                    rainSlots.push({ hhmm, prob, prec, code });
+                                const rainSlots = [];
+                                hTimes.forEach((isoT, i) => {
+                                    const hhmm = String(isoT || '').slice(11, 16);
+                                    const prob = Number(hProbs[i] ?? 0);
+                                    const prec = Number(hPrecs[i] ?? 0);
+                                    const code = Number(hCodes[i] ?? 0);
+                                    if (isRainCode(code) || prec >= 0.2 || prob >= 45) {
+                                        rainSlots.push({ hhmm, prob, prec, code });
+                                    }
+                                });
+
+                                payload = {
+                                    temp: Number(cur.temperature_2m ?? 0),
+                                    feels: Number(cur.apparent_temperature ?? cur.temperature_2m ?? 0),
+                                    humidity: Number(cur.relative_humidity_2m ?? 0),
+                                    wind: Number(cur.wind_speed_10m ?? 0),
+                                    code: Number(cur.weather_code ?? 1),
+                                    max: Array.isArray(daily.temperature_2m_max) ? Number(daily.temperature_2m_max[0]) : null,
+                                    min: Array.isArray(daily.temperature_2m_min) ? Number(daily.temperature_2m_min[0]) : null,
+                                    rainSlots
+                                };
+                            }
+                        } catch (e1) {}
+
+                        // Provedor 2 (Fallback automático): wttr.in Curitiba
+                        if (!payload) {
+                            try {
+                                const wJson = await fetchJsonWithTimeout('https://wttr.in/Curitiba?format=j1', 6500);
+                                const cc = Array.isArray(wJson?.current_condition) ? wJson.current_condition[0] : null;
+                                const day0 = Array.isArray(wJson?.weather) ? wJson.weather[0] : null;
+                                if (cc && Number.isFinite(Number(cc.temp_C))) {
+                                    const rainSlots = [];
+                                    const hArr = Array.isArray(day0?.hourly) ? day0.hourly : [];
+                                    hArr.forEach(h => {
+                                        const rawT = String(h?.time || '0').padStart(4, '0');
+                                        const hhmm = `${rawT.slice(0, 2)}:00`;
+                                        const prob = Number(h?.chanceofrain ?? 0);
+                                        const prec = Number(h?.precipMM ?? 0);
+                                        const code = mapWttrCodeToWmo(h?.weatherCode);
+                                        if (isRainCode(code) || prec >= 0.2 || prob >= 45) {
+                                            rainSlots.push({ hhmm, prob, prec, code });
+                                        }
+                                    });
+                                    payload = {
+                                        temp: Number(cc.temp_C),
+                                        feels: Number(cc.FeelsLikeC ?? cc.temp_C),
+                                        humidity: Number(cc.humidity ?? 0),
+                                        wind: Number(cc.windspeedKmph ?? 0),
+                                        code: mapWttrCodeToWmo(cc.weatherCode),
+                                        max: day0 && day0.maxtempC !== undefined ? Number(day0.maxtempC) : null,
+                                        min: day0 && day0.mintempC !== undefined ? Number(day0.mintempC) : null,
+                                        rainSlots
+                                    };
                                 }
-                            });
+                            } catch (e2) {}
+                        }
 
-                            const payload = {
-                                temp: Number(cur.temperature_2m ?? 0),
-                                feels: Number(cur.apparent_temperature ?? cur.temperature_2m ?? 0),
-                                humidity: Number(cur.relative_humidity_2m ?? 0),
-                                wind: Number(cur.wind_speed_10m ?? 0),
-                                code: Number(cur.weather_code ?? 1),
-                                max: Array.isArray(daily.temperature_2m_max) ? Number(daily.temperature_2m_max[0]) : null,
-                                min: Array.isArray(daily.temperature_2m_min) ? Number(daily.temperature_2m_min[0]) : null,
-                                rainSlots
-                            };
+                        // Provedor 3 (Fallback leve): Open-Meteo current_weather
+                        if (!payload) {
+                            try {
+                                const cwJson = await fetchJsonWithTimeout('https://api.open-meteo.com/v1/forecast?latitude=-25.4284&longitude=-49.2733&current_weather=true&timezone=America%2FSao_Paulo', 5500);
+                                const cw = cwJson && cwJson.current_weather ? cwJson.current_weather : null;
+                                if (cw && Number.isFinite(Number(cw.temperature))) {
+                                    payload = {
+                                        temp: Number(cw.temperature),
+                                        feels: Number(cw.temperature),
+                                        humidity: 70,
+                                        wind: Number(cw.windspeed ?? 0),
+                                        code: Number(cw.weathercode ?? 1),
+                                        max: null,
+                                        min: null,
+                                        rainSlots: []
+                                    };
+                                }
+                            } catch (e3) {}
+                        }
+
+                        if (payload) {
                             try { localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data: payload })); } catch (e) {}
                             renderWeather(payload);
-                        } catch (e) {
+                        } else if (staleCachedData) {
+                            renderWeather(staleCachedData);
+                        } else {
                             const descEl = document.getElementById('home-cwb-desc');
                             const metaEl = document.getElementById('home-cwb-meta');
-                            if (descEl && descEl.textContent === 'Carregando...') descEl.textContent = 'Indisponível offline';
-                            if (metaEl && !metaEl.textContent) metaEl.textContent = 'Curitiba - PR';
+                            if (descEl && descEl.textContent === 'Carregando...') descEl.textContent = 'Indisponível no momento';
+                            if (metaEl && !metaEl.textContent) metaEl.textContent = 'Curitiba - PR (clique para tentar novamente)';
                         }
                     },
 
@@ -61616,7 +62709,9 @@ Object.assign(app.ui, {
                                 quickStage: 'inbox',
                                 quickContext: '',
                                 quickTwoMin: false,
-                                changingFocusTarget: false
+                                changingFocusTarget: false,
+                                calMonth: (app.gtd && typeof app.gtd.getTodayIso === 'function') ? app.gtd.getTodayIso().slice(0, 7) : new Date().toISOString().slice(0, 7),
+                                calSelectedDate: (app.gtd && typeof app.gtd.getTodayIso === 'function') ? app.gtd.getTodayIso() : new Date().toISOString().slice(0, 10)
                             };
                         }
                         return this._gtdUi;
@@ -61624,6 +62719,7 @@ Object.assign(app.ui, {
 
                     renderView_ProdutividadeGTD(container) {
                         const st = this._initGtdUiState();
+                        try { localStorage.removeItem('draft_ux_gtd-capture-input'); } catch (e) {}
                         const focus = this.getGtdFocusState();
                         const notes = app.gtd.loadNotes();
                         const metrics = app.gtd.computeMetrics(notes);
@@ -61660,11 +62756,15 @@ Object.assign(app.ui, {
                                 <!-- Cabeçalho Executivo Neutro + Cronômetro Compacto -->
                                 <div class="rounded-2xl bg-white/85 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 shadow-xs p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <div class="flex items-center gap-2">
+                                        <div class="flex flex-wrap items-center gap-2">
                                             <h1 class="text-xl font-black text-slate-900 dark:text-white tracking-tight">Produtividade GTD &amp; Tríade do Tempo</h1>
                                             <span class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-500 dark:text-slate-400">
                                                 <i class="fa-solid fa-arrows-rotate text-[9px]"></i> Home
                                             </span>
+                                            ${(() => {
+                                                const cb = app.gtd.getCloudSyncBadgeMeta();
+                                                return `<button id="gtd-cloud-status-btn" type="button" onclick="app.gtd.forceSyncNow()" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[10px] font-bold transition cursor-pointer ${cb.cls}" title="${esc(cb.title)}"><i class="fa-solid ${cb.icon} text-[9px]"></i><span>${esc(cb.label)}</span></button>`;
+                                            })()}
                                         </div>
                                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                                             Capture na Caixa de Entrada, equilibre a Tríade (70/20/10) e execute em blocos de foco.
@@ -61918,8 +63018,8 @@ Object.assign(app.ui, {
                                 <div class="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
                                     <div class="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center">
                                         <div class="flex-1 flex items-center gap-2">
-                                            <input id="gtd-capture-input" type="text" placeholder="Despejo mental GTD: anote uma tarefa, cobrança ou ideia e pressione Enter..."
-                                                onkeydown="if(event.key==='Enter'){event.preventDefault();app.ui.gtdSubmitQuickCapture();}"
+                                            <input id="gtd-capture-input" type="text" autocomplete="off" data-no-draft="1" placeholder="Despejo mental GTD: anote uma tarefa, cobrança ou ideia e pressione Enter..."
+                                                onkeydown="if((event.key==='Enter'||event.code==='NumpadEnter'||event.keyCode===13)&&!event.shiftKey&&!event.isComposing){event.preventDefault();event.stopPropagation();app.ui.gtdSubmitQuickCapture();}"
                                                 class="flex-1 px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-800 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500" />
                                             <button type="button" onclick="app.ui.gtdSubmitQuickCapture()"
                                                 class="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-black shadow-md shadow-indigo-500/20 transition flex items-center gap-2 shrink-0">
@@ -61949,14 +63049,22 @@ Object.assign(app.ui, {
                                     <!-- Abas de Visão + Filtros Dinâmicos -->
                                     <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
                                         <div class="inline-flex flex-wrap gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800">
-                                            <button type="button" onclick="app.ui.gtdSetViewTab('gtd')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 ${st.viewTab === 'gtd' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
+                                            <button type="button" onclick="app.ui.gtdSetViewTab('gtd')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'gtd' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
                                                 <i class="fa-solid fa-columns"></i> Fluxo GTD (Kanban)
                                             </button>
-                                            <button type="button" onclick="app.ui.gtdSetViewTab('triade')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 ${st.viewTab === 'triade' ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
+                                            <button type="button" onclick="app.ui.gtdSetViewTab('triade')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'triade' ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
                                                 <i class="fa-solid fa-layer-group"></i> Matriz Tríade do Tempo
                                             </button>
-                                            <button type="button" onclick="app.ui.gtdSetViewTab('revisao')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 ${st.viewTab === 'revisao' ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
-                                                <i class="fa-solid fa-list-check"></i> Revisão & Concluídas (${metrics.byStage.concluida})
+                                            ${(() => {
+                                                const todayIsoBtn = app.gtd.getTodayIso();
+                                                const todayPendingCnt = notes.filter(n => n && n.gtdStatus !== 'concluida' && n.dueDate === todayIsoBtn).length;
+                                                return `<button type="button" onclick="app.ui.gtdSetViewTab('calendario')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'calendario' ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
+                                                    <i class="fa-solid fa-calendar-days"></i> Calendário (Hoje &amp; Mês)
+                                                    ${todayPendingCnt > 0 ? `<span class="px-1.5 py-0.2 rounded-full bg-sky-100 dark:bg-sky-900/70 text-sky-700 dark:text-sky-300 text-[10px] font-black">${todayPendingCnt} hoje</span>` : ''}
+                                                </button>`;
+                                            })()}
+                                            <button type="button" onclick="app.ui.gtdSetViewTab('revisao')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'revisao' ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
+                                                <i class="fa-solid fa-list-check"></i> Revisão &amp; Concluídas (${metrics.byStage.concluida})
                                             </button>
                                         </div>
 
@@ -62311,7 +63419,11 @@ Object.assign(app.ui, {
                             `;
                         }
 
-                        // Aba 3: Revisão Semanal GTD & Histórico de Concluídas
+                        if (st.viewTab === 'calendario') {
+                            return this._buildGtdCalendarHtml(notes, metrics);
+                        }
+
+                        // Aba 4: Revisão Semanal GTD & Histórico de Concluídas
                         const reviewState = app.gtd.loadReviewChecklist();
                         const reviewDoneCount = app.gtd.REVIEW_STEPS.filter(s => !!reviewState[s.id]).length;
                         const reviewPct = Math.round((reviewDoneCount / app.gtd.REVIEW_STEPS.length) * 100);
@@ -62410,8 +63522,382 @@ Object.assign(app.ui, {
                     },
 
                     gtdSetViewTab(tab) {
-                        this._initGtdUiState().viewTab = tab;
+                        const st = this._initGtdUiState();
+                        st.viewTab = tab;
+                        if (tab === 'calendario') {
+                            const todayIso = app.gtd.getTodayIso();
+                            if (!st.calMonth) st.calMonth = todayIso.slice(0, 7);
+                            if (!st.calSelectedDate) st.calSelectedDate = todayIso;
+                        }
                         this.gtdRefresh(false);
+                    },
+
+                    _buildGtdCalendarHtml(notes, metrics) {
+                        const st = this._initGtdUiState();
+                        const esc = app.utils.escapeHtml;
+                        const todayIso = app.gtd.getTodayIso();
+                        const activeMonth = (st.calMonth && /^\d{4}-\d{2}$/.test(st.calMonth)) ? st.calMonth : todayIso.slice(0, 7);
+                        const selectedDate = (st.calSelectedDate && /^\d{4}-\d{2}-\d{2}$/.test(st.calSelectedDate)) ? st.calSelectedDate : todayIso;
+
+                        const [yearNum, monthNum] = activeMonth.split('-').map(n => parseInt(n, 10));
+                        const firstDayObj = new Date(yearNum, monthNum - 1, 1);
+                        const startWeekday = firstDayObj.getDay(); // 0 = Dom
+                        const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
+
+                        const monthNames = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+                        const monthTitle = `${monthNames[(monthNum - 1) % 12] || ''} ${yearNum}`;
+
+                        const activeFiltered = this._filterGtdNotes(notes, false);
+                        const concludedFiltered = this._filterGtdNotes(notes, true).filter(n => n.gtdStatus === 'concluida');
+
+                        const byDateActive = new Map();
+                        const byDateDone = new Map();
+                        const overdueList = [];
+                        const unscheduledList = [];
+
+                        activeFiltered.forEach(n => {
+                            const dt = String(n.dueDate || '').trim();
+                            if (!dt) {
+                                unscheduledList.push(n);
+                                return;
+                            }
+                            if (!byDateActive.has(dt)) byDateActive.set(dt, []);
+                            byDateActive.get(dt).push(n);
+                            if (dt < todayIso) overdueList.push(n);
+                        });
+                        concludedFiltered.forEach(n => {
+                            const dt = String(n.dueDate || '').trim();
+                            if (!dt) return;
+                            if (!byDateDone.has(dt)) byDateDone.set(dt, []);
+                            byDateDone.get(dt).push(n);
+                        });
+
+                        overdueList.sort((a, b) => String(a.dueDate || '').localeCompare(String(b.dueDate || '')));
+
+                        const pad2 = (n) => String(n).padStart(2, '0');
+                        const formatDateBr = (iso) => {
+                            const p = String(iso || '').split('-');
+                            return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso;
+                        };
+                        const getWeekdayBr = (iso) => {
+                            const p = String(iso || '').split('-').map(Number);
+                            if (p.length !== 3) return '';
+                            const d = new Date(p[0], p[1] - 1, p[2]);
+                            return ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'][d.getDay()] || '';
+                        };
+
+                        let monthTotalActive = 0;
+                        const prefixMonth = `${yearNum}-${pad2(monthNum)}-`;
+                        byDateActive.forEach((arr, dtKey) => {
+                            if (dtKey.startsWith(prefixMonth)) monthTotalActive += arr.length;
+                        });
+                        const todayCount = (byDateActive.get(todayIso) || []).length;
+
+                        const selectedActive = (byDateActive.get(selectedDate) || []).slice().sort((a, b) => {
+                            const w = { urgente: 0, importante: 1, circunstancial: 2, '': 3 };
+                            const wa = w[a.triad || ''] ?? 3;
+                            const wb = w[b.triad || ''] ?? 3;
+                            if (wa !== wb) return wa - wb;
+                            return (a.twoMin === b.twoMin) ? 0 : (a.twoMin ? -1 : 1);
+                        });
+                        const selectedDone = byDateDone.get(selectedDate) || [];
+
+                        const cellsHtml = [];
+                        for (let blank = 0; blank < startWeekday; blank++) {
+                            cellsHtml.push(`<div class="min-h-[86px] rounded-2xl bg-slate-50/40 dark:bg-slate-900/25 border border-slate-100/80 dark:border-slate-800/50"></div>`);
+                        }
+                        for (let day = 1; day <= daysInMonth; day++) {
+                            const iso = `${yearNum}-${pad2(monthNum)}-${pad2(day)}`;
+                            const dayTasks = byDateActive.get(iso) || [];
+                            const dayDone = byDateDone.get(iso) || [];
+                            const isToday = iso === todayIso;
+                            const isSel = iso === selectedDate;
+                            const isPastOverdue = iso < todayIso && dayTasks.length > 0;
+
+                            const urgCount = dayTasks.filter(x => x.triad === 'urgente').length;
+                            const impCount = dayTasks.filter(x => x.triad === 'importante').length;
+
+                            cellsHtml.push(`
+                                <div role="button" tabindex="0"
+                                    onclick="app.ui.gtdCalSelectDate('${iso}')"
+                                    onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();app.ui.gtdCalSelectDate('${iso}');}"
+                                    ondragover="event.preventDefault();this.classList.add('ring-2','ring-sky-500');"
+                                    ondragleave="this.classList.remove('ring-2','ring-sky-500');"
+                                    ondrop="this.classList.remove('ring-2','ring-sky-500');app.ui.gtdCalDropOnDay(event, '${iso}');"
+                                    class="min-h-[92px] p-2 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-1 ${isSel
+                                        ? 'bg-sky-50/90 dark:bg-sky-950/50 border-sky-500 ring-2 ring-sky-500/30 shadow-sm'
+                                        : (isToday
+                                            ? 'bg-indigo-50/70 dark:bg-indigo-950/35 border-indigo-400 dark:border-indigo-700 hover:border-sky-400'
+                                            : (isPastOverdue
+                                                ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/60 hover:border-rose-400'
+                                                : 'bg-white dark:bg-slate-900/80 border-slate-200/80 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-700'))}">
+                                    <div class="flex items-center justify-between gap-1">
+                                        <span class="w-6 h-6 rounded-lg flex items-center justify-center text-xs font-black tabular-nums ${isToday
+                                            ? 'bg-indigo-600 text-white shadow-xs'
+                                            : (isSel ? 'bg-sky-600 text-white' : 'text-slate-700 dark:text-slate-200')}">${day}</span>
+                                        ${isToday ? `<span class="px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 text-[9px] font-black uppercase">Hoje</span>` : ''}
+                                        ${(!isToday && dayTasks.length > 0) ? `<span class="px-1.5 py-0.2 rounded-full text-[10px] font-black tabular-nums ${isPastOverdue ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'}">${dayTasks.length}</span>` : ''}
+                                    </div>
+                                    <div class="space-y-0.5 min-w-0">
+                                        ${dayTasks.slice(0, 2).map(t => {
+                                            const dotCls = t.triad === 'urgente'
+                                                ? 'bg-rose-500'
+                                                : (t.triad === 'importante' ? 'bg-emerald-500' : (t.triad === 'circunstancial' ? 'bg-amber-500' : 'bg-slate-400'));
+                                            return `<div class="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100/90 dark:bg-slate-800/90 text-[10px] font-bold text-slate-700 dark:text-slate-200 truncate" title="${esc(t.text)}">
+                                                <span class="w-1.5 h-1.5 rounded-full ${dotCls} shrink-0"></span>
+                                                <span class="truncate">${esc(t.text || '(Sem texto)')}</span>
+                                            </div>`;
+                                        }).join('')}
+                                        ${dayTasks.length > 2 ? `<div class="text-[9px] font-extrabold text-sky-600 dark:text-sky-400 pl-1">+${dayTasks.length - 2} tarefa(s)</div>` : ''}
+                                    </div>
+                                    ${(urgCount > 0 || impCount > 0 || dayDone.length > 0) ? `
+                                        <div class="flex items-center justify-between text-[9px] font-bold text-slate-400 pt-0.5">
+                                            <div class="flex items-center gap-1">
+                                                ${urgCount > 0 ? `<span class="text-rose-500">${urgCount}U</span>` : ''}
+                                                ${impCount > 0 ? `<span class="text-emerald-600 dark:text-emerald-400">${impCount}I</span>` : ''}
+                                            </div>
+                                            ${dayDone.length > 0 ? `<span class="text-emerald-600 dark:text-emerald-400"><i class="fa-solid fa-check"></i> ${dayDone.length}</span>` : ''}
+                                        </div>
+                                    ` : ''}
+                                </div>
+                            `);
+                        }
+
+                        return `
+                            <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                                <!-- CALENDÁRIO MENSAL -->
+                                <div class="xl:col-span-7 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-4">
+                                    <div class="flex flex-wrap items-center justify-between gap-3">
+                                        <div>
+                                            <h3 class="text-base sm:text-lg font-black text-slate-800 dark:text-white flex items-center gap-2">
+                                                <i class="fa-solid fa-calendar-days text-sky-500"></i>
+                                                <span>${monthTitle}</span>
+                                            </h3>
+                                            <p class="text-[11px] text-slate-500 dark:text-slate-400">Clique em um dia para gerenciar ou arraste tarefas da lista para agendar a data.</p>
+                                        </div>
+                                        <div class="flex items-center gap-1.5">
+                                            <button type="button" onclick="app.ui.gtdCalSetMonth(-1)" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-200 flex items-center justify-center cursor-pointer transition" title="Mês anterior">
+                                                <i class="fa-solid fa-chevron-left text-xs"></i>
+                                            </button>
+                                            <button type="button" onclick="app.ui.gtdCalGoToday()" class="h-8 px-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white text-xs font-black border border-indigo-200 dark:border-indigo-800 cursor-pointer transition">
+                                                Hoje (${formatDateBr(todayIso).slice(0, 5)})
+                                            </button>
+                                            <button type="button" onclick="app.ui.gtdCalSetMonth(1)" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-200 flex items-center justify-center cursor-pointer transition" title="Próximo mês">
+                                                <i class="fa-solid fa-chevron-right text-xs"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <!-- Resumo rápido do Mês & Hoje -->
+                                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
+                                        <div class="p-2.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50">
+                                            <div class="text-[10px] font-black uppercase text-indigo-600 dark:text-indigo-300">Para Hoje</div>
+                                            <div class="text-lg font-black text-slate-900 dark:text-white">${todayCount}</div>
+                                        </div>
+                                        <div class="p-2.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-800/50">
+                                            <div class="text-[10px] font-black uppercase text-sky-600 dark:text-sky-300">No Mês</div>
+                                            <div class="text-lg font-black text-slate-900 dark:text-white">${monthTotalActive}</div>
+                                        </div>
+                                        <div class="p-2.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/50">
+                                            <div class="text-[10px] font-black uppercase text-rose-600 dark:text-rose-300">Atrasadas</div>
+                                            <div class="text-lg font-black text-slate-900 dark:text-white">${overdueList.length}</div>
+                                        </div>
+                                        <div class="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700">
+                                            <div class="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Sem Prazo</div>
+                                            <div class="text-lg font-black text-slate-900 dark:text-white">${unscheduledList.length}</div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Cabeçalho dos Dias da Semana -->
+                                    <div class="grid grid-cols-7 gap-2 text-center text-[10px] font-black uppercase tracking-wider text-slate-400 pt-1">
+                                        <div>Dom</div><div>Seg</div><div>Ter</div><div>Qua</div><div>Qui</div><div>Sex</div><div>Sáb</div>
+                                    </div>
+
+                                    <!-- Grade do Calendário -->
+                                    <div class="grid grid-cols-7 gap-2">
+                                        ${cellsHtml.join('')}
+                                    </div>
+                                </div>
+
+                                <!-- AGENDA DO DIA SELECIONADO (HOJE / DIA DO MÊS) + ATRASADAS + SEM PRAZO -->
+                                <div class="xl:col-span-5 space-y-4">
+                                    <!-- Bloco do Dia Selecionado -->
+                                    <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-3.5">
+                                        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+                                            <div>
+                                                <div class="flex items-center gap-2">
+                                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${selectedDate === todayIso ? 'bg-indigo-600 text-white' : 'bg-sky-100 dark:bg-sky-900/70 text-sky-700 dark:text-sky-300'}">
+                                                        ${selectedDate === todayIso ? 'Hoje' : getWeekdayBr(selectedDate)}
+                                                    </span>
+                                                    <span class="text-xs font-bold text-slate-400">${formatDateBr(selectedDate)}</span>
+                                                </div>
+                                                <h3 class="text-base font-black text-slate-800 dark:text-white mt-1">
+                                                    Compromissos &amp; Ações (${selectedActive.length})
+                                                </h3>
+                                            </div>
+                                            ${selectedDate !== todayIso ? `
+                                                <button type="button" onclick="app.ui.gtdCalGoToday()" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer transition">Ver Hoje</button>
+                                            ` : ''}
+                                        </div>
+
+                                        <!-- Adicionar rápido diretamente para o dia selecionado -->
+                                        <div class="flex items-center gap-2">
+                                            <input id="gtd-cal-day-input" type="text" autocomplete="off" data-no-draft="1"
+                                                placeholder="Nova ação para ${selectedDate === todayIso ? 'hoje' : formatDateBr(selectedDate)}..."
+                                                onkeydown="if((event.key==='Enter'||event.code==='NumpadEnter'||event.keyCode===13)&&!event.shiftKey&&!event.isComposing){event.preventDefault();app.ui.gtdCalAddForSelectedDay();}"
+                                                class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-sky-500" />
+                                            <button type="button" onclick="app.ui.gtdCalAddForSelectedDay()" class="px-3.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black shadow-xs transition shrink-0 cursor-pointer">
+                                                <i class="fa-solid fa-plus mr-1"></i> Agendar
+                                            </button>
+                                        </div>
+
+                                        <div class="space-y-2.5 max-h-[420px] overflow-y-auto custom-scrollbar pr-1">
+                                            ${selectedActive.length > 0
+                                                ? selectedActive.map(n => this._buildGtdTaskCardHtml(n, 'gtd')).join('')
+                                                : `<div class="py-8 text-center text-xs text-slate-400 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">Nenhuma tarefa agendada para ${selectedDate === todayIso ? 'hoje' : formatDateBr(selectedDate)}. Use o campo acima ou agende abaixo.</div>`}
+                                        </div>
+
+                                        ${selectedDone.length > 0 ? `
+                                            <div class="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                                                <div class="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Concluídas nesta data (${selectedDone.length})</div>
+                                                ${selectedDone.map(n => `
+                                                    <div class="px-3 py-2 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/60 dark:border-emerald-800/40 flex items-center justify-between gap-2 text-xs">
+                                                        <span class="line-through text-slate-600 dark:text-slate-300 truncate">${esc(n.text)}</span>
+                                                        <button type="button" onclick="app.ui.gtdToggleDone('${n.id}')" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0 cursor-pointer">Reabrir</button>
+                                                    </div>
+                                                `).join('')}
+                                            </div>
+                                        ` : ''}
+                                    </div>
+
+                                    <!-- Atrasadas para puxar p/ Hoje ou Dia Selecionado -->
+                                    ${overdueList.length > 0 ? `
+                                        <div class="rounded-3xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/60 p-4 space-y-2.5">
+                                            <div class="flex items-center justify-between">
+                                                <h4 class="text-xs font-black uppercase tracking-wider text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                                                    <i class="fa-solid fa-clock-rotate-left"></i> Atrasadas (${overdueList.length})
+                                                </h4>
+                                                <span class="text-[10px] font-bold text-rose-600 dark:text-rose-400">Traga para Hoje com 1 clique</span>
+                                            </div>
+                                            <div class="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                                                ${overdueList.map(n => `
+                                                    <div draggable="true" ondragstart="app.ui.gtdOnDragStart(event, '${n.id}')" class="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-rose-200/80 dark:border-rose-800/50 flex items-center justify-between gap-2">
+                                                        <div class="min-w-0 flex-1">
+                                                            <div class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${esc(n.text || '(Sem texto)')}</div>
+                                                            <div class="text-[10px] font-bold text-rose-600 dark:text-rose-400">Venceu em ${formatDateBr(n.dueDate)}</div>
+                                                        </div>
+                                                        <button type="button" onclick="app.ui.gtdCalSetNoteDueDate('${n.id}', '${todayIso}')" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-black shrink-0 cursor-pointer transition">Mover p/ Hoje</button>
+                                                    </div>
+                                                `).join('')}
+                                            </div>
+                                        </div>
+                                    ` : ''}
+
+                                    <!-- Tarefas Sem Prazo para organizar no Mês -->
+                                    ${unscheduledList.length > 0 ? `
+                                        <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs p-4 space-y-2.5">
+                                            <div class="flex items-center justify-between">
+                                                <h4 class="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                                                    <i class="fa-solid fa-calendar-plus text-sky-500"></i> Sem Data Definida (${unscheduledList.length})
+                                                </h4>
+                                                <span class="text-[10px] font-bold text-slate-400">Arraste p/ o dia ou agende</span>
+                                            </div>
+                                            <div class="space-y-2 max-h-56 overflow-y-auto custom-scrollbar pr-1">
+                                                ${unscheduledList.slice(0, 20).map(n => `
+                                                    <div draggable="true" ondragstart="app.ui.gtdOnDragStart(event, '${n.id}')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 flex items-center justify-between gap-2 cursor-grab">
+                                                        <div class="min-w-0 flex-1">
+                                                            <div class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${esc(n.text || '(Sem texto)')}</div>
+                                                            <div class="text-[10px] text-slate-400 font-semibold">${esc(app.gtd.GTD_STAGES[n.gtdStatus]?.label || 'Entrada')}</div>
+                                                        </div>
+                                                        <button type="button" onclick="app.ui.gtdCalSetNoteDueDate('${n.id}', '${selectedDate}')" class="px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-200 dark:border-sky-800 text-[10px] font-black shrink-0 cursor-pointer transition" title="Agendar para ${formatDateBr(selectedDate)}">
+                                                            ${selectedDate === todayIso ? 'Agendar Hoje' : `Agendar ${formatDateBr(selectedDate).slice(0, 5)}`}
+                                                        </button>
+                                                    </div>
+                                                `).join('')}
+                                            </div>
+                                        </div>
+                                    ` : ''}
+                                </div>
+                            </div>
+                        `;
+                    },
+
+                    gtdCalSetMonth(deltaOrYm) {
+                        const st = this._initGtdUiState();
+                        const todayIso = app.gtd.getTodayIso();
+                        const curYm = (st.calMonth && /^\d{4}-\d{2}$/.test(st.calMonth)) ? st.calMonth : todayIso.slice(0, 7);
+                        if (typeof deltaOrYm === 'string' && /^\d{4}-\d{2}$/.test(deltaOrYm)) {
+                            st.calMonth = deltaOrYm;
+                        } else {
+                            const [y, m] = curYm.split('-').map(Number);
+                            const d = new Date(y, (m - 1) + (Number(deltaOrYm) || 0), 1);
+                            st.calMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                        }
+                        this.gtdRefresh(false);
+                    },
+
+                    gtdCalSelectDate(isoDate) {
+                        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ''))) return;
+                        const st = this._initGtdUiState();
+                        st.calSelectedDate = isoDate;
+                        st.calMonth = isoDate.slice(0, 7);
+                        this.gtdRefresh(false);
+                    },
+
+                    gtdCalGoToday() {
+                        const st = this._initGtdUiState();
+                        const todayIso = app.gtd.getTodayIso();
+                        st.calSelectedDate = todayIso;
+                        st.calMonth = todayIso.slice(0, 7);
+                        this.gtdRefresh(false);
+                    },
+
+                    gtdCalSetNoteDueDate(noteId, isoDate) {
+                        if (!noteId || !isoDate) return;
+                        app.gtd.updateNote(noteId, { dueDate: isoDate });
+                        this.showNotification(`Agendado para ${isoDate.split('-').reverse().join('/')}!`, 'success', 1500);
+                        this.gtdRefresh(false);
+                    },
+
+                    gtdCalDropOnDay(e, isoDate) {
+                        e.preventDefault();
+                        let dragId = this._gtdDragNoteId;
+                        if (!dragId && e.dataTransfer) {
+                            try { dragId = e.dataTransfer.getData('text/plain'); } catch (err) {}
+                        }
+                        if (!dragId) return;
+                        this._gtdDragNoteId = null;
+                        this.gtdCalSetNoteDueDate(dragId, isoDate);
+                    },
+
+                    gtdCalAddForSelectedDay() {
+                        const inp = document.getElementById('gtd-cal-day-input');
+                        const txt = inp ? inp.value.trim() : '';
+                        if (!txt) {
+                            if (inp) inp.focus();
+                            return this.showNotification('Digite a tarefa para agendar nesta data.', 'warning', 1800);
+                        }
+                        const st = this._initGtdUiState();
+                        const targetDate = (st.calSelectedDate && /^\d{4}-\d{2}-\d{2}$/.test(st.calSelectedDate))
+                            ? st.calSelectedDate
+                            : app.gtd.getTodayIso();
+                        if (inp) inp.value = '';
+                        app.gtd.createNote({
+                            text: txt,
+                            triad: st.quickTriad || 'importante',
+                            gtdStatus: 'proxima',
+                            dueDate: targetDate,
+                            twoMin: st.quickTwoMin
+                        });
+                        this.showNotification(`Tarefa agendada para ${targetDate.split('-').reverse().join('/')}!`, 'success', 1500);
+                        this.gtdRefresh(false);
+                        setTimeout(() => {
+                            const nextInp = document.getElementById('gtd-cal-day-input');
+                            if (nextInp) {
+                                nextInp.value = '';
+                                nextInp.focus();
+                            }
+                        }, 40);
                     },
 
                     gtdToggleHelp() {
@@ -62494,22 +63980,38 @@ Object.assign(app.ui, {
                     gtdSubmitQuickCapture() {
                         const inp = document.getElementById('gtd-capture-input');
                         const txt = inp ? inp.value.trim() : '';
+                        try { localStorage.removeItem('draft_ux_gtd-capture-input'); } catch (e) {}
                         if (!txt) {
-                            if (inp) inp.focus();
+                            if (inp) {
+                                inp.value = '';
+                                inp.focus();
+                            }
                             return this.showNotification('Digite o texto da demanda antes de capturar.', 'warning', 1800);
                         }
+                        if (inp) inp.value = '';
                         const st = this._initGtdUiState();
+                        const targetStage = st.quickStage || 'inbox';
                         app.gtd.createNote({
                             text: txt,
                             triad: st.quickTriad,
-                            gtdStatus: st.quickStage || 'inbox',
+                            gtdStatus: targetStage,
                             twoMin: st.quickTwoMin
                         });
+                        if (targetStage === 'inbox') {
+                            if (st.viewTab === 'revisao') st.viewTab = 'gtd';
+                            if (st.search && !txt.toLowerCase().includes(String(st.search).toLowerCase())) st.search = '';
+                            if (st.filterTwoMin && !st.quickTwoMin) st.filterTwoMin = false;
+                            if (st.filterTriad && st.filterTriad !== st.quickTriad) st.filterTriad = '';
+                        }
                         this.showNotification('Capturado com sucesso!', 'success', 1500);
                         this.gtdRefresh(false);
                         setTimeout(() => {
+                            try { localStorage.removeItem('draft_ux_gtd-capture-input'); } catch (e) {}
                             const nextInp = document.getElementById('gtd-capture-input');
-                            if (nextInp) nextInp.focus();
+                            if (nextInp) {
+                                nextInp.value = '';
+                                nextInp.focus();
+                            }
                         }, 40);
                     },
 
@@ -71725,6 +73227,9 @@ app.duolingo = {
 
 
         document.addEventListener('DOMContentLoaded', () => { 
+            if (app.spellchecker && typeof app.spellchecker.bindGlobalListeners === 'function') {
+                app.spellchecker.bindGlobalListeners();
+            }
 
             // Sistema Global de Proteção contra Erros (Ativa a tela visual)
             window.addEventListener('error', function(e) {
