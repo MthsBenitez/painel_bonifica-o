@@ -38452,6 +38452,7 @@ storage: {
                 },
 
                 analiseSortCol: 'media', analiseSortDir: 'desc', analiseFiltroRelatorio: '',
+                analiseIncluirDesligados: true, // Controla inclusão/exclusão de desligados (Base RH) na Apresentação de Resultados
                 isFetchingAnaliseData: false, // Trava do banco de dados
                 evolutivoFiltroMes: [], // Variável para o filtro exclusivo do gráfico de evolução
 
@@ -38549,6 +38550,12 @@ storage: {
                 setEvolutivoModo(modo) {
                     this.evolutivoModo = modo;
                     this.evolutivoModoManual = true; // Usuário escolheu deliberadamente alternar a visualização
+                    app.admin.gerarInteligenciaCSV();
+                    this._refreshComMemoriaDeScroll();
+                },
+
+                setIncluirDesligadosFiltro(incluir) {
+                    this.analiseIncluirDesligados = (incluir !== false);
                     app.admin.gerarInteligenciaCSV();
                     this._refreshComMemoriaDeScroll();
                 },
@@ -41719,6 +41726,7 @@ storage: {
                     if (Array.isArray(this.analiseFiltroQuadrante) && this.analiseFiltroQuadrante.length > 0) { this.analiseFiltroQuadrante = []; resetouFiltro = true; }
                     if (Array.isArray(this.analiseFiltroAssunto) && this.analiseFiltroAssunto.length > 0) { this.analiseFiltroAssunto = []; resetouFiltro = true; }
                     if (this.analiseFiltroMonitor) { this.analiseFiltroMonitor = ''; resetouFiltro = true; }
+                    if (this.analiseIncluirDesligados === false) { this.analiseIncluirDesligados = true; resetouFiltro = true; }
                     if (Array.isArray(this.evolutivoFiltroMes) && this.evolutivoFiltroMes.length > 0) { this.evolutivoFiltroMes = []; resetouFiltro = true; }
 
                     // Reseta também os filtros internos da fila de Q&T para carregar a base 100% limpa
@@ -42604,6 +42612,7 @@ storage: {
                     this.analiseFiltroAssunto = [];
                     this.analiseFiltroCargo = '';
                     this.analiseFiltroMonitor = '';
+                    this.analiseIncluirDesligados = true;
                     if (this.analiseEditMode) {
                         this.analiseEditMode = false;
                         const header = document.querySelector('header');
@@ -43569,16 +43578,28 @@ storage: {
                         return;
                     }
 
-                    // --- DETECTOR SUTIL DE OPERADORES INATIVOS / DESLIGADOS (SEM VÍNCULO NA BASE DE RH) ---
-                    const rhBaseCarregada = !!(app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0);
+                    // --- DETECTOR CORPORATIVO DE OPERADORES INATIVOS / DESLIGADOS (BASE DE RH) ---
+                    const deslStats = (data && data.desligadosStats) ? data.desligadosStats : null;
+                    const rhBaseCarregada = deslStats
+                        ? !!deslStats.rhBaseCarregada
+                        : !!(
+                            (app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0) ||
+                            (data && data.rhSnapshot && Object.keys(data.rhSnapshot).length > 0)
+                        );
                     const isOpInativoRH = (nomeOp) => {
                         if (!rhBaseCarregada) return false;
                         const d = app.utils.getTempoCasaDoOperador(nomeOp);
-                        return d === null || d === undefined || isNaN(Number(d));
+                        if (d !== null && d !== undefined && !isNaN(Number(d))) return false;
+                        if (data && data.rhSnapshot) {
+                            const kNorm = app.utils.fixEncoding(String(nomeOp || '')).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
+                            const dSnap = data.rhSnapshot[nomeOp] !== undefined ? data.rhSnapshot[nomeOp] : data.rhSnapshot[kNorm];
+                            if (dSnap !== undefined && dSnap !== null && !isNaN(Number(dSnap))) return false;
+                        }
+                        return true;
                     };
-                    let qtdOpsInativosHist = 0;
-                    let qtdLigsInativosHist = 0;
-                    if (rhBaseCarregada && data && data.rankOperadores) {
+                    let qtdOpsInativosHist = deslStats ? Number(deslStats.qtdOps || 0) : 0;
+                    let qtdLigsInativosHist = deslStats ? Number(deslStats.qtdLigs || 0) : 0;
+                    if (!deslStats && rhBaseCarregada && data && data.rankOperadores) {
                         data.rankOperadores.forEach(op => {
                             if (isOpInativoRH(op.nome)) {
                                 qtdOpsInativosHist++;
@@ -43586,13 +43607,26 @@ storage: {
                             }
                         });
                     }
+                    const incluindoDesligados = (app.ui.analiseIncluirDesligados !== false) || !rhBaseCarregada;
                     const renderAlertaSutilInativos = (contextoCurto) => {
                         if (!rhBaseCarregada || qtdOpsInativosHist === 0) return '';
+                        if (!incluindoDesligados) {
+                            return `
+                                <div class="hideable-box -mt-7 mb-5 flex justify-center">
+                                    <div class="inline-flex flex-wrap items-center justify-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900 dark:bg-slate-800 text-white border border-slate-700 text-[11px] shadow-xs">
+                                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                                        <span>Recorte ativo (${contextoCurto}): <strong>${qtdOpsInativosHist}</strong> desligado(s) (${qtdLigsInativosHist} ligs.) ocultado(s).</span>
+                                        <button type="button" onclick="app.ui.setIncluirDesligadosFiltro(true)" class="px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-white font-bold transition-colors cursor-pointer">Incluir desligados</button>
+                                    </div>
+                                </div>
+                            `;
+                        }
                         return `
                             <div class="hideable-box -mt-7 mb-5 flex justify-center">
-                                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 text-[11px] text-slate-500 dark:text-slate-400">
+                                <div class="inline-flex flex-wrap items-center justify-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
                                     <i class="fa-solid fa-user-clock text-slate-400 text-[10px]"></i>
-                                    <span>Nota histórica (${contextoCurto}): contabiliza <strong>${qtdOpsInativosHist}</strong> operador(es) sem vínculo ativo na Base de RH (inativos/desligados &bull; ${qtdLigsInativosHist} ligs.), preservados para fidelidade histórica.</span>
+                                    <span>Base histórica (${contextoCurto}): inclui <strong>${qtdOpsInativosHist}</strong> desligado(s) (${qtdLigsInativosHist} ligs.).</span>
+                                    <button type="button" onclick="app.ui.setIncluirDesligadosFiltro(false)" class="px-2 py-0.5 rounded-md bg-slate-200/80 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 font-bold transition-colors cursor-pointer">Somente ativos</button>
                                 </div>
                             </div>
                         `;
@@ -43622,9 +43656,9 @@ storage: {
                                 ${!this.analiseEditMode ? btnHideCode : ''}
                                 <div class="flex justify-between items-center mb-4">
                                     <h3 class="text-xs font-black uppercase text-slate-500 tracking-widest flex items-center gap-2"><i class="fa-solid fa-filter text-blue-500"></i> Controles e Filtros</h3>
-                                    <div class="flex gap-2">
-                                        ${(app.ui.analiseFiltroQuadrante && app.ui.analiseFiltroQuadrante.length > 0) || (app.ui.analiseFiltroMes && app.ui.analiseFiltroMes.length > 0) || (app.ui.analiseFiltroCiclo && app.ui.analiseFiltroCiclo.length > 0) || (app.ui.analiseFiltroMaturidade && app.ui.analiseFiltroMaturidade.length > 0) || (app.ui.analiseFiltroRelatorio && app.ui.analiseFiltroRelatorio.length > 0) || app.ui.analiseFiltroCargo ? `
-                                        <button onclick="app.ui.analiseFiltroCargo=''; app.ui.analiseFiltroRelatorio=[]; app.ui.analiseFiltroMes=[]; app.ui.analiseFiltroCiclo=[]; app.ui.analiseFiltroMaturidade=[]; app.ui.analiseFiltroQuadrante=[]; app.ui.analiseFiltroAssunto=[]; app.admin.gerarInteligenciaCSV(); app.ui._refreshComMemoriaDeScroll()" class="bg-blue-50 text-blue-600 hover:bg-blue-100 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm"><i class="fa-solid fa-rotate-left mr-1"></i> Limpar Filtros</button>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        ${(app.ui.analiseFiltroQuadrante && app.ui.analiseFiltroQuadrante.length > 0) || (app.ui.analiseFiltroMes && app.ui.analiseFiltroMes.length > 0) || (app.ui.analiseFiltroCiclo && app.ui.analiseFiltroCiclo.length > 0) || (app.ui.analiseFiltroMaturidade && app.ui.analiseFiltroMaturidade.length > 0) || (app.ui.analiseFiltroRelatorio && app.ui.analiseFiltroRelatorio.length > 0) || app.ui.analiseFiltroCargo || app.ui.analiseIncluirDesligados === false ? `
+                                        <button onclick="app.ui.analiseFiltroCargo=''; app.ui.analiseFiltroRelatorio=[]; app.ui.analiseFiltroMes=[]; app.ui.analiseFiltroCiclo=[]; app.ui.analiseFiltroMaturidade=[]; app.ui.analiseFiltroQuadrante=[]; app.ui.analiseFiltroAssunto=[]; app.ui.analiseIncluirDesligados=true; app.admin.gerarInteligenciaCSV(); app.ui._refreshComMemoriaDeScroll()" class="bg-blue-50 text-blue-600 hover:bg-blue-100 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm"><i class="fa-solid fa-rotate-left mr-1"></i> Limpar Filtros</button>
                                         ` : ''}
                                         <button onclick="app.ui.openGerenciarBasesModal()" class="bg-slate-100 text-slate-700 hover:bg-slate-200 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm ${this.analiseEditMode ? 'hidden' : ''}"><i class="fa-solid fa-database mr-1"></i> Gerenciar Bases</button>
                                         <button type="button" onclick="app.ui.solicitarTrocarApresentacao()" class="bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm cursor-pointer ${(this.analiseEditMode || app.isGuest) ? 'hidden' : ''}"><i class="fa-solid fa-repeat mr-1"></i> Trocar de Apresentação</button>
@@ -43709,6 +43743,23 @@ storage: {
                                             }).join('')}
                                         </div>
                                     </div>` : ''}
+
+                                    <div class="xl:col-span-6 pt-3 border-t border-slate-200/70 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+                                        <div class="flex flex-wrap items-center gap-2.5">
+                                            <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Desligados (Base RH):</span>
+                                            ${rhBaseCarregada ? `
+                                                <div class="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700">
+                                                    <button type="button" onclick="app.ui.setIncluirDesligadosFiltro(true)" class="px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${incluindoDesligados ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}">Incluir desligados${qtdOpsInativosHist > 0 ? ` (${qtdOpsInativosHist})` : ''}</button>
+                                                    <button type="button" onclick="app.ui.setIncluirDesligadosFiltro(false)" class="px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${!incluindoDesligados ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}">Somente ativos</button>
+                                                </div>
+                                            ` : `
+                                                <span class="px-2.5 py-1 rounded-lg bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-400">Importe a Base de RH para habilitar o filtro de desligados</span>
+                                            `}
+                                        </div>
+                                        ${rhBaseCarregada && qtdOpsInativosHist > 0 ? `
+                                            <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">${incluindoDesligados ? `${qtdOpsInativosHist} desligado(s) incluído(s) (${qtdLigsInativosHist} ligs.)` : `${qtdOpsInativosHist} desligado(s) filtrado(s) fora`}</span>
+                                        ` : ''}
+                                    </div>
                                 </div>
                             </div>
                         </div>`;
@@ -43935,17 +43986,22 @@ storage: {
                                     <div class="lg:col-span-1 flex flex-col gap-6">
                                         <!-- Destaques Positivos -->
                                         <div class="bg-emerald-50 dark:bg-emerald-900/10 p-5 rounded-2xl border border-emerald-100 dark:border-emerald-800/30 flex-1 shadow-inner">
-                                            <h4 class="text-[10px] font-black uppercase text-emerald-600 dark:text-emerald-400 tracking-widest mb-4 flex items-center gap-2"><i class="fa-solid fa-arrow-trend-up"></i> Top 5 Evoluções</h4>
+                                            <h4 class="text-[10px] font-black uppercase text-emerald-600 dark:text-emerald-400 tracking-widest mb-4 flex items-center gap-2"><i class="fa-solid fa-arrow-trend-up"></i> Top 5 Evoluções <span class="text-[9px] font-semibold text-emerald-600/75 dark:text-emerald-400/75 normal-case">(nota final &gt; 80)</span></h4>
                                             <div class="space-y-2.5">
-                                                ${data.evolutivoPioresIniciais && data.evolutivoPioresIniciais.length > 0 ? data.evolutivoPioresIniciais.map((op, idx) => `
-                                                    <div onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}')" class="flex flex-col bg-white dark:bg-slate-800 p-2.5 rounded-xl shadow-sm border border-emerald-100 dark:border-emerald-800/50 cursor-pointer hover:border-emerald-400 hover:-translate-y-0.5 transition-all group">
-                                                        <div class="flex justify-between items-center mb-1">
-                                                            <span class="text-xs font-bold text-slate-700 dark:text-slate-300 truncate pr-2 group-hover:text-emerald-600 transition-colors"><span class="text-slate-400 mr-1">${idx+1}.</span>${op.nome}${isOpInativoRH(op.nome) ? '<span class="ml-1.5 text-[9px] font-normal px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-400" title="Operador sem vínculo ativo na Base de RH (inativo/desligado)">s/ RH</span>' : ''}</span>
-                                                            <span class="text-[11px] font-black text-emerald-600 bg-emerald-100 dark:bg-emerald-900/40 px-2 py-1 rounded-lg shrink-0 border border-emerald-200 dark:border-emerald-800">+${(op.inicio > 0 ? (op.diff / op.inicio) * 100 : 0).toFixed(1)}%</span>
+                                                ${(() => {
+                                                    const evolValidas = (Array.isArray(data.evolutivoPioresIniciais) ? data.evolutivoPioresIniciais : [])
+                                                        .filter(op => op && Number(op.diff) > 0 && Number(op.fim) > 80)
+                                                        .slice(0, 5);
+                                                    return evolValidas.length > 0 ? evolValidas.map((op, idx) => `
+                                                        <div onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}')" class="flex flex-col bg-white dark:bg-slate-800 p-2.5 rounded-xl shadow-sm border border-emerald-100 dark:border-emerald-800/50 cursor-pointer hover:border-emerald-400 hover:-translate-y-0.5 transition-all group">
+                                                            <div class="flex justify-between items-center mb-1">
+                                                                <span class="text-xs font-bold text-slate-700 dark:text-slate-300 truncate pr-2 group-hover:text-emerald-600 transition-colors"><span class="text-slate-400 mr-1">${idx+1}.</span>${op.nome}${isOpInativoRH(op.nome) ? '<span class="ml-1.5 text-[9px] font-normal px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-400" title="Operador sem vínculo ativo na Base de RH (inativo/desligado)">s/ RH</span>' : ''}</span>
+                                                                <span class="text-[11px] font-black text-emerald-600 bg-emerald-100 dark:bg-emerald-900/40 px-2 py-1 rounded-lg shrink-0 border border-emerald-200 dark:border-emerald-800 tabular-nums">+${Number(op.diff || 0).toFixed(1)} pts</span>
+                                                            </div>
+                                                            <div class="text-[9px] text-slate-500 font-medium">Subiu de <strong class="text-slate-700 dark:text-slate-300">${Number(op.inicio || 0).toFixed(1)}</strong> para <strong class="text-emerald-600">${Number(op.fim || 0).toFixed(1)}</strong></div>
                                                         </div>
-                                                        <div class="text-[9px] text-slate-500 font-medium">Subiu de <strong class="text-slate-700 dark:text-slate-300">${op.inicio.toFixed(1)}</strong> para <strong class="text-emerald-600">${op.fim.toFixed(1)}</strong></div>
-                                                    </div>
-                                                `).join('') : '<div class="text-xs text-slate-500 italic p-2">Sem evoluções registradas.</div>'}
+                                                    `).join('') : '<div class="text-xs text-slate-500 italic p-2">Sem evoluções acima de 80 registradas.</div>';
+                                                })()}
                                             </div>
                                         </div>
                                         <!-- Destaques Negativos -->
@@ -43956,9 +44012,9 @@ storage: {
                                                     <div onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}')" class="flex flex-col bg-white dark:bg-slate-800 p-2.5 rounded-xl shadow-sm border border-red-100 dark:border-red-800/50 cursor-pointer hover:border-red-400 hover:-translate-y-0.5 transition-all group">
                                                         <div class="flex justify-between items-center mb-1">
                                                             <span class="text-xs font-bold text-slate-700 dark:text-slate-300 truncate pr-2 group-hover:text-red-600 transition-colors"><span class="text-slate-400 mr-1">${idx+1}.</span>${op.nome}${isOpInativoRH(op.nome) ? '<span class="ml-1.5 text-[9px] font-normal px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-400" title="Operador sem vínculo ativo na Base de RH (inativo/desligado)">s/ RH</span>' : ''}</span>
-                                                            <span class="text-[11px] font-black text-red-600 bg-red-100 dark:bg-red-900/40 px-2 py-1 rounded-lg shrink-0 border border-red-200 dark:border-red-800">${(op.inicio > 0 ? (op.diff / op.inicio) * 100 : 0).toFixed(1)}%</span>
+                                                            <span class="text-[11px] font-black text-red-600 bg-red-100 dark:bg-red-900/40 px-2 py-1 rounded-lg shrink-0 border border-red-200 dark:border-red-800 tabular-nums">${Number(op.diff || 0).toFixed(1)} pts</span>
                                                         </div>
-                                                        <div class="text-[9px] text-slate-500 font-medium">Caiu de <strong class="text-slate-700 dark:text-slate-300">${op.inicio.toFixed(1)}</strong> para <strong class="text-red-600">${op.fim.toFixed(1)}</strong></div>
+                                                        <div class="text-[9px] text-slate-500 font-medium">Caiu de <strong class="text-slate-700 dark:text-slate-300">${Number(op.inicio || 0).toFixed(1)}</strong> para <strong class="text-red-600">${Number(op.fim || 0).toFixed(1)}</strong></div>
                                                     </div>
                                                 `).join('') : '<div class="text-xs text-slate-500 italic p-2">Sem quedas registradas.</div>'}
                                             </div>
@@ -54567,6 +54623,31 @@ storage: {
                         assuntosDistribuicao: {} // <--- CORREÇÃO: A "estante" mestra que estava faltando para as caixinhas!
                     };
 
+                    // Controle corporativo de desligados (operadores sem vínculo ativo na Base de RH / snapshot)
+                    const rhLocalLoaded = !!(app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0);
+                    const rhSnapObj = (!rhLocalLoaded && oldRhSnapshot && typeof oldRhSnapshot === 'object' && Object.keys(oldRhSnapshot).length > 0) ? oldRhSnapshot : null;
+                    const rhBaseDisponivel = rhLocalLoaded || Boolean(rhSnapObj);
+                    const incluirDesligados = (app.ui.analiseIncluirDesligados !== false) || !rhBaseDisponivel;
+                    const normRhOpKey = (s) => app.utils.fixEncoding(String(s || '')).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
+                    const ativoOpCache = Object.create(null);
+                    const isOpAtivoRH = (opNome) => {
+                        if (!rhBaseDisponivel) return true;
+                        if (ativoOpCache[opNome] !== undefined) return ativoOpCache[opNome];
+                        let ativo = false;
+                        if (rhLocalLoaded) {
+                            const d = app.utils.getTempoCasaDoOperador(opNome);
+                            ativo = d !== null && d !== undefined && !isNaN(Number(d));
+                        } else if (rhSnapObj) {
+                            const kNorm = normRhOpKey(opNome);
+                            const dSnap = rhSnapObj[opNome] !== undefined ? rhSnapObj[opNome] : rhSnapObj[kNorm];
+                            ativo = dSnap !== undefined && dSnap !== null && !isNaN(Number(dSnap));
+                        }
+                        ativoOpCache[opNome] = ativo;
+                        return ativo;
+                    };
+                    const inativosOpsSet = new Set();
+                    let inativosLigsCount = 0;
+
                     // PRÉ-CÁLCULO DE QUADRANTE POR OPERADOR (quando o filtro de Quadrante de Média de Nota estiver ativo)
                     const filtrosQuadrante = Array.isArray(app.ui.analiseFiltroQuadrante) ? app.ui.analiseFiltroQuadrante.filter(Boolean) : [];
                     let opsPermitidosQuadrante = null;
@@ -54584,6 +54665,7 @@ storage: {
                             rows.forEach(row => {
                                 const opNome = app.utils.fixEncoding(String(row[colNome] || 'Não Identificado')).trim();
                                 if (opNome.toUpperCase().includes('TOTAL') || opNome === 'Não Identificado') return;
+                                if (!incluirDesligados && !isOpAtivoRH(opNome)) return;
                                 const dtMeta = getParsedDateMeta(row[colDataAudit]);
                                 const mesRef = dtMeta ? dtMeta.mesRef : null;
                                 const weekStr = dtMeta ? dtMeta.weekStr : null;
@@ -54663,6 +54745,24 @@ storage: {
                                 nota = parseFloat(row[colNota].toString().replace(',', '.'));
                             }
 
+                            let weekStr = dtMeta ? dtMeta.weekStr : null;
+                            let nivelMatStr = filtrosMaturidade.length > 0 ? getNivelMaturidadeOp(opNomeDetalhe, matConfigFallback) : "Não Mapeado";
+                            let assuntoBruto = String(row['ASSUNTO'] || row['assunto'] || '').trim();
+                            const opAtivoRH = isOpAtivoRH(opNomeDetalhe);
+                            const passaFiltrosBasicos =
+                                !(filtrosMes.length > 0 && filtrosMes[0] !== "" && !filtrosMes.includes(mesRef)) &&
+                                !(filtrosCiclo.length > 0 && weekStr && !filtrosCiclo.includes(weekStr)) &&
+                                !(filtrosMaturidade.length > 0 && !filtrosMaturidade.includes(nivelMatStr)) &&
+                                !(cargoFiltro && row['CARGO_AVALIADOR'] && row['CARGO_AVALIADOR'] !== cargoFiltro) &&
+                                !(filtrosAssunto.length > 0 && assuntoBruto && !filtrosAssunto.includes(assuntoBruto)) &&
+                                !(monitorFiltro && monitor !== monitorFiltro);
+
+                            if (!opAtivoRH && passaFiltrosBasicos) {
+                                inativosOpsSet.add(op);
+                                inativosLigsCount++;
+                            }
+                            if (!incluirDesligados && !opAtivoRH) return;
+
                             // ITEM 4: DADOS EVOLUTIVOS (GRAVA ANTES DE APLICAR O FILTRO GERAL DA PÁGINA)
                             if (typeof nota === 'number' && !isNaN(nota) && mesRef) {
                                 if (!data.mesesEvolutivo[mesRef]) data.mesesEvolutivo[mesRef] = { soma: 0, count: 0, totalLinhas: 0, totalNotas100: 0, falhasNormais: 0, falhasCriticas: 0, fbAplicado: 0, fbNaoAplicado: 0, fbMonitorado: 0, notas: {} };
@@ -54682,15 +54782,7 @@ storage: {
                             }
 
                             // AGORA APLICA O FILTRO GERAL (Apenas a visão de tabela respeita isso)
-                            let weekStr = dtMeta ? dtMeta.weekStr : null;
-                            let nivelMatStr = filtrosMaturidade.length > 0 ? getNivelMaturidadeOp(opNomeDetalhe, matConfigFallback) : "Não Mapeado";
-                            let assuntoBruto = String(row['ASSUNTO'] || row['assunto'] || '').trim();
-
-                            if (filtrosMes.length > 0 && filtrosMes[0] !== "" && !filtrosMes.includes(mesRef)) return;
-                            if (filtrosCiclo.length > 0 && weekStr && !filtrosCiclo.includes(weekStr)) return;
-                            if (filtrosMaturidade.length > 0 && !filtrosMaturidade.includes(nivelMatStr)) return;
-                            if (cargoFiltro && row['CARGO_AVALIADOR'] && row['CARGO_AVALIADOR'] !== cargoFiltro) return; // TRAVA DE SEGURANÇA
-                            if (filtrosAssunto.length > 0 && assuntoBruto && !filtrosAssunto.includes(assuntoBruto)) return;
+                            if (!passaFiltrosBasicos) return;
                             if (opsPermitidosQuadrante && !opsPermitidosQuadrante.has(opNomeDetalhe)) return;
 
                             // Evolução por Ciclo/Semana (S23 a S44) dentro do recorte filtrado
@@ -54856,7 +54948,7 @@ storage: {
                         });
                     }
 
-                    data.evolutivoPioresIniciais = [...opsComparacao].filter(o => o.diff > 0).sort((a,b) => b.diff - a.diff).slice(0, 5);
+                    data.evolutivoPioresIniciais = [...opsComparacao].filter(o => o.diff > 0 && Number(o.fim) > 80).sort((a,b) => b.diff - a.diff).slice(0, 5);
                     data.evolutivoQuedas = [...opsComparacao].filter(o => o.diff < 0).sort((a,b) => a.diff - b.diff).slice(0, 5);
 
                     // Escolha inteligente da série principal do gráfico evolutivo (#chart-analise-evolutivo)
@@ -54941,6 +55033,13 @@ storage: {
                             else data.quadrantesEvolutivo[mes].q4++; 
                         });
                     });
+
+                    data.desligadosStats = {
+                        rhBaseCarregada: rhBaseDisponivel,
+                        qtdOps: inativosOpsSet.size,
+                        qtdLigs: inativosLigsCount,
+                        incluindo: incluirDesligados
+                    };
 
                     app.analiseCSVDinamicoData.consolidado = data;
 
