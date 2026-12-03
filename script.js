@@ -1213,6 +1213,10 @@ storage: {
                             app.allMonitorias = {};
                             app.monitoriasData = { ranking: [] };
                         }
+                        app._monitoriasLoadedFromCloud = true;
+                        if (typeof localforage !== 'undefined') {
+                            localforage.setItem('soft_all_monitorias_hd', app.allMonitorias || {}).catch(() => {});
+                        }
                     }
                     if (has('anatel')) {
                         const rawAnatel = data.anatel || (() => {
@@ -1296,6 +1300,7 @@ storage: {
                         'pesquisas_anatel': ['anatel'],
                         'meu_painel': ['monitorias', 'visaoGeralData', 'atas', 'actions', 'users'],
                         'ranking_monitorias': ['monitorias', 'visaoGeralData'],
+                        'import_monitorias': ['monitorias', 'visaoGeralData', 'users'],
                         'cadastros': ['monitorias', 'atas', 'actions', 'users'],
                         'dashboard_adm': ['visaoGeralData', 'monitorias', 'anatel', 'atas', 'actions'],
                         'analitico_visao_geral': ['visaoGeralData', 'monitorias'],
@@ -1380,6 +1385,18 @@ storage: {
                         localforage.getItem('soft_diario_bordo_hd').then(cachedDb => {
                             if (cachedDb && typeof cachedDb === 'object') {
                                 app.diarioBordoList = { ...cachedDb, ...(app.diarioBordoList || {}) };
+                            }
+                        }).catch(() => {});
+                        localforage.getItem('soft_all_monitorias_hd').then(cachedMon => {
+                            if (cachedMon && typeof cachedMon === 'object' && !app._monitoriasLoadedFromCloud) {
+                                const hasCurrentCloudData = app.allMonitorias && Object.keys(app.allMonitorias).some(mKey => {
+                                    const mObj = app.allMonitorias[mKey];
+                                    return mObj && ((Array.isArray(mObj.ranking) && mObj.ranking.length > 0) || (mObj.detalhes && Array.isArray(mObj.detalhes.linhas) && mObj.detalhes.linhas.length > 0));
+                                });
+                                if (!hasCurrentCloudData) {
+                                    app.allMonitorias = { ...cachedMon, ...(app.allMonitorias || {}) };
+                                    app.monitoriasData = app.allMonitorias[app.currentMonth] || { ranking: [] };
+                                }
                             }
                         }).catch(() => {});
                     }
@@ -1505,7 +1522,7 @@ storage: {
                         if ((app.currentUser || app.isAdmin) && document.getElementById('view-app').classList.contains('hidden') === false) {
                             app.ui.renderNav();
                             app.notifications.updateBadge();
-                            const abasSegurasParaAutoRefresh = ['dashboard_adm', 'meu_painel', 'ranking_monitorias', 'impressoes', 'gestao_impressoes'];
+                            const abasSegurasParaAutoRefresh = ['dashboard_adm', 'meu_painel', 'ranking_monitorias', 'import_monitorias', 'impressoes', 'gestao_impressoes'];
                             if (app._phase1Loaded && abasSegurasParaAutoRefresh.includes(app.currentTab)) {
                                 if (this._firebaseRefreshTimer) clearTimeout(this._firebaseRefreshTimer);
                                 this._firebaseRefreshTimer = setTimeout(() => {
@@ -2283,6 +2300,71 @@ storage: {
                     if (typeof callback === 'function') callback();
                     return Promise.resolve(app.atasList || {});
                 },
+                async ensureMonitoriasLoaded(callback) {
+                    if (app._monitoriasLoadedFromCloud) {
+                        if (typeof callback === 'function') callback();
+                        return app.allMonitorias || {};
+                    }
+                    if (typeof localforage !== 'undefined') {
+                        try {
+                            const cachedMon = await localforage.getItem('soft_all_monitorias_hd');
+                            if (cachedMon && typeof cachedMon === 'object') {
+                                const hasLocalData = app.allMonitorias && Object.keys(app.allMonitorias).some(k => {
+                                    const obj = app.allMonitorias[k];
+                                    return obj && ((Array.isArray(obj.ranking) && obj.ranking.length > 0) || (obj.detalhes && Array.isArray(obj.detalhes.linhas) && obj.detalhes.linhas.length > 0));
+                                });
+                                if (!hasLocalData) {
+                                    app.allMonitorias = { ...cachedMon, ...(app.allMonitorias || {}) };
+                                    app.monitoriasData = app.allMonitorias[app.currentMonth] || { ranking: [] };
+                                }
+                            }
+                        } catch (e) {}
+                    }
+                    if (typeof firebase !== 'undefined' && firebase.database) {
+                        if (this._monitoriasLoadingPromise) {
+                            return this._monitoriasLoadingPromise.then(() => {
+                                if (typeof callback === 'function') callback();
+                                return app.allMonitorias || {};
+                            });
+                        }
+                        this._monitoriasLoadingPromise = this._fetchFirebaseNodeFast('sistema_bonificacao/monitorias', 500, 30000).then(res => {
+                            if (res && res.ok) {
+                                const val = res.val;
+                                if (val && typeof val === 'object') {
+                                    let normalized = val;
+                                    if (normalized.ranking || normalized.detalhes) {
+                                        normalized = { [app.currentMonth]: { ...normalized } };
+                                    }
+                                    app.allMonitorias = normalized;
+                                } else {
+                                    app.allMonitorias = app.allMonitorias || {};
+                                }
+                                app.monitoriasData = app.allMonitorias[app.currentMonth] || { ranking: [] };
+                                app._monitoriasLoadedFromCloud = true;
+                                app._monitoriasLoadAttempted = true;
+                                if (typeof localforage !== 'undefined') {
+                                    localforage.setItem('soft_all_monitorias_hd', app.allMonitorias || {}).catch(() => {});
+                                }
+                            } else {
+                                app._monitoriasLoadAttempted = true;
+                            }
+                            this._monitoriasLoadingPromise = null;
+                            if (typeof callback === 'function') callback();
+                            return app.allMonitorias || {};
+                        }).catch(err => {
+                            console.warn("Falha ao carregar monitorias sob demanda:", err);
+                            app._monitoriasLoadAttempted = true;
+                            this._monitoriasLoadingPromise = null;
+                            if (typeof callback === 'function') callback();
+                            return app.allMonitorias || {};
+                        });
+                        return this._monitoriasLoadingPromise;
+                    }
+                    app._monitoriasLoadedFromCloud = true;
+                    app._monitoriasLoadAttempted = true;
+                    if (typeof callback === 'function') callback();
+                    return Promise.resolve(app.allMonitorias || {});
+                },
                 saveSoftlingoModulos() {
                     try { localStorage.setItem('softlingo_modulos_backup', JSON.stringify(app.softlingoModulos || {})); } catch (e) {}
                     return this._writeFirebaseNodeFast('sistema_bonificacao/softlingo/modulos', app.softlingoModulos || {}, 'PUT');
@@ -2474,6 +2556,9 @@ storage: {
                 saveMonitorias() {
                     this.invalidateCoreCache();
                     app.allMonitorias[app.currentMonth] = app.monitoriasData;
+                    if (typeof localforage !== 'undefined') {
+                        localforage.setItem('soft_all_monitorias_hd', app.allMonitorias || {}).catch(() => {});
+                    }
                     return this._writeFirebaseNodeFast('sistema_bonificacao/monitorias', app.allMonitorias || {}, 'PUT');
                 },
                 _normalizeAnatelStore(rawAllAnatel) {
@@ -3322,6 +3407,287 @@ storage: {
 
                     storeIdx.results[rawQuery] = found || null;
                     return storeIdx.results[rawQuery];
+                },
+
+                normalizarLocalTrabalho(val) {
+                    const norm = app.utils.fixEncoding(String(val || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+                    if (!norm) return null;
+                    if (norm.includes('HOME') || norm === 'HO' || norm.includes('REMOT') || norm.includes('TELETRAB')) return 'Home Office';
+                    if (norm.includes('PRESENC') || norm === 'SITE' || norm.includes('ESCRITORIO') || norm.includes('SEDE') || norm === 'PRES') return 'Presencial';
+                    return null;
+                },
+
+                getLocalTrabalhoDoOperador(nomePesquisa, snapshotOverride) {
+                    const store = snapshotOverride || (app.analiseCSVDinamicoData?.consolidado?.localSnapshot);
+                    if (!store || typeof store !== 'object') return null;
+                    const storeKeys = Object.keys(store);
+                    if (storeKeys.length === 0) return null;
+
+                    if (!this._localStoreIdxCache) this._localStoreIdxCache = new WeakMap();
+                    let storeIdx = this._localStoreIdxCache.get(store);
+                    const matMapa = this.mapearMatriculasDaSessao();
+                    const storeMatSig = matMapa ? matMapa._sig : '';
+
+                    if (!storeIdx || storeIdx.keyCount !== storeKeys.length || storeIdx.matSig !== storeMatSig) {
+                        const normKeyMap = Object.create(null);
+                        const normNameMap = Object.create(null);
+                        const entries = [];
+                        const entryByMat = Object.create(null);
+                        const seenEntries = new Set();
+                        for (let i = 0; i < storeKeys.length; i++) {
+                            const k = storeKeys[i];
+                            const val = store[k];
+                            const normK = app.utils.fixEncoding(String(k || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+                            if (normKeyMap[normK] === undefined) normKeyMap[normK] = val;
+                            if (val && typeof val === 'object' && val.local) {
+                                if (seenEntries.has(val)) continue;
+                                seenEntries.add(val);
+                                const eMat = val.mat ? String(val.mat).trim().toUpperCase() : '';
+                                const normEntryNome = val.nome ? app.utils.fixEncoding(String(val.nome)).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim() : '';
+                                if (eMat) {
+                                    if (!entryByMat[eMat]) entryByMat[eMat] = val;
+                                    const eMatNoZero = eMat.replace(/^0+/, '');
+                                    if (eMatNoZero && !entryByMat[eMatNoZero]) entryByMat[eMatNoZero] = val;
+                                    const eMatPad = eMat.padStart(6, '0');
+                                    if (!entryByMat[eMatPad]) entryByMat[eMatPad] = val;
+                                }
+                                if (normEntryNome && normNameMap[normEntryNome] === undefined) {
+                                    normNameMap[normEntryNome] = val;
+                                }
+                                entries.push({ val, normEntryNome });
+                            }
+                        }
+                        storeIdx = { keyCount: storeKeys.length, matSig: storeMatSig, normKeyMap, normNameMap, entries, entryByMat, results: Object.create(null) };
+                        this._localStoreIdxCache.set(store, storeIdx);
+                    }
+
+                    const rawQuery = String(nomePesquisa || '');
+                    if (storeIdx.results[rawQuery] !== undefined) return storeIdx.results[rawQuery];
+
+                    const unwrap = (entry) => {
+                        if (!entry) return null;
+                        if (typeof entry === 'string') return this.normalizarLocalTrabalho(entry);
+                        if (typeof entry === 'object' && entry.local) return entry.local;
+                        return null;
+                    };
+
+                    const nomeStr = app.utils.fixEncoding(rawQuery).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
+                    let found = null;
+                    if (nomeStr && store[nomeStr] !== undefined) found = unwrap(store[nomeStr]);
+
+                    const mat = !found ? this.getMatriculaDoOperador(nomePesquisa) : null;
+                    if (!found && mat) {
+                        const matUp = String(mat).trim().toUpperCase();
+                        const matNoZero = matUp.replace(/^0+/, '');
+                        const matPad = matUp.padStart(6, '0');
+                        found = unwrap(store[matUp] || (matNoZero && store[matNoZero]) || store[matPad] || storeIdx.entryByMat[matUp] || (matNoZero && storeIdx.entryByMat[matNoZero]) || storeIdx.entryByMat[matPad]);
+                    }
+
+                    if (!found && nomeStr) {
+                        const normTarget = nomeStr.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+                        if (storeIdx.normKeyMap[normTarget] !== undefined) found = unwrap(storeIdx.normKeyMap[normTarget]);
+                        if (!found && storeIdx.normNameMap[normTarget] !== undefined) found = unwrap(storeIdx.normNameMap[normTarget]);
+                        if (!found) {
+                            const partesT = normTarget.split(/\s+/).filter(p => p.length > 2);
+                            if (partesT.length >= 2) {
+                                const firstP = partesT[0];
+                                const lastP = partesT[partesT.length - 1];
+                                for (let i = 0; i < storeIdx.entries.length; i++) {
+                                    const { val, normEntryNome } = storeIdx.entries[i];
+                                    if (normEntryNome && normEntryNome.includes(firstP) && normEntryNome.includes(lastP)) {
+                                        found = unwrap(val);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    storeIdx.results[rawQuery] = found || null;
+                    return storeIdx.results[rawQuery];
+                },
+
+                computeLocalTrabalhoStats(data, snapshotOverride) {
+                    const localSnap = snapshotOverride || (data && data.localSnapshot);
+                    if (!data || !localSnap || typeof localSnap !== 'object' || Object.keys(localSnap).length === 0) return null;
+
+                    const qc = (app.ui && typeof app.ui.getQuadCfg === 'function') ? app.ui.getQuadCfg() : { q1: 90, q2: 80, q3: 70 };
+                    const matCfg = (data && Array.isArray(data.matConfig) && data.matConfig.length > 0) ? data.matConfig : null;
+                    const tmaSnap = (data && data.tmaSnapshot) || (app.config && app.config.tmaData && Object.keys(app.config.tmaData).length > 0 ? app.config.tmaData : null);
+                    const rhSnap = (data && data.rhSnapshot) || null;
+
+                    const mkBucket = (label) => ({
+                        label,
+                        qtdOps: 0,
+                        totalAvals: 0,
+                        somaNotas: 0,
+                        notas100: 0,
+                        critAvalCount: 0,
+                        totalCriticos: 0,
+                        totalComuns: 0,
+                        fbAplic: 0,
+                        fbPend: 0,
+                        somaTma: 0,
+                        qtdTma: 0,
+                        somaDiasCasa: 0,
+                        qtdDiasCasa: 0,
+                        quadCounts: { Q1: 0, Q2: 0, Q3: 0, Q4: 0 },
+                        criticosMap: Object.create(null),
+                        comunsMap: Object.create(null),
+                        maturidadeCounts: Object.create(null),
+                        operadores: []
+                    });
+
+                    const buckets = {
+                        'Home Office': mkBucket('Home Office'),
+                        'Presencial': mkBucket('Presencial')
+                    };
+                    const naoMapeados = [];
+
+                    Object.values(data.operadores || {}).forEach(op => {
+                        if (!op || !op.nome) return;
+                        const mod = this.getLocalTrabalhoDoOperador(op.nome, localSnap);
+                        const notas = Array.isArray(op.notas) ? op.notas : [];
+                        const totalAvalsOp = notas.length;
+                        if (totalAvalsOp === 0) return;
+
+                        const somaOp = notas.reduce((acc, v) => acc + (Number(v) || 0), 0);
+                        const mediaOp = somaOp / totalAvalsOp;
+                        const matOp = this.getMatriculaDoOperador(op.nome) || '-';
+
+                        if (!mod || !buckets[mod]) {
+                            naoMapeados.push({ nome: op.nome, matricula: matOp, media: parseFloat(mediaOp.toFixed(1)), totalAvals: totalAvalsOp });
+                            return;
+                        }
+
+                        const b = buckets[mod];
+                        b.qtdOps++;
+                        b.totalAvals += totalAvalsOp;
+                        b.somaNotas += somaOp;
+                        b.notas100 += notas.filter(n => n === 100).length;
+
+                        const fbOp = op.feedbacks || {};
+                        b.fbAplic += Number(fbOp.aplicado || 0);
+                        b.fbPend += Number(fbOp.nao_aplicado || 0);
+
+                        const quadId = mediaOp >= qc.q1 ? 'Q1' : (mediaOp >= qc.q2 ? 'Q2' : (mediaOp >= qc.q3 ? 'Q3' : 'Q4'));
+                        b.quadCounts[quadId]++;
+
+                        let opCritCount = 0;
+                        let opComumCount = 0;
+                        (op.avaliacoes || []).forEach(av => {
+                            let avTeveCrit = false;
+                            (av.perguntas || []).forEach(p => {
+                                const aU = app.utils.fixEncoding(String(p.a || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+                                const isSim = aU === 'SIM' || aU === 'S' || aU.startsWith('SIM ');
+                                const isNao = aU === 'NAO' || aU === 'N' || aU.startsWith('NAO');
+                                if ((p.p === 100 || p.p === 0) && isSim) {
+                                    b.totalCriticos++;
+                                    opCritCount++;
+                                    avTeveCrit = true;
+                                    b.criticosMap[p.q] = (b.criticosMap[p.q] || 0) + 1;
+                                } else if (p.p !== 100 && p.p !== 0 && isNao) {
+                                    b.totalComuns++;
+                                    opComumCount++;
+                                    b.comunsMap[p.q] = (b.comunsMap[p.q] || 0) + 1;
+                                }
+                            });
+                            if (avTeveCrit) b.critAvalCount++;
+                        });
+
+                        let tmaSeg = null;
+                        if (tmaSnap && Object.keys(tmaSnap).length > 0) {
+                            const tmaObj = this.getTMADoOperador(op.nome, tmaSnap);
+                            if (tmaObj && tmaObj.tmaSegundos > 0) {
+                                tmaSeg = tmaObj.tmaSegundos;
+                                b.somaTma += tmaSeg;
+                                b.qtdTma++;
+                            }
+                        }
+
+                        let diasCasa = this.getTempoCasaDoOperador(op.nome);
+                        if ((diasCasa === null || diasCasa === undefined) && rhSnap) {
+                            const kNorm = app.utils.fixEncoding(String(op.nome || '')).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
+                            diasCasa = rhSnap[op.nome] !== undefined ? rhSnap[op.nome] : rhSnap[kNorm];
+                        }
+                        let faixaMat = null;
+                        if (diasCasa !== null && diasCasa !== undefined && !isNaN(Number(diasCasa))) {
+                            const dNum = Number(diasCasa);
+                            b.somaDiasCasa += dNum;
+                            b.qtdDiasCasa++;
+                            if (matCfg) {
+                                for (let mIdx = 0; mIdx < matCfg.length; mIdx++) {
+                                    if (dNum <= matCfg[mIdx].maxDias || mIdx === matCfg.length - 1) {
+                                        faixaMat = matCfg[mIdx].nome;
+                                        break;
+                                    }
+                                }
+                                if (faixaMat) b.maturidadeCounts[faixaMat] = (b.maturidadeCounts[faixaMat] || 0) + 1;
+                            }
+                        }
+
+                        b.operadores.push({
+                            nome: op.nome,
+                            matricula: matOp,
+                            local: mod,
+                            media: parseFloat(mediaOp.toFixed(1)),
+                            totalAvals: totalAvalsOp,
+                            conformidadePct: parseFloat(((notas.filter(n => n === 100).length / totalAvalsOp) * 100).toFixed(1)),
+                            criticos: opCritCount,
+                            comuns: opComumCount,
+                            quadId,
+                            tmaSegundos: tmaSeg,
+                            tmaFmt: tmaSeg ? this.formatSecondsToTMA(tmaSeg) : null,
+                            diasCasa: (diasCasa !== null && diasCasa !== undefined && !isNaN(Number(diasCasa))) ? Number(diasCasa) : null,
+                            maturidade: faixaMat
+                        });
+                    });
+
+                    const totalMapeadosOps = buckets['Home Office'].qtdOps + buckets['Presencial'].qtdOps;
+                    const finalize = (b) => {
+                        const mediaNota = b.totalAvals > 0 ? parseFloat((b.somaNotas / b.totalAvals).toFixed(1)) : 0;
+                        const conformidadePct = b.totalAvals > 0 ? parseFloat(((b.notas100 / b.totalAvals) * 100).toFixed(1)) : 0;
+                        const taxaCriticaPct = b.totalAvals > 0 ? parseFloat(((b.critAvalCount / b.totalAvals) * 100).toFixed(1)) : 0;
+                        const mediaDesviosComuns = b.totalAvals > 0 ? parseFloat((b.totalComuns / b.totalAvals).toFixed(2)) : 0;
+                        const fbEleg = b.fbAplic + b.fbPend;
+                        const taxaFeedbackPct = fbEleg > 0 ? parseFloat(((b.fbAplic / fbEleg) * 100).toFixed(1)) : null;
+                        const tmaMedioSeg = b.qtdTma > 0 ? Math.round(b.somaTma / b.qtdTma) : null;
+                        const diasCasaMedio = b.qtdDiasCasa > 0 ? Math.round(b.somaDiasCasa / b.qtdDiasCasa) : null;
+                        const quadPcts = {};
+                        ['Q1', 'Q2', 'Q3', 'Q4'].forEach(q => {
+                            quadPcts[q] = b.qtdOps > 0 ? parseFloat(((b.quadCounts[q] / b.qtdOps) * 100).toFixed(1)) : 0;
+                        });
+                        const topCriticos = Object.entries(b.criticosMap).sort((a, c) => c[1] - a[1]).slice(0, 3).map(([q, qtd]) => ({ q, qtd }));
+                        const topDesvios = Object.entries(b.comunsMap).sort((a, c) => c[1] - a[1]).slice(0, 3).map(([q, qtd]) => ({ q, qtd }));
+                        b.operadores.sort((a, c) => a.media - c.media || c.criticos - a.criticos);
+                        return {
+                            ...b,
+                            pctOps: totalMapeadosOps > 0 ? parseFloat(((b.qtdOps / totalMapeadosOps) * 100).toFixed(1)) : 0,
+                            mediaNota,
+                            conformidadePct,
+                            taxaCriticaPct,
+                            mediaDesviosComuns,
+                            taxaFeedbackPct,
+                            tmaMedioSeg,
+                            tmaMedioFmt: tmaMedioSeg ? this.formatSecondsToTMA(tmaMedioSeg) : null,
+                            diasCasaMedio,
+                            diasCasaFmt: diasCasaMedio !== null ? this.formatTempoCasa(diasCasaMedio) : null,
+                            quadPcts,
+                            topCriticos,
+                            topDesvios
+                        };
+                    };
+
+                    const ho = finalize(buckets['Home Office']);
+                    const pr = finalize(buckets['Presencial']);
+                    return {
+                        totalMapeadosOps,
+                        naoMapeados,
+                        ho,
+                        pr,
+                        hasTma: (ho.qtdTma + pr.qtdTma) > 0,
+                        hasRh: (ho.qtdDiasCasa + pr.qtdDiasCasa) > 0
+                    };
                 },
 
                 reconciliarBaseTMAComRH(targetStore, force = false) {
@@ -19904,8 +20270,7 @@ storage: {
                                 },
                                 plugins: {
                                     legend: {
-                                        position: 'top',
-                                        labels: { color: textColor, boxWidth: 12, font: { size: 11, weight: 'bold' } }
+                                        display: false
                                     },
                                     tooltip: {
                                         ...tt,
@@ -19965,34 +20330,135 @@ storage: {
                                     const yMeta = y.getPixelForValue(metaNota);
                                     ctx.save();
                                     if (xMeta >= left && xMeta <= right) {
-                                        ctx.strokeStyle = '#06b6d4';
+                                        ctx.strokeStyle = 'rgba(6, 182, 212, 0.75)';
                                         ctx.lineWidth = 1.5;
                                         ctx.setLineDash([4, 4]);
                                         ctx.beginPath();
                                         ctx.moveTo(xMeta, top);
                                         ctx.lineTo(xMeta, bottom);
                                         ctx.stroke();
-                                        ctx.fillStyle = '#06b6d4';
-                                        ctx.font = 'bold 10px sans-serif';
-                                        ctx.fillText('Meta TMA: ' + app.utils.formatSecondsToTMA(metaTMA), xMeta + 4, top + 14);
                                     }
                                     if (yMeta >= top && yMeta <= bottom) {
-                                        ctx.strokeStyle = '#10b981';
+                                        ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)';
                                         ctx.lineWidth = 1.5;
                                         ctx.setLineDash([4, 4]);
                                         ctx.beginPath();
                                         ctx.moveTo(left, yMeta);
                                         ctx.lineTo(right, yMeta);
                                         ctx.stroke();
-                                        ctx.fillStyle = '#10b981';
-                                        ctx.font = 'bold 10px sans-serif';
-                                        ctx.fillText('Meta Nota: ' + metaNota + '%', left + 6, yMeta - 6);
                                     }
                                     ctx.restore();
                                 }
                             }]
                         });
                     }, 'tmaDispersao');
+
+                    // 8) Cruzamento Home Office vs. Presencial (Chart.js comparativo e quadrantes)
+                    safe(() => {
+                        const statsLocal = (data && data.localSnapshot && app.utils && typeof app.utils.computeLocalTrabalhoStats === 'function')
+                            ? app.utils.computeLocalTrabalhoStats(data, data.localSnapshot)
+                            : null;
+                        if (!statsLocal || statsLocal.totalMapeadosOps === 0) return;
+
+                        const elComp = document.getElementById('chart-local-comparativo');
+                        if (elComp) {
+                            if (window.chartLocalComparativo) window.chartLocalComparativo.destroy();
+                            window.chartLocalComparativo = new Chart(elComp, {
+                                type: 'bar',
+                                data: {
+                                    labels: ['Nota Média (%)', 'Conformidade 100% (%)', 'Taxa Críticas (%)'],
+                                    datasets: [
+                                        {
+                                            label: `Home Office (${statsLocal.ho.qtdOps})`,
+                                            data: [statsLocal.ho.mediaNota, statsLocal.ho.conformidadePct, statsLocal.ho.taxaCriticaPct],
+                                            backgroundColor: 'rgba(14, 165, 233, 0.85)',
+                                            borderColor: '#0ea5e9',
+                                            borderWidth: 1,
+                                            borderRadius: 6
+                                        },
+                                        {
+                                            label: `Presencial (${statsLocal.pr.qtdOps})`,
+                                            data: [statsLocal.pr.mediaNota, statsLocal.pr.conformidadePct, statsLocal.pr.taxaCriticaPct],
+                                            backgroundColor: 'rgba(99, 102, 241, 0.85)',
+                                            borderColor: '#6366f1',
+                                            borderWidth: 1,
+                                            borderRadius: 6
+                                        }
+                                    ]
+                                },
+                                options: {
+                                    animation: false,
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    plugins: {
+                                        legend: { position: 'top', labels: { color: textColor, boxWidth: 12, font: { size: 11, weight: 'bold' } } },
+                                        tooltip: { ...tt, callbacks: { label: c => ` ${c.dataset.label}: ${c.parsed.y}%` } }
+                                    },
+                                    scales: {
+                                        y: { min: 0, max: 100, ticks: { color: textColor, callback: pctTick }, grid: { color: gridColor } },
+                                        x: { ticks: { color: textColor, font: { size: 11, weight: 'bold' } }, grid: { display: false } }
+                                    }
+                                }
+                            });
+                        }
+
+                        const elQuad = document.getElementById('chart-local-quadrantes');
+                        if (elQuad) {
+                            if (window.chartLocalQuadrantes) window.chartLocalQuadrantes.destroy();
+                            const qcLoc = app.ui.getQuadCfg ? app.ui.getQuadCfg() : { nomeQ1: 'Excelente', nomeQ2: 'Bom', nomeQ3: 'Regular', nomeQ4: 'Atenção' };
+                            window.chartLocalQuadrantes = new Chart(elQuad, {
+                                type: 'bar',
+                                data: {
+                                    labels: [
+                                        `Q1 · ${qcLoc.nomeQ1 || 'Excelente'}`,
+                                        `Q2 · ${qcLoc.nomeQ2 || 'Bom'}`,
+                                        `Q3 · ${qcLoc.nomeQ3 || 'Regular'}`,
+                                        `Q4 · ${qcLoc.nomeQ4 || 'Atenção'}`
+                                    ],
+                                    datasets: [
+                                        {
+                                            label: `Home Office (${statsLocal.ho.qtdOps})`,
+                                            data: ['Q1', 'Q2', 'Q3', 'Q4'].map(q => statsLocal.ho.quadPcts[q] || 0),
+                                            backgroundColor: 'rgba(14, 165, 233, 0.85)',
+                                            borderColor: '#0ea5e9',
+                                            borderWidth: 1,
+                                            borderRadius: 6
+                                        },
+                                        {
+                                            label: `Presencial (${statsLocal.pr.qtdOps})`,
+                                            data: ['Q1', 'Q2', 'Q3', 'Q4'].map(q => statsLocal.pr.quadPcts[q] || 0),
+                                            backgroundColor: 'rgba(99, 102, 241, 0.85)',
+                                            borderColor: '#6366f1',
+                                            borderWidth: 1,
+                                            borderRadius: 6
+                                        }
+                                    ]
+                                },
+                                options: {
+                                    animation: false,
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    plugins: {
+                                        legend: { position: 'top', labels: { color: textColor, boxWidth: 12, font: { size: 11, weight: 'bold' } } },
+                                        tooltip: {
+                                            ...tt,
+                                            callbacks: {
+                                                label: c => {
+                                                    const qKey = ['Q1', 'Q2', 'Q3', 'Q4'][c.dataIndex];
+                                                    const cnt = c.datasetIndex === 0 ? statsLocal.ho.quadCounts[qKey] : statsLocal.pr.quadCounts[qKey];
+                                                    return ` ${c.dataset.label}: ${c.parsed.y}% (${cnt} ops.)`;
+                                                }
+                                            }
+                                        }
+                                    },
+                                    scales: {
+                                        y: { min: 0, max: 100, ticks: { color: textColor, callback: pctTick }, grid: { color: gridColor } },
+                                        x: { ticks: { color: textColor, font: { size: 10, weight: 'bold' } }, grid: { display: false } }
+                                    }
+                                }
+                            });
+                        }
+                    }, 'localTrabalho');
                 },
 
                 openMaturidadeModal(idxOrNome) {
@@ -21900,8 +22366,22 @@ storage: {
                             else if(tabId === 'gestao_equipe') this.renderView_GestaoEquipe(viewDiv);
                             else if(tabId === 'campanha_mes') this.renderView_CampanhaMes(viewDiv);
                             else if(tabId === 'gestao_campanha') this.renderView_GestaoCampanha(viewDiv);
-                            else if(tabId === 'import_monitorias') this.renderView_ImportMonitorias(viewDiv);
-                            else if(tabId === 'ranking_monitorias') this.renderView_RankingMonitorias(viewDiv);
+                            else if(tabId === 'import_monitorias') {
+                                this.renderView_ImportMonitorias(viewDiv);
+                                if (!app._monitoriasLoadedFromCloud && app.storage && typeof app.storage.ensureMonitoriasLoaded === 'function') {
+                                    app.storage.ensureMonitoriasLoaded().then(() => {
+                                        if (app.currentTab === tabId) app.ui.renderTab(tabId, true, { silent: true });
+                                    });
+                                }
+                            }
+                            else if(tabId === 'ranking_monitorias') {
+                                this.renderView_RankingMonitorias(viewDiv);
+                                if (!app._monitoriasLoadedFromCloud && app.storage && typeof app.storage.ensureMonitoriasLoaded === 'function') {
+                                    app.storage.ensureMonitoriasLoaded().then(() => {
+                                        if (app.currentTab === tabId) app.ui.renderTab(tabId, true, { silent: true });
+                                    });
+                                }
+                            }
                             else if(tabId === 'calibragem_audio') this.renderView_CalibragemAudio(viewDiv);
                             else if(tabId === 'laudos_estudos') this.renderView_LaudosEstudos(viewDiv);
                             else if(tabId === 'dashboard_estudos') this.renderView_DashboardEstudos(viewDiv);
@@ -36950,21 +37430,56 @@ storage: {
                     
                     let state = app.monitoriasData || {};
                     if (state.detalhes && Array.isArray(state.detalhes.linhas) && state.detalhes.linhas.length > 0 && app.admin && typeof app.admin.inverterEConectarAvaliadorBase === 'function') {
+                        const detalhesStamp = state.detalhes.linhas.length + '_' + (state.ultimaAtualizacao || 0);
                         const precisaReprocessarNomes = state.detalhes.linhas.some(l => {
                             const monRaw = String(l.monitor || '');
                             if (monRaw.includes(',')) return true;
                             const resolved = app.admin.inverterEConectarAvaliadorBase(monRaw);
-                            return resolved.conectado && resolved.nomeFinal !== monRaw;
+                            return Boolean(resolved && resolved.isRegistered && resolved.monitorObj && resolved.monitorObj.nome && resolved.monitorObj.nome !== monRaw);
                         });
-                        if (precisaReprocessarNomes && !this._reprocessandoMonitoriasNomes) {
-                            this._reprocessandoMonitoriasNomes = true;
-                            app.admin.recalcularPainelMonitorias(state.detalhes.linhas);
-                            this._reprocessandoMonitoriasNomes = false;
-                            return;
+                        if (precisaReprocessarNomes && this._reprocessandoMonitoriasStamp !== detalhesStamp) {
+                            this._reprocessandoMonitoriasStamp = detalhesStamp;
+                            setTimeout(() => {
+                                if (typeof app.admin.recalcularPainelMonitorias === 'function') {
+                                    app.admin.recalcularPainelMonitorias(state.detalhes.linhas);
+                                }
+                            }, 0);
                         }
                     }
                     const isOpMat = (mat) => Boolean(app.admin && typeof app.admin._isMatriculaOperador === 'function' && app.admin._isMatriculaOperador(mat));
-                    const rankingArray = (state.ranking || []).filter(r => r && !isOpMat(r.matricula)); 
+                    let rankingArray = (state.ranking || []).filter(r => r && !isOpMat(r.matricula));
+                    let usandoFallbackUsersMonitorias = false;
+                    if (rankingArray.length === 0 && canManageMon) {
+                        const fallbackUsers = (app.users || []).filter(u => {
+                            if (!u || typeof u !== 'object') return false;
+                            if (typeof app.isUserQualidade === 'function' && !app.isUserQualidade(u)) return false;
+                            if (isOpMat(u.matricula)) return false;
+                            const resM = u.results && u.results[app.currentMonth];
+                            const realG1 = Number(resM && resM.g1 ? resM.g1.real : 0) || 0;
+                            const hasG2 = Number(resM && resM.g2 ? resM.g2.meta : 0) > 0;
+                            return realG1 > 0 || hasG2;
+                        }).map(u => {
+                            const resM = u.results[app.currentMonth] || {};
+                            const total = Math.round(Number(resM.g1 ? resM.g1.real : 0) || 0);
+                            const isentaMeta = Boolean(resM.g1 && resM.g1.isento);
+                            const meta = isentaMeta ? 0 : (Number(resM.g1 && resM.g1.meta) || 400);
+                            const falta = isentaMeta ? 0 : Math.max(0, meta - total);
+                            return {
+                                matricula: u.matricula,
+                                nome: u.nome,
+                                total,
+                                meta,
+                                falta,
+                                isentaMeta,
+                                pendenteFeedback: 0,
+                                status: isentaMeta ? 'Isento' : (total >= meta ? 'Concluído' : 'Em Andamento')
+                            };
+                        }).sort((a, b) => (b.total || 0) - (a.total || 0));
+                        if (fallbackUsers.length > 0) {
+                            rankingArray = fallbackUsers;
+                            usandoFallbackUsersMonitorias = true;
+                        }
+                    }
                     const wd = app.utils.getWorkingDays(app.currentMonth);
                     
                     const monthLabel = this.formatMonthLabel ? this.formatMonthLabel(app.currentMonth) : app.currentMonth;
@@ -37297,6 +37812,12 @@ storage: {
                             </div>
                             
                             <div class="rounded-3xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/80 dark:border-slate-800 p-6 md:p-8 mb-8 shadow-sm">
+                                ${usandoFallbackUsersMonitorias ? `
+                                    <div class="mb-5 px-4 py-3 rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2.5">
+                                        <i class="fa-solid fa-circle-info shrink-0"></i>
+                                        <span>${!app._monitoriasLoadedFromCloud ? 'Sincronizando base consolidada de monitorias com a nuvem — exibindo os resultados individuais já gravados para este mês.' : 'Base consolidada do mês ainda não foi importada neste painel — exibindo os lançamentos individuais registrados para os avaliadores.'}</span>
+                                    </div>
+                                ` : ''}
                                 <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
                                     <h3 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2">
                                         <i class="fa-solid fa-users text-emerald-500"></i> Performance Operacional (Individual)
@@ -37381,11 +37902,26 @@ storage: {
                             </div>
                         `;
                     } else if (canManageMon) {
-                        html += `
+                        const isAwaitingCloud = !app._monitoriasLoadedFromCloud && !app._monitoriasLoadAttempted;
+                        html += isAwaitingCloud ? `
+                            <div class="p-12 text-center text-slate-500 dark:text-slate-400 rounded-3xl bg-white/75 dark:bg-slate-900/70 backdrop-blur-xl border-dashed border-2 border-indigo-200 dark:border-indigo-800/60 mt-6">
+                                <i class="fa-solid fa-spinner fa-spin text-4xl mb-4 text-indigo-500"></i>
+                                <p class="font-bold text-slate-700 dark:text-slate-200">Sincronizando base de monitorias da nuvem...</p>
+                                <p class="text-xs mt-2">Aguarde alguns instantes enquanto carregamos os dados do mês ${monthLabel}.</p>
+                            </div>
+                        ` : `
                             <div class="p-12 text-center text-slate-500 dark:text-slate-400 rounded-3xl bg-white/75 dark:bg-slate-900/70 backdrop-blur-xl border-dashed border-2 border-slate-300 dark:border-slate-700 mt-6">
                                 <i class="fa-solid fa-file-csv text-5xl mb-4 opacity-50"></i>
                                 <p class="font-bold">Nenhum dado importado para o mês atual.</p>
                                 <p class="text-xs mt-2">Faça o upload do relatório da plataforma para visualizar os dados.</p>
+                            </div>
+                        `;
+                    } else if (!myMonRow) {
+                        html += `
+                            <div class="p-12 text-center text-slate-500 dark:text-slate-400 rounded-3xl bg-white/75 dark:bg-slate-900/70 backdrop-blur-xl border-dashed border-2 border-slate-300 dark:border-slate-700 mt-6">
+                                <i class="fa-solid fa-lock text-4xl mb-4 opacity-50"></i>
+                                <p class="font-bold">Visualização consolidada restrita à gestão.</p>
+                                <p class="text-xs mt-2">Acompanhe sua produtividade individual na aba Meu Painel.</p>
                             </div>
                         `;
                     }
@@ -38547,6 +39083,17 @@ storage: {
                     this._refreshComMemoriaDeScroll();
                 },
 
+                toggleLocalFiltro(local) {
+                    if (!this.analiseFiltroLocal) this.analiseFiltroLocal = [];
+                    if (this.analiseFiltroLocal.includes(local)) {
+                        this.analiseFiltroLocal = this.analiseFiltroLocal.filter(l => l !== local);
+                    } else {
+                        this.analiseFiltroLocal.push(local);
+                    }
+                    app.admin.gerarInteligenciaCSV();
+                    this._refreshComMemoriaDeScroll();
+                },
+
                 setEvolutivoModo(modo) {
                     this.evolutivoModo = modo;
                     this.evolutivoModoManual = true; // Usuário escolheu deliberadamente alternar a visualização
@@ -38558,6 +39105,178 @@ storage: {
                     this.analiseIncluirDesligados = (incluir !== false);
                     app.admin.gerarInteligenciaCSV();
                     this._refreshComMemoriaDeScroll();
+                },
+
+                _tmaQuadInfoAtivo: null,
+                _tmaQuadMetaInfo: null,
+
+                toggleQuadranteInfoTMA(qId) {
+                    const panel = document.getElementById('tma-quad-help-panel');
+                    if (!panel) return;
+                    if (!qId || this._tmaQuadInfoAtivo === qId) {
+                        this._tmaQuadInfoAtivo = null;
+                        panel.classList.add('hidden');
+                        panel.innerHTML = '';
+                        return;
+                    }
+                    this._tmaQuadInfoAtivo = qId;
+                    const metaInfo = this._tmaQuadMetaInfo || { metaNota: 80, metaTmaFmt: '00:06:00' };
+                    const mNota = metaInfo.metaNota;
+                    const mTma = metaInfo.metaTmaFmt;
+                    const defs = {
+                        Q1: {
+                            titulo: 'Q1 · Benchmark (Referência)',
+                            regra: `Nota >= ${mNota}% e TMA <= ${mTma}`,
+                            dotCls: 'bg-emerald-500',
+                            motivo: 'Combina qualidade técnica alta com tempo de atendimento dentro ou abaixo da meta.',
+                            acao: 'Qualidade & Treinamento — Utilizar ligações como modelo e multiplicar boas práticas.'
+                        },
+                        Q2: {
+                            titulo: 'Q2 · Prolixo (Cuidado Excessivo)',
+                            regra: `Nota >= ${mNota}% e TMA > ${mTma}`,
+                            dotCls: 'bg-purple-500',
+                            motivo: 'Aplica bem o procedimento e mantém nota alta, mas demora além da meta por excesso de fala ou lentidão sistêmica.',
+                            acao: 'Treinamento — Atuar em objetividade, síntese e agilidade de navegação.'
+                        },
+                        Q3: {
+                            titulo: 'Q3 · Despachador (Falsa Eficiência)',
+                            regra: `Nota < ${mNota}% e TMA <= ${mTma}`,
+                            dotCls: 'bg-blue-500',
+                            motivo: 'Finaliza rápido dentro do TMA, porém perde qualidade técnica por atalhos ou omissões de procedimento.',
+                            acao: 'Qualidade — Auditoria dirigida de conformidade e alinhamento processual.'
+                        },
+                        Q4: {
+                            titulo: 'Q4 · Atenção Crítica (Duplo Ofensor)',
+                            regra: `Nota < ${mNota}% e TMA > ${mTma}`,
+                            dotCls: 'bg-red-500',
+                            motivo: 'Extrapolou o tempo médio e mesmo assim apresentou nota abaixo da meta mínima.',
+                            acao: 'Qualidade & Treinamento — Plano intensivo com reciclagem e acompanhamento semanal.'
+                        }
+                    };
+                    const info = defs[qId];
+                    if (!info) return;
+                    const esc = app.utils.escapeHtml;
+                    panel.innerHTML = `
+                        <div class="rounded-2xl bg-slate-50/90 dark:bg-slate-800/75 border border-slate-200 dark:border-slate-700 px-4 py-3 flex items-start justify-between gap-3 animate-fade-in">
+                            <div class="space-y-1 min-w-0">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full ${info.dotCls} shrink-0"></span>
+                                    <span class="text-xs font-extrabold text-slate-800 dark:text-white">${esc(info.titulo)}</span>
+                                    <span class="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">${esc(info.regra)}</span>
+                                </div>
+                                <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed"><strong>Por quê:</strong> ${esc(info.motivo)}</p>
+                                <p class="text-[11px] text-slate-500 dark:text-slate-400"><strong>Foco sugerido:</strong> ${esc(info.acao)}</p>
+                            </div>
+                            <button type="button" onclick="app.ui.toggleQuadranteInfoTMA(null)" class="w-7 h-7 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-white flex items-center justify-center shrink-0 cursor-pointer" title="Fechar explicação">
+                                <i class="fa-solid fa-xmark text-xs"></i>
+                            </button>
+                        </div>
+                    `;
+                    panel.classList.remove('hidden');
+                },
+
+                _parseTMAStrToSeconds(raw) {
+                    const txt = String(raw || '').trim();
+                    if (!txt) return null;
+                    if (/^\d+$/.test(txt)) {
+                        const sec = parseInt(txt, 10);
+                        return (sec > 0 && sec <= 86400) ? sec : null;
+                    }
+                    const parts = txt.split(':').map(p => p.trim());
+                    if (parts.some(p => !/^\d+$/.test(p))) return null;
+                    let total = 0;
+                    if (parts.length === 2) {
+                        total = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+                    } else if (parts.length === 3) {
+                        total = parseInt(parts[0], 10) * 3600 + parseInt(parts[1], 10) * 60 + parseInt(parts[2], 10);
+                    } else {
+                        return null;
+                    }
+                    return (total > 0 && total <= 86400) ? total : null;
+                },
+
+                openEditarTMACorteModal() {
+                    const curMeta = (app.analiseCSVDinamicoData?.consolidado?.metaTMA)
+                        || (this._cachedQTPayload?.data?.metaTMA)
+                        || app.config?.metaTMA
+                        || 360;
+                    const curFmt = app.utils.formatSecondsToTMA(curMeta);
+                    const modalTitle = document.getElementById('modal-title');
+                    const modalContent = document.getElementById('modal-content');
+                    const modalActions = document.getElementById('modal-actions');
+                    if (!modalTitle || !modalContent || !modalActions) return;
+
+                    modalTitle.innerHTML = `<i class="fa-solid fa-stopwatch text-slate-700 dark:text-slate-200 mr-2"></i> Editar TMA de Corte`;
+                    modalContent.innerHTML = `
+                        <div class="space-y-4 text-left">
+                            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                                Defina o tempo máximo de atendimento (linha vertical de corte) que separa os quadrantes de eficiência no mapa <strong>Nota x TMA</strong>.
+                            </p>
+                            <div>
+                                <label for="input-tma-corte-modal" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">Novo TMA de Corte (HH:MM:SS, MM:SS ou segundos)</label>
+                                <input id="input-tma-corte-modal" type="text" value="${curFmt}" placeholder="Ex: 00:06:00 ou 06:00"
+                                    oninput="const s = app.ui._parseTMAStrToSeconds(this.value); const p = document.getElementById('tma-corte-preview'); if(p) p.textContent = s ? (app.utils.formatSecondsToTMA(s) + ' (' + s + 's)') : 'Formato inválido';"
+                                    onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.ui.saveEditarTMACorte(); }"
+                                    class="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-base font-black text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-slate-500 tabular-nums">
+                                <div class="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                                    <span>Atual: <strong class="text-slate-700 dark:text-slate-300 tabular-nums">${curFmt}</strong> (${curMeta}s)</span>
+                                    <span>Interpretação: <strong id="tma-corte-preview" class="text-slate-800 dark:text-slate-200 tabular-nums">${curFmt} (${curMeta}s)</strong></span>
+                                </div>
+                            </div>
+                            <div>
+                                <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Atalhos rápidos:</div>
+                                <div class="flex flex-wrap gap-1.5">
+                                    ${[240, 300, 360, 420, 480, 600].map(sec => `
+                                        <button type="button" onclick="const inp = document.getElementById('input-tma-corte-modal'); if(inp){ inp.value='${app.utils.formatSecondsToTMA(sec)}'; inp.dispatchEvent(new Event('input')); }" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer tabular-nums">${app.utils.formatSecondsToTMA(sec).slice(3)}</button>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    modalActions.innerHTML = `
+                        <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-sm cursor-pointer">Cancelar</button>
+                        <button type="button" onclick="app.ui.saveEditarTMACorte()" class="px-5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 rounded-xl font-bold text-sm shadow cursor-pointer">Aplicar TMA de Corte</button>
+                    `;
+                    document.getElementById('global-modal').classList.remove('hidden');
+                    setTimeout(() => {
+                        const inp = document.getElementById('input-tma-corte-modal');
+                        if (inp) { inp.focus(); inp.select(); }
+                    }, 30);
+                },
+
+                saveEditarTMACorte(valorOpcional = null) {
+                    const inp = document.getElementById('input-tma-corte-modal');
+                    const rawVal = valorOpcional !== null ? valorOpcional : (inp ? inp.value : '');
+                    const newSec = this._parseTMAStrToSeconds(rawVal);
+                    if (!newSec) {
+                        return this.showAlert("Valor Inválido", "Informe um TMA válido no formato HH:MM:SS, MM:SS ou segundos (ex: 00:06:00, 06:00 ou 360).", "warning");
+                    }
+                    if (!app.config) app.config = {};
+                    app.config.metaTMA = newSec;
+                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
+                        app.analiseCSVDinamicoData.consolidado.metaTMA = newSec;
+                    }
+                    if (this._cachedQTPayload && this._cachedQTPayload.data) {
+                        this._cachedQTPayload.data.metaTMA = newSec;
+                    }
+                    this._prescCache = null;
+
+                    if (app.analiseCSVDinamicoData && Array.isArray(app.analiseCSVDinamicoData.relatorios) && app.analiseCSVDinamicoData.relatorios.length > 0) {
+                        try { app.admin.gerarInteligenciaCSV(); } catch (e) {}
+                    }
+                    if (typeof localforage !== 'undefined' && app.analiseCSVDinamicoData) {
+                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
+                    if (app.storage && typeof app.storage.saveConfig === 'function') {
+                        app.storage.saveConfig().catch(() => {});
+                    }
+
+                    const modal = document.getElementById('global-modal');
+                    if (modal) modal.classList.add('hidden');
+                    this._refreshComMemoriaDeScroll();
+                    if (typeof this.showToast === 'function') {
+                        this.showToast(`TMA de corte atualizado para ${app.utils.formatSecondsToTMA(newSec)}.`, 'success');
+                    }
                 },
 
                 toggleAssuntoFiltro(assunto) {
@@ -39425,34 +40144,371 @@ storage: {
                     }
                 },
 
-                openGerenciarBasesModal() {
-                    const data = app.analiseCSVDinamicoData;
-                    if(!data || !data.relatorios || data.relatorios.length === 0) return app.ui.showAlert("Aviso", "Nenhuma base importada no momento.", "info");
-
-                    let listHtml = `<div class="space-y-3 max-h-[50vh] overflow-y-auto custom-scrollbar pr-2 mt-4">`;
-                    data.relatorios.forEach(rel => {
-                        listHtml += `
-                            <div class="flex justify-between items-center bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
-                                <div>
-                                    <div class="font-bold text-slate-800 dark:text-white text-sm"><i class="fa-solid fa-file-csv text-blue-500 mr-2"></i>${rel.nome}</div>
-                                    <div class="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-1">${rel.rows.length} Linhas Vinculadas</div>
-                                </div>
-                                <button onclick="app.admin.deleteBaseRelatorio(${rel.id})" class="bg-red-50 text-red-600 hover:bg-red-100 p-2.5 rounded-lg transition-colors border border-red-200 shadow-sm" title="Excluir esta base específica"><i class="fa-solid fa-trash"></i></button>
-                            </div>
-                        `;
+                selectGuiaArquivoTab(tabKey) {
+                    const tabs = ['csv_unico', 'triplo', 'rh', 'tma', 'local'];
+                    const ativo = tabs.includes(tabKey) ? tabKey : 'csv_unico';
+                    tabs.forEach(k => {
+                        const btn = document.getElementById('guia-tab-btn-' + k);
+                        const pane = document.getElementById('guia-tab-pane-' + k);
+                        if (btn) {
+                            if (k === ativo) {
+                                btn.className = 'px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs';
+                            } else {
+                                btn.className = 'px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-slate-400';
+                            }
+                        }
+                        if (pane) pane.classList.toggle('hidden', k !== ativo);
                     });
-                    listHtml += `</div>`;
+                },
 
-                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-database text-blue-500"></i> Gerenciar Bases Importadas`;
-                    document.getElementById('modal-content').innerHTML = `
-                        <p class="text-sm text-slate-600 dark:text-slate-300 mb-2 leading-relaxed">Abaixo estão todos os arquivos individuais ou abas de formulários que você unificou na memória. Você pode excluir um elemento defeituoso sem perder as demais planilhas conectadas.</p>
-                        ${listHtml}
+                openGuiaArquivosApresentacaoModal(activeTab = 'csv_unico') {
+                    const badge = (txt) => `<span class="inline-block px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold text-[10px] border border-slate-200/80 dark:border-slate-700">${txt}</span>`;
+                    const rowItem = (label, colsHtml, note = '') => `
+                        <div class="p-3 rounded-xl bg-slate-50/90 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+                            <div class="text-[11px] font-extrabold text-slate-800 dark:text-white mb-1">${label}</div>
+                            <div class="flex flex-wrap gap-1.5 items-center text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">${colsHtml}</div>
+                            ${note ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">${note}</div>` : ''}
+                        </div>
                     `;
-                    document.getElementById('modal-actions').innerHTML = `<button onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-white rounded-xl font-bold text-sm shadow-sm transition-colors">Fechar Gestor</button>`;
+                    const ruleBox = (title, items) => `
+                        <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+                            <div class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">${title}</div>
+                            <ul class="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed list-disc pl-4">
+                                ${items.map(i => `<li>${i}</li>`).join('')}
+                            </ul>
+                        </div>
+                    `;
+
+                    const panes = {
+                        csv_unico: `
+                            <div class="space-y-3">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                    ${rowItem('Operador', `${badge('NOME')} ${badge('COLABORADOR')} ${badge('OPERADOR')} ${badge('ATENDENTE')} ${badge('FUNCIONARIO')}`, 'Se não achar exatamente, busca coluna contendo NOME ou OPERADOR (ignorando CLIENTE e SUPERVISOR); último recurso: 1ª coluna. Linhas com TOTAL ou Não Identificado são ignoradas.')}
+                                    ${rowItem('Avaliador (Monitor / Supervisor)', `${badge('MONITOR')} ${badge('AVALIADOR')} ${badge('AUDITOR')} ${badge('LOGIN')} ${badge('CRIADOR')}`, 'Ou coluna contendo MONITOR (ignorando NOTA, DATA e STATUS).')}
+                                    ${rowItem('Data da Monitoria', `${badge('DATA DA MONITORIA')} ${badge('DATA AVALIACAO')} ${badge('DATA')} ${badge('DT_MONITORIA')}`, 'Aceita data serial do Excel, DD/MM/AAAA ou AAAA-MM-DD (gera Mês e Ciclo/Semana).')}
+                                    ${rowItem('Nota', `${badge('NOTA')} ${badge('PONTUACAO')} ${badge('RESULTADO')} ${badge('NOTA FINAL')}`, 'Aceita ponto ou vírgula decimal (ex.: 92,5 ou 92.5).')}
+                                    ${rowItem('Status do Feedback', `${badge('STATUS')} ${badge('SITUA...')}`, 'Valores reconhecidos: Feedback_Aplicado / Feedback Aplicado, Feedback_Nao_Aplicado / Feedback Nao Aplicado e Monitorado.')}
+                                    ${rowItem('Operação e Assunto (Opcionais)', `${badge('OPERACAO')} ${badge('CAMPANHA')} ${badge('ILHA')} ${badge('SETOR')} &bull; ${badge('ASSUNTO')} ${badge('TEMA')} ${badge('MOTIVO')} ${badge('SERVICO')}`)}
+                                </div>
+                                ${ruleBox('Regras de Leitura, Pesos e Filtro de Cargo', [
+                                    `<strong>Formatos aceitos:</strong> ${badge('.xlsx')} ${badge('.xls')} ${badge('.csv')} (lê sempre a <strong>1ª aba</strong>). Ao importar, você define o nome do formulário/setor.`,
+                                    `<strong>Colunas de Perguntas (Desvios):</strong> somente colunas que contenham ${badge('PESO')} no cabeçalho são contabilizadas como perguntas (ex.: ${badge('Saudacao = PESO: 10')}).`,
+                                    `<strong>Crítica (NCG):</strong> pergunta com ${badge('PESO: 100')} ou ${badge('PESO: 0')} marca falha crítica quando a resposta for ${badge('SIM')} ou ${badge('S')}.`,
+                                    `<strong>Comum:</strong> demais pesos (ex.: ${badge('PESO: 10')}) marcam falha comum quando a resposta for ${badge('NÃO')}, ${badge('NAO')} ou ${badge('N')}.`,
+                                    `<strong>Filtro Monitor x Supervisor:</strong> se existir ${badge('CARGO_AVALIADOR')}, ele tem prioridade. Sem essa coluna, o sistema lê o avaliador no padrão ${badge('MATRICULA - NOME')} (ex.: ${badge('32724 - ELAINE CARDOSO')}) e compara matrícula + nome com usuários de <strong>Qualidade</strong> cadastrados no portal: se bater = <strong>Monitor</strong>; todo o restante = <strong>Supervisor</strong>.`
+                                ])}
+                            </div>
+                        `,
+                        triplo: `
+                            <div class="space-y-3">
+                                ${ruleBox('Ordem dos 3 Arquivos e Cruzamento por ID', [
+                                    `<strong>3 slots obrigatórios:</strong> 1. ${badge('Arquivo Base (Operadores e Notas)')}, 2. ${badge('Arquivo de Feedbacks')} e 3. ${badge('Arquivo de Formulários (Sessões)')}. Aceita ${badge('.xlsx')}, ${badge('.xls')} ou ${badge('.csv')} (1ª aba de cada).`,
+                                    `<strong>Dica CSV colado no Arquivo 3:</strong> se a planilha de Sessões estiver em ${badge('.csv')} com todas as colunas coladas em uma única coluna, salve/converta para ${badge('.xlsx')} antes de enviar.`,
+                                    `<strong>Chave obrigatória nos 3 arquivos:</strong> coluna de ID detectada automaticamente como ${badge('ID MONITORIA')} (ou contendo ${badge('IDMONITORIA')}), ${badge('ID')}, ${badge('IDAVALIACAO')} ou ${badge('PROTOCOLO')}.`
+                                ])}
+                                <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                    ${rowItem('1. Arquivo Base', `${badge('AGENTE')} (Operador)<br>${badge('NOMEAVALIADOR')} / ${badge('MONITOR')} / ${badge('AVALIADOR')} (sem ID/CODIGO)<br>${badge('ILHA')} / ${badge('SETOR')} (separa 1 base por ilha)<br>${badge('FORMULARIO')} / ${badge('AVALIACAO')}<br>${badge('NOTA')} / ${badge('PONTUACAO')}<br>${badge('DATA DA MONITORIA')} / ${badge('DATA')}<br>${badge('ASSUNTO')} / ${badge('TEMA')} / ${badge('MOTIVO')} (opc.)`, 'Cargo: se o nome do Formulário terminar com <strong>SUPER,</strong> vira <strong>Supervisor</strong>; caso contrário vira <strong>Monitor</strong>.')}
+                                    ${rowItem('2. Arquivo de Feedbacks', `${badge('DATA DE FINALIZACAO')}`, 'Preenchida = <strong>Feedback_Aplicado</strong>.<br>Vazia = <strong>Feedback_Nao_Aplicado</strong>.')}
+                                    ${rowItem('3. Formulários (Sessões)', `${badge('SESSAO')} (Pergunta)<br>${badge('RESPOSTA')} ${badge('ANSWER')} ${badge('ALTERNATIVA')} ${badge('VALOR')}`, 'Código no início da Sessão: <strong>1.X</strong> gera pergunta comum (PESO: 10, erro em NÃO/NAO/N/NO); <strong>2.X</strong> gera crítica (PESO: 100, erro em SIM/S/YES/Y); níveis 3+ (X.Y.Z) viram detalhes nos comentários.')}
+                                </div>
+                            </div>
+                        `,
+                        rh: `
+                            <div class="space-y-3">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                    ${rowItem('Matrícula', `${badge('MATRICULA')} ${badge('MATR')} ${badge('RE')} ${badge('CHAPA')} ${badge('LOGIN')} ${badge('CODIGO')} ${badge('IDOPERADOR')} ${badge('ID')} ${badge('REGISTRO')} ${badge('CADASTRO')}`, 'Ignora colunas contendo CIDADE, ATIVIDADE, VALIDADE, DIVISAO, SUPERVISOR ou MONITOR.')}
+                                    ${rowItem('Nome do Colaborador', `${badge('NOME')} ${badge('COLABORADOR')} ${badge('OPERADOR')} ${badge('FUNCIONARIO')} ${badge('ATENDENTE')} ${badge('AGENTE')} ${badge('NOMECOMPLETO')}`, 'Ignora colunas contendo SUPERVISOR, MONITOR, COORDENADOR, GESTOR ou CLIENTE.')}
+                                    ${rowItem('Tempo de Casa (Dias ou Data)', `${badge('DIAS DE EMPRESA')} ${badge('DIAS')} ${badge('TEMPO DE CASA')} &bull; ou ${badge('ADMISSAO')} ${badge('DATA ADMISSAO')} ${badge('CONTRATACAO')} ${badge('INICIO')}`, 'Se vier data de admissão (serial Excel, DD/MM/AAAA ou AAAA-MM-DD), o portal calcula automaticamente os dias até a data atual.')}
+                                    ${rowItem('Setor / Operação (Opcional)', `${badge('OPERACAOSETOR')} ${badge('OPERACAO')} ${badge('SETOR')} ${badge('ILHA')} ${badge('CAMPANHA')}`, 'Alimenta a contagem de Headcount da operação.')}
+                                </div>
+                                ${ruleBox('Regras da Base de RH', [
+                                    `<strong>Cabeçalho flexível:</strong> aceita ${badge('.xlsx')}, ${badge('.xls')} e ${badge('.csv')} (1ª aba) e procura o cabeçalho automaticamente até a <strong>linha 10</strong>, podendo ter título ou linhas em branco no topo.`,
+                                    `<strong>Efeitos na Apresentação:</strong> ativa os níveis de <strong>Maturidade</strong>, libera o filtro de <strong>Desligados (Incluir desligados / Somente ativos)</strong> comparando com os operadores da Base de RH e fornece o dicionário <strong>Matrícula &lt;-&gt; Nome</strong> para as bases de TMA e Local.`
+                                ])}
+                            </div>
+                        `,
+                        tma: `
+                            <div class="space-y-3">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                    ${rowItem('Matrícula e/ou Nome', `${badge('MATRICULA')} ${badge('CHAPA')} ${badge('RE')} ${badge('LOGIN')} ${badge('IDOPERADOR')} ${badge('CODIGO')} ${badge('ID')} &bull; ${badge('NOME')} ${badge('COLABORADOR')} ${badge('OPERADOR')} ${badge('ATENDENTE')} ${badge('FUNCIONARIO')}`, 'Se a planilha trouxer apenas Matrícula, o sistema busca o Nome automaticamente na Base de RH ou nos operadores da apresentação.')}
+                                    ${rowItem('Coluna de TMA', `${badge('TMA')} ${badge('AHT')} ${badge('TEMPO MEDIO ATENDIMENTO')} ${badge('TEMPO MEDIO')} ${badge('HANDLETIME')} ${badge('DURACAO')} ${badge('TEMPO')}`, 'Ignora colunas contendo PAUSA, LOGADO, ESPERA, DISPONIVEL, REFEICAO ou FEEDBACK.')}
+                                </div>
+                                ${ruleBox('Formatos de Tempo e Regras', [
+                                    `<strong>Cabeçalho e arquivos:</strong> aceita ${badge('.xlsx')}, ${badge('.xls')} e ${badge('.csv')} (1ª aba), detectando o cabeçalho até a <strong>linha 10</strong>.`,
+                                    `<strong>Valores de TMA aceitos:</strong> ${badge('HH:MM:SS')}, ${badge('MM:SS')} (inclusive com AM/PM), célula de hora/fração do Excel ou segundos numéricos (ex.: ${badge('390')}). Linhas vazias ou com TMA igual a zero são ignoradas.`,
+                                    `<strong>Efeitos na Apresentação:</strong> habilita o capítulo condicional <strong>Eficiência Operacional (Nota x TMA)</strong> e o ajuste da meta/TMA de corte.`
+                                ])}
+                            </div>
+                        `,
+                        local: `
+                            <div class="space-y-3">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                    ${rowItem('Matrícula e/ou Nome', `${badge('MATRICULA')} ${badge('CHAPA')} ${badge('RE')} ${badge('LOGIN')} ${badge('IDOPERADOR')} ${badge('CODIGO')} ${badge('ID')} &bull; ${badge('NOME')} ${badge('COLABORADOR')} ${badge('OPERADOR')} ${badge('ATENDENTE')} ${badge('FUNCIONARIO')}`, 'Se vier apenas a Matrícula, o sistema cruza o Nome automaticamente pela Base de RH ou pelos dados da sessão.')}
+                                    ${rowItem('Coluna de Local / Modalidade', `${badge('LOCAL')} ${badge('MODALIDADE')} ${badge('REGIME')} ${badge('ATENDIMENTO')} ${badge('MODELO')} ${badge('TRABALHO')} ${badge('ORIGEM')} ${badge('HOME')}`, 'Ignora colunas contendo DATA, HORA, NOTA ou STATUS.')}
+                                </div>
+                                ${ruleBox('Valores Reconhecidos e Regra de Exibição', [
+                                    `<strong>Home Office:</strong> células contendo ${badge('HOME')}, ${badge('REMOT')}, ${badge('TELETRAB')} ou valor exato ${badge('HO')}.`,
+                                    `<strong>Presencial:</strong> células contendo ${badge('PRESENC')}, ${badge('ESCRITORIO')} / ${badge('ESCRITÓRIO')}, ${badge('SEDE')} ou valor exato ${badge('SITE')} / ${badge('PRES')}.`,
+                                    `<strong>Exibição Condicional:</strong> o filtro <strong>Local de Trabalho</strong> e o capítulo <strong>Modalidade: Home Office vs. Presencial</strong> só aparecem quando esta base estiver carregada na apresentação aberta. Ao remover em <strong>Gerenciar Bases</strong>, ambos são ocultados.`
+                                ])}
+                            </div>
+                        `
+                    };
+
+                    const tabCfg = [
+                        { id: 'csv_unico', label: 'CSV / Excel Padrão', icon: 'fa-file-csv text-blue-500' },
+                        { id: 'triplo', label: 'Unir 3 Arquivos', icon: 'fa-cubes-stacked text-teal-500' },
+                        { id: 'rh', label: 'Base de RH (Dias)', icon: 'fa-user-clock text-emerald-500' },
+                        { id: 'tma', label: 'Base TMA', icon: 'fa-stopwatch text-amber-500' },
+                        { id: 'local', label: 'Base Local (HO/Pres.)', icon: 'fa-house-laptop text-sky-500' }
+                    ];
+
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-regular fa-circle-question text-blue-500"></i> Guia de Leitura &amp; Colunas dos Arquivos`;
+                    document.getElementById('modal-content').innerHTML = `
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">Consulta rápida de formatos, nomes de colunas aceitos e regras aplicadas em cada tipo de importação da Apresentação de Resultados. Maiúsculas, minúsculas e acentos nos cabeçalhos são tratados automaticamente.</p>
+                        <div class="flex flex-wrap gap-1.5 mb-4 pb-3 border-b border-slate-100 dark:border-slate-800">
+                            ${tabCfg.map(t => `<button type="button" id="guia-tab-btn-${t.id}" onclick="app.ui.selectGuiaArquivoTab('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5"><i class="fa-solid ${t.icon}"></i> ${t.label}</button>`).join('')}
+                        </div>
+                        <div class="max-h-[55vh] overflow-y-auto custom-scrollbar pr-1">
+                            ${tabCfg.map(t => `<div id="guia-tab-pane-${t.id}" class="hidden">${panes[t.id]}</div>`).join('')}
+                        </div>
+                    `;
+                    document.getElementById('modal-actions').innerHTML = `<button type="button" onclick="if(app.admin && app.admin._restoreGlobalModalSize) app.admin._restoreGlobalModalSize(); document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2.5 bg-slate-800 hover:bg-black dark:bg-slate-700 dark:hover:bg-slate-600 text-white rounded-xl font-bold text-xs shadow-sm transition-colors cursor-pointer">Fechar</button>`;
+
+                    const modalBox = document.querySelector('#global-modal > div');
+                    if (modalBox) {
+                        modalBox.classList.remove('max-w-sm', 'max-w-lg', 'max-w-2xl', 'max-w-4xl', 'max-w-5xl');
+                        modalBox.classList.add('max-w-3xl');
+                    }
+                    document.getElementById('global-modal').classList.remove('hidden');
+                    this.selectGuiaArquivoTab(activeTab);
+                },
+
+                openGerenciarBasesModal(editingRelId = null) {
+                    const data = app.analiseCSVDinamicoData;
+                    const cons = data && data.consolidado ? data.consolidado : null;
+                    const esc = this._escapeAnaliseModalHtml ? this._escapeAnaliseModalHtml : (v => String(v ?? ''));
+
+                    const rhStore = (cons && cons.rhSnapshot && Object.keys(cons.rhSnapshot).length > 0)
+                        ? cons.rhSnapshot
+                        : ((app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0) ? app.config.tempoDeCasa : null);
+                    const hasRh = Boolean(rhStore && Object.keys(rhStore).length > 0);
+
+                    const tmaStore = (cons && cons.tmaSnapshot && Object.keys(cons.tmaSnapshot).length > 0)
+                        ? cons.tmaSnapshot
+                        : ((app.config && app.config.tmaData && Object.keys(app.config.tmaData).length > 0) ? app.config.tmaData : null);
+                    const hasTma = Boolean(tmaStore && Object.keys(tmaStore).length > 0);
+
+                    const localSnap = cons && cons.localSnapshot && Object.keys(cons.localSnapshot).length > 0 ? cons.localSnapshot : null;
+                    const hasLocalSnap = Boolean(localSnap);
+
+                    const relatorios = (data && Array.isArray(data.relatorios)) ? data.relatorios : [];
+                    if (relatorios.length === 0 && !hasRh && !hasTma && !hasLocalSnap) {
+                        return app.ui.showAlert("Aviso", "Nenhuma base importada no momento.", "info");
+                    }
+
+                    const rhCount = hasRh ? (() => {
+                        if (cons && cons.operadores && Object.keys(cons.operadores).length > 0) {
+                            return Object.keys(cons.operadores).filter(n => {
+                                const d = app.utils.getTempoCasaDoOperador(n);
+                                if (d !== null && d !== undefined) return true;
+                                const kNorm = app.utils.fixEncoding(String(n || '')).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
+                                return rhStore[n] !== undefined || rhStore[kNorm] !== undefined;
+                            }).length;
+                        }
+                        return Object.keys(rhStore).length;
+                    })() : 0;
+
+                    const tmaCount = hasTma ? (() => {
+                        if (cons && cons.operadores && Object.keys(cons.operadores).length > 0) {
+                            return Object.keys(cons.operadores).filter(n => Boolean(app.utils.getTMADoOperador(n, tmaStore))).length;
+                        }
+                        return Object.keys(tmaStore).length;
+                    })() : 0;
+                    const tmaCorteSeg = (cons && cons.metaTMA) || (app.config && app.config.metaTMA) || 360;
+
+                    const localStats = hasLocalSnap ? app.utils.computeLocalTrabalhoStats(cons, localSnap) : null;
+
+                    let relatoriosHtml = '';
+                    if (relatorios.length > 0) {
+                        relatoriosHtml = relatorios.map(rel => {
+                            const isTriplo = Array.isArray(rel.rows) && rel.rows.length > 0 && rel.rows[0].CARGO_AVALIADOR !== undefined;
+                            const isEditing = editingRelId !== null && String(editingRelId) === String(rel.id);
+                            return `
+                                <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-900/80 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
+                                    <div class="min-w-0 flex-1">
+                                        ${isEditing ? `
+                                            <div class="flex items-center gap-2">
+                                                <input type="text" id="rename-base-inp-${rel.id}" value="${esc(rel.nome)}" onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.admin.renomearBaseRelatorio(${rel.id}, this.value); }" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-white dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-white outline-none">
+                                                <button type="button" onclick="app.admin.renomearBaseRelatorio(${rel.id}, document.getElementById('rename-base-inp-${rel.id}').value)" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer">Salvar</button>
+                                                <button type="button" onclick="app.ui.openGerenciarBasesModal()" class="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-bold cursor-pointer">Cancelar</button>
+                                            </div>
+                                        ` : `
+                                            <div class="font-bold text-slate-800 dark:text-white text-sm flex items-center gap-2 truncate">
+                                                <i class="fa-solid ${isTriplo ? 'fa-cubes-stacked text-teal-500' : 'fa-file-csv text-blue-500'} shrink-0"></i>
+                                                <span class="truncate">${esc(rel.nome)}</span>
+                                            </div>
+                                            <div class="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider mt-1 tabular-nums">
+                                                ${(rel.rows || []).length} linhas &bull; ${isTriplo ? 'Unir 3 Arquivos' : 'CSV / Excel Único'}
+                                            </div>
+                                        `}
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <label class="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-900/30 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer transition inline-flex items-center gap-1.5" title="Substituir o arquivo mantendo este formulário">
+                                            <i class="fa-solid fa-arrows-rotate text-blue-500"></i> Substituir
+                                            <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.substituirBaseRelatorio(this, ${rel.id})" onclick="this.value = null">
+                                        </label>
+                                        <button type="button" onclick="app.ui.openGerenciarBasesModal(${rel.id})" class="p-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition cursor-pointer" title="Renomear base"><i class="fa-solid fa-pen text-[11px]"></i></button>
+                                        <button type="button" onclick="app.admin.deleteBaseRelatorio(${rel.id})" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/60 transition cursor-pointer" title="Excluir esta base"><i class="fa-solid fa-trash text-[11px]"></i></button>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('');
+                    } else {
+                        relatoriosHtml = `<div class="text-xs text-slate-400 italic p-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">Nenhuma planilha principal carregada.</div>`;
+                    }
+
+                    const auxCard = (titulo, iconCls, desc, ativo, handlerFn, removeFn) => `
+                        <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl border transition ${ativo ? 'bg-slate-50/90 dark:bg-slate-900/80 border-slate-200/80 dark:border-slate-700/80' : 'bg-white/60 dark:bg-slate-900/40 border-dashed border-slate-200 dark:border-slate-800'}">
+                            <div class="min-w-0 flex-1">
+                                <div class="font-bold text-slate-800 dark:text-white text-sm flex items-center gap-2">
+                                    <i class="fa-solid ${iconCls} shrink-0"></i>
+                                    <span class="truncate">${titulo}</span>
+                                    <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${ativo ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}">${ativo ? 'Ativa' : 'Opcional'}</span>
+                                </div>
+                                <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">${desc}</div>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <label class="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer transition inline-flex items-center gap-1.5">
+                                    <i class="fa-solid ${ativo ? 'fa-arrows-rotate text-blue-500' : 'fa-upload text-slate-400'}"></i> ${ativo ? 'Substituir' : 'Importar'}
+                                    <input type="file" accept=".xlsx, .xls, .csv" data-from-bases-modal="1" class="hidden" onchange="${handlerFn}" onclick="this.value = null">
+                                </label>
+                                ${ativo ? `
+                                <button type="button" onclick="${removeFn}" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/60 transition cursor-pointer" title="Remover ${esc(titulo)} desta apresentação">
+                                    <i class="fa-solid fa-trash text-[11px]"></i>
+                                </button>` : ''}
+                            </div>
+                        </div>
+                    `;
+
+                    const auxHtml = [
+                        auxCard(
+                            'Base de RH (Dias & Ativos)',
+                            'fa-user-clock text-emerald-500',
+                            hasRh ? `${rhCount} colaborador(es) vinculado(s) para Maturidade e Desligados` : 'Nenhuma Base de RH vinculada nesta apresentação',
+                            hasRh,
+                            'app.admin.processarTempoDeCasa(this)',
+                            'app.admin.removerBaseRHAnalise()'
+                        ),
+                        auxCard(
+                            'Base TMA (Tempo Médio)',
+                            'fa-stopwatch text-amber-500',
+                            hasTma ? `${tmaCount} colaborador(es) vinculados &bull; Corte: ${app.utils.formatSecondsToTMA(tmaCorteSeg)}` : 'Nenhuma Base TMA vinculada nesta apresentação',
+                            hasTma,
+                            'app.admin.processarArquivoTMA(this)',
+                            'app.admin.removerBaseTMAAnalise()'
+                        ),
+                        auxCard(
+                            'Base Local (HO / Presencial)',
+                            'fa-house-laptop text-sky-500',
+                            hasLocalSnap ? `${localStats ? `${localStats.totalMapeadosOps} operador(es) mapeados (${localStats.ho.qtdOps} HO / ${localStats.pr.qtdOps} Presencial)` : 'Arquivo carregado na sessão'}` : 'Nenhuma Base Local vinculada nesta apresentação',
+                            hasLocalSnap,
+                            'app.admin.processarArquivoLocalTrabalho(this)',
+                            'app.admin.removerBaseLocalAnalise()'
+                        )
+                    ].join('');
+
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-database text-blue-500"></i> Gerenciar Bases da Apresentação`;
+                    document.getElementById('modal-content').innerHTML = `
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-4 leading-relaxed">Substitua, renomeie ou remova qualquer base de monitoria ou planilha auxiliar da apresentação aberta sem precisar refazer o projeto.</p>
+                        <div class="space-y-4 max-h-[58vh] overflow-y-auto custom-scrollbar pr-1">
+                            <div>
+                                <div class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Planilhas de Monitoria (${relatorios.length})</div>
+                                <div class="space-y-2.5">${relatoriosHtml}</div>
+                            </div>
+                            <div class="pt-2 border-t border-slate-100 dark:border-slate-800">
+                                <div class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Bases Auxiliares &amp; Cruzamentos</div>
+                                <div class="space-y-2.5">${auxHtml}</div>
+                            </div>
+                        </div>
+                        ${(data && data._savedAprId && data._unsaved) ? `
+                            <div class="mt-4 px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3">
+                                <span>Há alterações locais nesta apresentação ainda não salvas na nuvem.</span>
+                                <button type="button" onclick="app.admin.openSaveApresentacaoModal()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shrink-0 cursor-pointer">Salvar na Nuvem</button>
+                            </div>
+                        ` : ''}
+                    `;
+                    document.getElementById('modal-actions').innerHTML = `<button onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2.5 bg-slate-800 hover:bg-black dark:bg-slate-700 dark:hover:bg-slate-600 text-white rounded-xl font-bold text-xs shadow-sm transition-colors cursor-pointer">Concluir</button>`;
                     
                     const modalBox = document.querySelector('#global-modal > div');
-                    modalBox.classList.remove('max-w-3xl', 'max-w-5xl', 'max-w-4xl');
-                    modalBox.classList.add('max-w-lg');
+                    modalBox.classList.remove('max-w-sm', 'max-w-lg', 'max-w-3xl', 'max-w-5xl', 'max-w-4xl');
+                    modalBox.classList.add('max-w-2xl');
+                    document.getElementById('global-modal').classList.remove('hidden');
+                    if (editingRelId !== null) {
+                        setTimeout(() => document.getElementById('rename-base-inp-' + editingRelId)?.focus(), 40);
+                    }
+                },
+
+                openLocalTrabalhoModal(modalidade) {
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    const stats = data ? app.utils.computeLocalTrabalhoStats(data) : null;
+                    if (!stats) return;
+
+                    let listaOps = [];
+                    let titulo = 'Operadores por Modalidade';
+                    if (modalidade === 'Home Office') {
+                        listaOps = stats.ho.operadores;
+                        titulo = `Home Office (${listaOps.length} operadores)`;
+                    } else if (modalidade === 'Presencial') {
+                        listaOps = stats.pr.operadores;
+                        titulo = `Presencial (${listaOps.length} operadores)`;
+                    } else {
+                        listaOps = stats.naoMapeados.map(o => ({ ...o, local: 'Não Mapeado', quadId: '-', criticos: '-', comuns: '-', tmaFmt: '-' }));
+                        titulo = `Sem Vínculo na Base Local (${listaOps.length} operadores)`;
+                    }
+
+                    const esc = (v) => app.ui._escapeAnaliseModalHtml ? app.ui._escapeAnaliseModalHtml(v) : String(v ?? '');
+                    const rowsHtml = listaOps.map(op => {
+                        const notaCor = op.media < 80 ? 'text-rose-600 dark:text-rose-400' : (op.media < 90 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400');
+                        return `
+                            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer" onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}')">
+                                <td class="py-2.5 px-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums">${esc(op.matricula)}</td>
+                                <td class="py-2.5 px-3 text-xs font-bold text-slate-800 dark:text-white">${esc(op.nome)}</td>
+                                <td class="py-2.5 px-3 text-xs text-center tabular-nums text-slate-600 dark:text-slate-300">${op.totalAvals}</td>
+                                <td class="py-2.5 px-3 text-xs text-center font-black tabular-nums ${notaCor}">${op.media}</td>
+                                <td class="py-2.5 px-3 text-xs text-center tabular-nums text-slate-600 dark:text-slate-300">${op.quadId || '-'}</td>
+                                <td class="py-2.5 px-3 text-xs text-center tabular-nums text-rose-600 dark:text-rose-400 font-bold">${op.criticos ?? '-'}</td>
+                                ${stats.hasTma ? `<td class="py-2.5 px-3 text-xs text-center tabular-nums text-slate-600 dark:text-slate-300">${op.tmaFmt || '-'}</td>` : ''}
+                            </tr>
+                        `;
+                    }).join('');
+
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-house-laptop text-sky-500 mr-2"></i> ${esc(titulo)}`;
+                    document.getElementById('modal-content').innerHTML = `
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">Clique em qualquer colaborador para abrir a auditoria individual completa.</p>
+                        <div class="overflow-x-auto max-h-[55vh] overflow-y-auto custom-scrollbar rounded-2xl border border-slate-200 dark:border-slate-700">
+                            <table class="w-full text-left border-collapse">
+                                <thead class="bg-slate-100 dark:bg-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 sticky top-0">
+                                    <tr>
+                                        <th class="py-2.5 px-3">Matrícula</th>
+                                        <th class="py-2.5 px-3">Operador</th>
+                                        <th class="py-2.5 px-3 text-center">Avals.</th>
+                                        <th class="py-2.5 px-3 text-center">Média</th>
+                                        <th class="py-2.5 px-3 text-center">Quad.</th>
+                                        <th class="py-2.5 px-3 text-center">Críticos</th>
+                                        ${stats.hasTma ? '<th class="py-2.5 px-3 text-center">TMA</th>' : ''}
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 dark:divide-slate-800">${rowsHtml}</tbody>
+                            </table>
+                        </div>
+                    `;
+                    document.getElementById('modal-actions').innerHTML = `<button onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2 bg-slate-800 hover:bg-black text-white rounded-xl font-bold text-xs transition-colors">Fechar</button>`;
+                    const modalBox = document.querySelector('#global-modal > div');
+                    if (modalBox) {
+                        modalBox.classList.remove('max-w-sm', 'max-w-lg', 'max-w-5xl');
+                        modalBox.classList.add('max-w-3xl');
+                    }
                     document.getElementById('global-modal').classList.remove('hidden');
                 },
 
@@ -40722,6 +41778,7 @@ storage: {
                                     </div>
                                 </div>
                                 <div class="flex flex-wrap items-center gap-2">
+                                    <button type="button" onclick="app.ui.openEditarTMACorteModal()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer tabular-nums" title="Alterar o tempo limite (TMA de corte) dos quadrantes"><i class="fa-solid fa-pen-to-square text-[11px]"></i> TMA Corte: ${app.utils.formatSecondsToTMA(metaTMAPresc)}</button>
                                     <button type="button" onclick="app.ui.openOndeAgirModal('tma_quad', 'Q2')" class="px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 text-xs font-bold shadow-xs hover:bg-purple-100"><i class="fa-solid fa-graduation-cap mr-1"></i> Q2 Treinamento (${tmaQ2.length})</button>
                                     <button type="button" onclick="app.ui.openOndeAgirModal('tma_quad', 'Q3')" class="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-xs font-bold shadow-xs hover:bg-blue-100"><i class="fa-solid fa-magnifying-glass-chart mr-1"></i> Q3 Qualidade (${tmaQ3.length})</button>
                                     <button type="button" onclick="app.ui.exportarPlanoOndeAgirXLSX('custom', opsComTMA, 'Matriz_Completa_Nota_vs_TMA')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs flex items-center gap-1.5"><i class="fa-solid fa-file-excel"></i> Baixar XLSX Matriz TMA</button>
@@ -41724,6 +42781,7 @@ storage: {
                     if (Array.isArray(this.analiseFiltroCiclo) && this.analiseFiltroCiclo.length > 0) { this.analiseFiltroCiclo = []; resetouFiltro = true; }
                     if (Array.isArray(this.analiseFiltroMaturidade) && this.analiseFiltroMaturidade.length > 0) { this.analiseFiltroMaturidade = []; resetouFiltro = true; }
                     if (Array.isArray(this.analiseFiltroQuadrante) && this.analiseFiltroQuadrante.length > 0) { this.analiseFiltroQuadrante = []; resetouFiltro = true; }
+                    if (Array.isArray(this.analiseFiltroLocal) && this.analiseFiltroLocal.length > 0) { this.analiseFiltroLocal = []; resetouFiltro = true; }
                     if (Array.isArray(this.analiseFiltroAssunto) && this.analiseFiltroAssunto.length > 0) { this.analiseFiltroAssunto = []; resetouFiltro = true; }
                     if (this.analiseFiltroMonitor) { this.analiseFiltroMonitor = ''; resetouFiltro = true; }
                     if (this.analiseIncluirDesligados === false) { this.analiseIncluirDesligados = true; resetouFiltro = true; }
@@ -41763,6 +42821,7 @@ storage: {
                         if (parsed && Array.isArray(parsed.relatorios) && parsed.relatorios.length > 0 && (!parsed.consolidado || !parsed.consolidado.evolutivoMesLabels)) {
                             const rhSnapSave = parsed.consolidado ? parsed.consolidado.rhSnapshot : null;
                             const tmaSnapSave = parsed.consolidado ? parsed.consolidado.tmaSnapshot : null;
+                            const localSnapSave = parsed.consolidado ? parsed.consolidado.localSnapshot : null;
                             const metaTMASave = parsed.consolidado ? parsed.consolidado.metaTMA : null;
                             try { app.admin.gerarInteligenciaCSV(); } catch (errGen) {}
                             if (rhSnapSave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.rhSnapshot) {
@@ -41770,6 +42829,9 @@ storage: {
                             }
                             if (tmaSnapSave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.tmaSnapshot) {
                                 app.analiseCSVDinamicoData.consolidado.tmaSnapshot = tmaSnapSave;
+                            }
+                            if (localSnapSave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.localSnapshot) {
+                                app.analiseCSVDinamicoData.consolidado.localSnapshot = localSnapSave;
                             }
                             if (metaTMASave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.metaTMA) {
                                 app.analiseCSVDinamicoData.consolidado.metaTMA = metaTMASave;
@@ -42480,6 +43542,7 @@ storage: {
                         { id: 'matrizdedesempenho', nome: 'Matriz de Desempenho', icon: 'fa-border-all', desc: '4 Quadrantes operacionais de nota' },
                         { id: 'ciclodematuridade', nome: 'Ciclo de Maturidade', icon: 'fa-seedling', desc: 'Curva de aprendizado x tempo de casa' },
                         { id: 'eficienciaoperacionalnotavstma', nome: 'Eficiência Operacional (TMA)', icon: 'fa-stopwatch', desc: 'Dispersão estratégica Nota x TMA' },
+                        { id: 'localdetrabalho', nome: 'Modalidade: Home Office vs. Presencial', icon: 'fa-house-laptop', desc: 'Comparativo e cruzamento por local de atuação' },
                         { id: 'motivosdecontato', nome: 'Motivos de Contato', icon: 'fa-tags', desc: 'Distribuição volumétrica por assunto/tema' },
                         { id: 'distribuicaodenotas', nome: 'Distribuição de Notas', icon: 'fa-ranking-star', desc: 'Histograma quantitativo de todas as notas' },
                         { id: 'auditoriaindividual', nome: 'Auditoria Individual', icon: 'fa-users-viewfinder', desc: 'Detalhamento analítico por colaborador' },
@@ -42550,7 +43613,7 @@ storage: {
                     if (!app.analiseCSVDinamicoData || !app.analiseCSVDinamicoData.consolidado) return;
                     const data = app.analiseCSVDinamicoData.consolidado;
                     if (!data.capitulosOcultos) data.capitulosOcultos = {};
-                    const ids = ['visaoexecutiva', 'engajamentoqualidade', 'evolucaohistorica', 'matrizdedesempenho', 'ciclodematuridade', 'eficienciaoperacionalnotavstma', 'motivosdecontato', 'distribuicaodenotas', 'auditoriaindividual', 'evidenciasfechamento'];
+                    const ids = ['visaoexecutiva', 'engajamentoqualidade', 'evolucaohistorica', 'matrizdedesempenho', 'ciclodematuridade', 'eficienciaoperacionalnotavstma', 'localdetrabalho', 'motivosdecontato', 'distribuicaodenotas', 'auditoriaindividual', 'evidenciasfechamento'];
                     ids.forEach(id => {
                         data.capitulosOcultos[id] = !!ocultar;
                     });
@@ -42609,6 +43672,7 @@ storage: {
                     this.analiseFiltroCiclo = [];
                     this.analiseFiltroMaturidade = [];
                     this.analiseFiltroQuadrante = [];
+                    this.analiseFiltroLocal = [];
                     this.analiseFiltroAssunto = [];
                     this.analiseFiltroCargo = '';
                     this.analiseFiltroMonitor = '';
@@ -43201,9 +44265,13 @@ storage: {
                     }
                     if (mainData && Array.isArray(mainData.relatorios) && mainData.relatorios.length > 0 && (!mainData.consolidado || !Array.isArray(mainData.consolidado.evolutivoMesLabels))) {
                         const rhSnapBackup = mainData.consolidado ? mainData.consolidado.rhSnapshot : null;
+                        const localSnapBackup = mainData.consolidado ? mainData.consolidado.localSnapshot : null;
                         try { app.admin.gerarInteligenciaCSV(); } catch (eGen) { console.warn('Aviso ao atualizar consolidado:', eGen); }
                         if (rhSnapBackup && mainData.consolidado && !mainData.consolidado.rhSnapshot) {
                             mainData.consolidado.rhSnapshot = rhSnapBackup;
+                        }
+                        if (localSnapBackup && mainData.consolidado && !mainData.consolidado.localSnapshot) {
+                            mainData.consolidado.localSnapshot = localSnapBackup;
                         }
                     }
                     let data = (mainData && mainData.consolidado && typeof mainData.consolidado === 'object') ? mainData.consolidado : null;
@@ -43494,12 +44562,19 @@ storage: {
                                                 <i class="fa-solid fa-user-clock text-emerald-500 w-4 text-center"></i> <span>Base de RH (Dias)</span>
                                                 <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
                                             </label>
-                                            <label class="px-4 py-3 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-3 transition-colors">
+                                            <label class="px-4 py-3 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-3 transition-colors border-b border-slate-100 dark:border-slate-700/50">
                                                 <i class="fa-solid fa-stopwatch text-amber-500 w-4 text-center"></i> <span>Base TMA (Opcional)</span>
                                                 <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.processarArquivoTMA(this)" onclick="this.value = null">
                                             </label>
+                                            <label class="px-4 py-3 hover:bg-sky-50 dark:hover:bg-sky-900/20 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-3 transition-colors">
+                                                <i class="fa-solid fa-house-laptop text-sky-500 w-4 text-center"></i> <span>Base Local (HO / Presencial)</span>
+                                                <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.processarArquivoLocalTrabalho(this)" onclick="this.value = null">
+                                            </label>
                                         </div>
                                     </div>
+                                    <button type="button" id="btn-guia-arquivos-analise" onclick="app.ui.openGuiaArquivosApresentacaoModal()" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 border border-white/20 text-white/80 hover:text-white inline-flex items-center justify-center transition-all cursor-pointer shrink-0" title="Guia de leitura, regras e nomes de colunas dos arquivos" aria-label="Guia de leitura e colunas dos arquivos">
+                                        <i class="fa-regular fa-circle-question text-sm"></i>
+                                    </button>
 
                                     <!-- DROPDOWN FERRAMENTAS -->
                                     <div class="relative group">
@@ -43608,30 +44683,10 @@ storage: {
                         });
                     }
                     const incluindoDesligados = (app.ui.analiseIncluirDesligados !== false) || !rhBaseCarregada;
-                    const renderAlertaSutilInativos = (contextoCurto) => {
-                        if (!rhBaseCarregada || qtdOpsInativosHist === 0) return '';
-                        if (!incluindoDesligados) {
-                            return `
-                                <div class="hideable-box -mt-7 mb-5 flex justify-center">
-                                    <div class="inline-flex flex-wrap items-center justify-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900 dark:bg-slate-800 text-white border border-slate-700 text-[11px] shadow-xs">
-                                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
-                                        <span>Recorte ativo (${contextoCurto}): <strong>${qtdOpsInativosHist}</strong> desligado(s) (${qtdLigsInativosHist} ligs.) ocultado(s).</span>
-                                        <button type="button" onclick="app.ui.setIncluirDesligadosFiltro(true)" class="px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-white font-bold transition-colors cursor-pointer">Incluir desligados</button>
-                                    </div>
-                                </div>
-                            `;
-                        }
-                        return `
-                            <div class="hideable-box -mt-7 mb-5 flex justify-center">
-                                <div class="inline-flex flex-wrap items-center justify-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
-                                    <i class="fa-solid fa-user-clock text-slate-400 text-[10px]"></i>
-                                    <span>Base histórica (${contextoCurto}): inclui <strong>${qtdOpsInativosHist}</strong> desligado(s) (${qtdLigsInativosHist} ligs.).</span>
-                                    <button type="button" onclick="app.ui.setIncluirDesligadosFiltro(false)" class="px-2 py-0.5 rounded-md bg-slate-200/80 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 font-bold transition-colors cursor-pointer">Somente ativos</button>
-                                </div>
-                            </div>
-                        `;
-                    };
+                    // O controle fica unificado exclusivamente em "Controles e Filtros" para não competir visualmente com os slides
+                    const renderAlertaSutilInativos = () => '';
 
+                    const localBaseCarregada = Boolean(data && data.localSnapshot && Object.keys(data.localSnapshot).length > 0);
                     // FILTROS COM VISUAL DE PÍLULAS CLICÁVEIS E GHOST BUTTON NA APRESENTAÇÃO
                     if (mainData && mainData.relatorios && mainData.relatorios.length > 0) {
                         const qcFiltroTop = app.ui.getQuadCfg();
@@ -43657,8 +44712,8 @@ storage: {
                                 <div class="flex justify-between items-center mb-4">
                                     <h3 class="text-xs font-black uppercase text-slate-500 tracking-widest flex items-center gap-2"><i class="fa-solid fa-filter text-blue-500"></i> Controles e Filtros</h3>
                                     <div class="flex flex-wrap items-center gap-2">
-                                        ${(app.ui.analiseFiltroQuadrante && app.ui.analiseFiltroQuadrante.length > 0) || (app.ui.analiseFiltroMes && app.ui.analiseFiltroMes.length > 0) || (app.ui.analiseFiltroCiclo && app.ui.analiseFiltroCiclo.length > 0) || (app.ui.analiseFiltroMaturidade && app.ui.analiseFiltroMaturidade.length > 0) || (app.ui.analiseFiltroRelatorio && app.ui.analiseFiltroRelatorio.length > 0) || app.ui.analiseFiltroCargo || app.ui.analiseIncluirDesligados === false ? `
-                                        <button onclick="app.ui.analiseFiltroCargo=''; app.ui.analiseFiltroRelatorio=[]; app.ui.analiseFiltroMes=[]; app.ui.analiseFiltroCiclo=[]; app.ui.analiseFiltroMaturidade=[]; app.ui.analiseFiltroQuadrante=[]; app.ui.analiseFiltroAssunto=[]; app.ui.analiseIncluirDesligados=true; app.admin.gerarInteligenciaCSV(); app.ui._refreshComMemoriaDeScroll()" class="bg-blue-50 text-blue-600 hover:bg-blue-100 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm"><i class="fa-solid fa-rotate-left mr-1"></i> Limpar Filtros</button>
+                                        ${(app.ui.analiseFiltroQuadrante && app.ui.analiseFiltroQuadrante.length > 0) || (app.ui.analiseFiltroLocal && app.ui.analiseFiltroLocal.length > 0) || (app.ui.analiseFiltroMes && app.ui.analiseFiltroMes.length > 0) || (app.ui.analiseFiltroCiclo && app.ui.analiseFiltroCiclo.length > 0) || (app.ui.analiseFiltroMaturidade && app.ui.analiseFiltroMaturidade.length > 0) || (app.ui.analiseFiltroRelatorio && app.ui.analiseFiltroRelatorio.length > 0) || app.ui.analiseFiltroCargo || app.ui.analiseIncluirDesligados === false ? `
+                                        <button onclick="app.ui.analiseFiltroCargo=''; app.ui.analiseFiltroRelatorio=[]; app.ui.analiseFiltroMes=[]; app.ui.analiseFiltroCiclo=[]; app.ui.analiseFiltroMaturidade=[]; app.ui.analiseFiltroQuadrante=[]; app.ui.analiseFiltroLocal=[]; app.ui.analiseFiltroAssunto=[]; app.ui.analiseIncluirDesligados=true; app.admin.gerarInteligenciaCSV(); app.ui._refreshComMemoriaDeScroll()" class="bg-blue-50 text-blue-600 hover:bg-blue-100 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm"><i class="fa-solid fa-rotate-left mr-1"></i> Limpar Filtros</button>
                                         ` : ''}
                                         <button onclick="app.ui.openGerenciarBasesModal()" class="bg-slate-100 text-slate-700 hover:bg-slate-200 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm ${this.analiseEditMode ? 'hidden' : ''}"><i class="fa-solid fa-database mr-1"></i> Gerenciar Bases</button>
                                         <button type="button" onclick="app.ui.solicitarTrocarApresentacao()" class="bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm cursor-pointer ${(this.analiseEditMode || app.isGuest) ? 'hidden' : ''}"><i class="fa-solid fa-repeat mr-1"></i> Trocar de Apresentação</button>
@@ -43740,6 +44795,22 @@ storage: {
                                                 const isActive = app.ui.analiseFiltroAssunto && app.ui.analiseFiltroAssunto.includes(a);
                                                 const btnClass = isActive ? 'bg-pink-600 text-white border-pink-600 shadow-md transform -translate-y-0.5' : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-pink-300 dark:hover:border-pink-600';
                                                 return `<button onclick="app.ui.toggleAssuntoFiltro('${a}')" class="px-3 py-1 rounded-full text-[10px] font-bold transition-all border ${btnClass}">${a}</button>`;
+                                            }).join('')}
+                                        </div>
+                                    </div>` : ''}
+
+                                    ${localBaseCarregada ? `
+                                    <div class="xl:col-span-6">
+                                        <div class="text-[10px] uppercase font-bold text-slate-400 mb-2">Local de Trabalho (Base Local):</div>
+                                        <div class="flex flex-wrap gap-2">
+                                            ${[
+                                                { id: 'Home Office', label: 'Home Office', activeCls: 'bg-sky-600 text-white border-sky-600 shadow-md transform -translate-y-0.5', hoverCls: 'hover:border-sky-400 dark:hover:border-sky-500' },
+                                                { id: 'Presencial', label: 'Presencial', activeCls: 'bg-indigo-600 text-white border-indigo-600 shadow-md transform -translate-y-0.5', hoverCls: 'hover:border-indigo-400 dark:hover:border-indigo-500' },
+                                                { id: 'Não Mapeado', label: 'Não Mapeado', activeCls: 'bg-slate-600 text-white border-slate-600 shadow-md transform -translate-y-0.5', hoverCls: 'hover:border-slate-400 dark:hover:border-slate-500' }
+                                            ].map(lp => {
+                                                const isActive = app.ui.analiseFiltroLocal && app.ui.analiseFiltroLocal.includes(lp.id);
+                                                const btnClass = isActive ? lp.activeCls : `bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 ${lp.hoverCls}`;
+                                                return `<button type="button" onclick="app.ui.toggleLocalFiltro('${lp.id}')" class="px-3 py-1 rounded-full text-[10px] font-bold transition-all border ${btnClass}">${lp.label}</button>`;
                                             }).join('')}
                                         </div>
                                     </div>` : ''}
@@ -44295,145 +45366,224 @@ storage: {
                             const q4List = opsComTMA.filter(o => o.quad && o.quad.id === 'Q4');
 
                             const pct = (cnt) => ((cnt / totalOpsTMA) * 100).toFixed(1);
-                            const aderentesTMA = q1List.length + q3List.length;
-                            const pctAderencia = pct(aderentesTMA);
+                            const metaTmaFmt = app.utils.formatSecondsToTMA(metaTMA);
+                            app.ui._tmaQuadInfoAtivo = null;
+                            app.ui._tmaQuadMetaInfo = { metaNota, metaTmaFmt };
 
-                            const allX = opsComTMA.map(p => p.tmaSegundos);
-                            const allY = opsComTMA.map(p => p.media);
-                            const minXTMA = Math.max(0, Math.floor(Math.min(...allX, metaTMA) * 0.8));
-                            const maxXTMA = Math.ceil(Math.max(...allX, metaTMA) * 1.15);
-                            const minYTMA = Math.max(0, Math.floor((Math.min(...allY, metaNota) - 5) / 5) * 5);
-                            const maxYTMA = 100;
-
-                            const wSvg = 860, hSvg = 380, padL = 60, padR = 30, padT = 32, padB = 40;
-                            const spanXTMA = Math.max(60, maxXTMA - minXTMA);
-                            const spanYTMA = Math.max(10, maxYTMA - minYTMA);
-                            const xAtTMA = (sec) => padL + ((sec - minXTMA) / spanXTMA) * (wSvg - padL - padR);
-                            const yAtTMA = (not) => padT + (1 - ((not - minYTMA) / spanYTMA)) * (hSvg - padT - padB);
-
-                            const xMetaSvg = xAtTMA(metaTMA);
-                            const yMetaSvg = yAtTMA(metaNota);
-
-                            const svgTmaScatterHtml = `
-                                <svg viewBox="0 0 ${wSvg} ${hSvg}" class="w-full h-80 md:h-[400px] select-none overflow-visible">
-                                    <!-- Fundo sutil dos 4 Quadrantes com cores temáticas -->
-                                    <rect x="${padL}" y="${padT}" width="${Math.max(0, xMetaSvg - padL)}" height="${Math.max(0, yMetaSvg - padT)}" fill="#10b981" fill-opacity="0.06"/>
-                                    <rect x="${xMetaSvg}" y="${padT}" width="${Math.max(0, wSvg - padR - xMetaSvg)}" height="${Math.max(0, yMetaSvg - padT)}" fill="#a855f7" fill-opacity="0.06"/>
-                                    <rect x="${padL}" y="${yMetaSvg}" width="${Math.max(0, xMetaSvg - padL)}" height="${Math.max(0, hSvg - padB - yMetaSvg)}" fill="#3b82f6" fill-opacity="0.06"/>
-                                    <rect x="${xMetaSvg}" y="${yMetaSvg}" width="${Math.max(0, wSvg - padR - xMetaSvg)}" height="${Math.max(0, hSvg - padB - yMetaSvg)}" fill="#ef4444" fill-opacity="0.06"/>
-
-                                    <!-- Borda do gráfico -->
-                                    <rect x="${padL}" y="${padT}" width="${wSvg - padL - padR}" height="${hSvg - padT - padB}" fill="none" stroke="currentColor" class="text-slate-200 dark:text-slate-700" stroke-width="1"/>
-
-                                    <!-- Linhas de Corte das Metas (Crosshair) -->
-                                    <line x1="${xMetaSvg.toFixed(1)}" y1="${padT}" x2="${xMetaSvg.toFixed(1)}" y2="${hSvg - padB}" stroke="#06b6d4" stroke-width="2" stroke-dasharray="5 4"/>
-                                    <line x1="${padL}" y1="${yMetaSvg.toFixed(1)}" x2="${wSvg - padR}" y2="${yMetaSvg.toFixed(1)}" stroke="#10b981" stroke-width="2" stroke-dasharray="5 4"/>
-
-                                    <!-- Selos e Textos dos Quadrantes -->
-                                    <text x="${padL + 12}" y="${padT + 18}" class="fill-emerald-700 dark:fill-emerald-400 text-[10px] font-black uppercase tracking-wider">Q1 · Benchmark (${q1List.length} ops &bull; ${pct(q1List.length)}%)</text>
-                                    <text x="${padL + 12}" y="${padT + 30}" class="fill-slate-400 text-[9px] font-medium">Nota Alta + TMA Baixo (Eficiente)</text>
-
-                                    <text x="${wSvg - padR - 12}" y="${padT + 18}" text-anchor="end" class="fill-purple-700 dark:fill-purple-400 text-[10px] font-black uppercase tracking-wider">Q2 · Prolixo (${q2List.length} ops &bull; ${pct(q2List.length)}%)</text>
-                                    <text x="${wSvg - padR - 12}" y="${padT + 30}" text-anchor="end" class="fill-slate-400 text-[9px] font-medium">Nota Alta + TMA Alto (Treinamento)</text>
-
-                                    <text x="${padL + 12}" y="${hSvg - padB - 22}" class="fill-blue-700 dark:fill-blue-400 text-[10px] font-black uppercase tracking-wider">Q3 · Despachador (${q3List.length} ops &bull; ${pct(q3List.length)}%)</text>
-                                    <text x="${padL + 12}" y="${hSvg - padB - 10}" class="fill-slate-400 text-[9px] font-medium">Nota Baixa + TMA Baixo (Qualidade)</text>
-
-                                    <text x="${wSvg - padR - 12}" y="${hSvg - padB - 22}" text-anchor="end" class="fill-red-700 dark:fill-red-400 text-[10px] font-black uppercase tracking-wider">Q4 · Atenção Crítica (${q4List.length} ops &bull; ${pct(q4List.length)}%)</text>
-                                    <text x="${wSvg - padR - 12}" y="${hSvg - padB - 10}" text-anchor="end" class="fill-slate-400 text-[9px] font-medium">Nota Baixa + TMA Alto (Duplo Ofensor)</text>
-
-                                    <!-- Marcadores das Metas nos Eixos -->
-                                    <text x="${xMetaSvg.toFixed(1)}" y="${hSvg - padB + 14}" text-anchor="middle" class="fill-cyan-600 dark:fill-cyan-400 text-[9px] font-black">Meta TMA (${app.utils.formatSecondsToTMA(metaTMA)})</text>
-                                    <text x="${padL - 8}" y="${Number(yMetaSvg.toFixed(1)) + 3}" text-anchor="end" class="fill-emerald-600 dark:fill-emerald-400 text-[9px] font-black">Meta ${metaNota}%</text>
-
-                                    <!-- Pontos Dispersos dos Colaboradores -->
-                                    ${opsComTMA.map(op => {
-                                        const cx = xAtTMA(op.tmaSegundos).toFixed(1);
-                                        const cy = yAtTMA(op.media).toFixed(1);
-                                        const cor = op.quad?.corHex || '#06b6d4';
-                                        return `<g class="cursor-pointer group" onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}')">
-                                            <circle cx="${cx}" cy="${cy}" r="6" fill="${cor}" fill-opacity="0.85" stroke="#ffffff" stroke-width="1.5" class="transition-all hover:scale-125 hover:stroke-slate-900"/>
-                                            <title>${op.nome} (${op.matricula})&#10;Nota: ${op.media}%&#10;TMA: ${op.tmaFormatado}&#10;${op.quad?.quadrante || ''}</title>
-                                        </g>`;
-                                    }).join('')}
-                                </svg>
-                            `;
+                            const quadCardsTma = [
+                                { id: 'Q1', titulo: 'Q1 · Benchmark', count: q1List.length, dot: 'bg-emerald-500', txt: 'text-emerald-600 dark:text-emerald-400', tip: `Nota >= ${metaNota}% e TMA <= ${metaTmaFmt}: alta qualidade dentro do tempo.` },
+                                { id: 'Q2', titulo: 'Q2 · Prolixo', count: q2List.length, dot: 'bg-purple-500', txt: 'text-purple-600 dark:text-purple-400', tip: `Nota >= ${metaNota}% e TMA > ${metaTmaFmt}: entrega qualidade, mas excede o tempo.` },
+                                { id: 'Q3', titulo: 'Q3 · Despachador', count: q3List.length, dot: 'bg-blue-500', txt: 'text-blue-600 dark:text-blue-400', tip: `Nota < ${metaNota}% e TMA <= ${metaTmaFmt}: atende rápido, mas com desvios de nota.` },
+                                { id: 'Q4', titulo: 'Q4 · Atenção Crítica', count: q4List.length, dot: 'bg-red-500', txt: 'text-red-600 dark:text-red-400', tip: `Nota < ${metaNota}% e TMA > ${metaTmaFmt}: duplo ofensor (nota e tempo fora da meta).` }
+                            ];
 
                             html += wrapCapitulo('eficienciaoperacionalnotavstma', `
                                 ${renderChapterTitle('Eficiência Operacional: Nota vs. TMA', 'Dispersão estratégica entre Qualidade Técnica (Nota) e Tempo Médio de Atendimento (TMA) nos 4 Quadrantes.', 'fa-stopwatch', 'cyan')}
                                 ${renderAlertaSutilInativos('Eficiência Operacional: Nota vs. TMA')}
 
-                                <div class="hideable-box relative mb-8 animate-fade-in space-y-4">
+                                <div class="hideable-box relative mb-8 animate-fade-in">
                                     ${btnHideCode}
-                                    <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 md:p-6 shadow-sm">
-                                        <!-- Top bar com Métricas Resumidas + Botão de atalho para Q&T -->
-                                        <div class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100 dark:border-slate-800">
+                                    <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 md:p-6 shadow-sm space-y-4">
+                                        <!-- Cabeçalho limpo -->
+                                        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
                                             <div class="flex items-center gap-3">
-                                                <div class="w-10 h-10 rounded-2xl bg-cyan-50 dark:bg-cyan-900/30 text-cyan-600 dark:text-cyan-400 flex items-center justify-center text-lg shadow-inner border border-cyan-100 dark:border-cyan-800/50">
+                                                <div class="w-10 h-10 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center text-base border border-slate-200/80 dark:border-slate-700">
                                                     <i class="fa-solid fa-chart-line"></i>
                                                 </div>
                                                 <div>
-                                                    <h3 class="text-sm md:text-base font-black text-slate-800 dark:text-white flex items-center gap-2">
+                                                    <h3 class="text-sm md:text-base font-black text-slate-800 dark:text-white">
                                                         Mapa de Dispersão: Qualidade Técnica x Tempo Médio (TMA)
                                                     </h3>
-                                                    <p class="text-xs text-slate-500 dark:text-slate-400">
-                                                        ${totalOpsTMA} operadores avaliados &bull; TMA Médio Geral: <strong class="text-slate-700 dark:text-slate-200">${app.utils.formatSecondsToTMA(mediaGeralTMA)}</strong> (Meta: ${app.utils.formatSecondsToTMA(metaTMA)}) &bull; Meta Nota: <strong>${metaNota}%</strong>
+                                                    <p class="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                                        ${totalOpsTMA} colaboradores &bull; TMA Médio: <strong class="text-slate-700 dark:text-slate-200">${app.utils.formatSecondsToTMA(mediaGeralTMA)}</strong> (Meta ${metaTmaFmt}) &bull; Meta Nota: <strong class="text-slate-700 dark:text-slate-200">${metaNota}%</strong>
                                                     </p>
                                                 </div>
                                             </div>
                                             <div class="flex flex-wrap items-center gap-2">
-                                                <button type="button" onclick="app.ui.renderTab('qualidade_treinamento')" class="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 text-xs font-bold transition-all border border-indigo-200 dark:border-indigo-800/80 shadow-xs flex items-center gap-1.5" title="Ir para a aba Qualidade & Treinamento">
-                                                    <i class="fa-solid fa-arrow-up-right-from-square"></i> Ver Prescrição Operacional em Q&amp;T
+                                                <button type="button" onclick="app.ui.openEditarTMACorteModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all border border-slate-200/80 dark:border-slate-700 flex items-center gap-1.5 cursor-pointer tabular-nums" title="Alterar o TMA de corte da matriz Nota x TMA">
+                                                    <i class="fa-solid fa-pen-to-square text-[11px]"></i> TMA de Corte: ${metaTmaFmt}
+                                                </button>
+                                                <button type="button" onclick="app.ui.renderTab('qualidade_treinamento')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all border border-slate-200/80 dark:border-slate-700 flex items-center gap-1.5 cursor-pointer" title="Ir para a aba Qualidade & Treinamento">
+                                                    <i class="fa-solid fa-arrow-up-right-from-square text-[11px]"></i> Prescrições Q&amp;T
                                                 </button>
                                             </div>
                                         </div>
 
-                                        <!-- 4 Badges de Contagem de Quadrantes -->
-                                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
-                                            <div class="bg-emerald-50/60 dark:bg-emerald-950/20 p-2.5 rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 flex items-center justify-between">
-                                                <div>
-                                                    <div class="text-[9px] font-bold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider">Q1 · Benchmark</div>
-                                                    <div class="text-lg font-black text-emerald-600 dark:text-emerald-400 tabular-nums">${q1List.length} <span class="text-[10px] font-bold text-slate-400">(${pct(q1List.length)}%)</span></div>
+                                        <!-- 4 Cards Corporativos dos Quadrantes com ícone ? explicativo -->
+                                        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                                            ${quadCardsTma.map(q => `
+                                                <div class="rounded-2xl bg-slate-50/75 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-700/80 p-3 flex items-center justify-between gap-2">
+                                                    <div class="min-w-0">
+                                                        <div class="flex items-center gap-1.5">
+                                                            <span class="w-2 h-2 rounded-full ${q.dot} shrink-0"></span>
+                                                            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">${q.titulo}</span>
+                                                            <button type="button" onclick="app.ui.toggleQuadranteInfoTMA('${q.id}')" title="${q.tip} Clique para detalhar." aria-label="Explicar ${q.titulo}" class="w-4 h-4 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-700 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0">
+                                                                <i class="fa-regular fa-circle-question text-[11px]"></i>
+                                                            </button>
+                                                        </div>
+                                                        <div class="text-lg font-black ${q.txt} tabular-nums mt-1">${q.count} <span class="text-[11px] font-semibold text-slate-400">(${pct(q.count)}%)</span></div>
+                                                    </div>
                                                 </div>
-                                                <span class="w-3 h-3 rounded-full bg-emerald-500 shadow-xs"></span>
-                                            </div>
-                                            <div class="bg-purple-50/60 dark:bg-purple-950/20 p-2.5 rounded-xl border border-purple-200/80 dark:border-purple-800/50 flex items-center justify-between">
-                                                <div>
-                                                    <div class="text-[9px] font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider">Q2 · Prolixo</div>
-                                                    <div class="text-lg font-black text-purple-600 dark:text-purple-400 tabular-nums">${q2List.length} <span class="text-[10px] font-bold text-slate-400">(${pct(q2List.length)}%)</span></div>
-                                                </div>
-                                                <span class="w-3 h-3 rounded-full bg-purple-500 shadow-xs"></span>
-                                            </div>
-                                            <div class="bg-blue-50/60 dark:bg-blue-950/20 p-2.5 rounded-xl border border-blue-200/80 dark:border-blue-800/50 flex items-center justify-between">
-                                                <div>
-                                                    <div class="text-[9px] font-bold text-blue-700 dark:text-blue-300 uppercase tracking-wider">Q3 · Despachador</div>
-                                                    <div class="text-lg font-black text-blue-600 dark:text-blue-400 tabular-nums">${q3List.length} <span class="text-[10px] font-bold text-slate-400">(${pct(q3List.length)}%)</span></div>
-                                                </div>
-                                                <span class="w-3 h-3 rounded-full bg-blue-500 shadow-xs"></span>
-                                            </div>
-                                            <div class="bg-red-50/60 dark:bg-red-950/20 p-2.5 rounded-xl border border-red-200/80 dark:border-red-800/50 flex items-center justify-between">
-                                                <div>
-                                                    <div class="text-[9px] font-bold text-red-700 dark:text-red-300 uppercase tracking-wider">Q4 · Atenção Crítica</div>
-                                                    <div class="text-lg font-black text-red-600 dark:text-red-400 tabular-nums">${q4List.length} <span class="text-[10px] font-bold text-slate-400">(${pct(q4List.length)}%)</span></div>
-                                                </div>
-                                                <span class="w-3 h-3 rounded-full bg-red-500 shadow-xs"></span>
-                                            </div>
+                                            `).join('')}
                                         </div>
 
-                                        <!-- Área do Gráfico de Dispersão Interativo (Chart.js) -->
-                                        <div class="w-full h-80 md:h-[420px] relative">
+                                        <!-- Painel expansível ao clicar no ícone ? de qualquer quadrante -->
+                                        <div id="tma-quad-help-panel" class="hidden"></div>
+
+                                        <!-- Gráfico de Dispersão Único (Chart.js) -->
+                                        <div class="w-full h-80 md:h-[420px] relative pt-1">
                                             <canvas id="chart-tma-dispersao" class="w-full h-full"></canvas>
                                         </div>
-
-                                        <!-- Espelho Vetorial Garantido SVG (visível para impressão e renderização instantânea) -->
-                                        <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
-                                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2 flex items-center justify-between">
-                                                <span><i class="fa-solid fa-shapes text-cyan-500 mr-1"></i> Espelho Gráfico da Dispersão (${totalOpsTMA} colaboradores plotados)</span>
-                                                <span>Passe o mouse ou clique no ponto para abrir o perfil</span>
-                                            </div>
-                                            ${svgTmaScatterHtml}
+                                        <div class="text-[11px] text-slate-400 text-right">
+                                            Clique em qualquer ponto do gráfico para abrir o perfil do colaborador.
                                         </div>
                                     </div>
+                                </div>
+                            `);
+                        }
+                    }
+
+                    // --- CAPÍTULO OPCIONAL: MODALIDADE DE TRABALHO (HOME OFFICE vs. PRESENCIAL) ---
+                    const localSnapshotConsolidado = data && data.localSnapshot && Object.keys(data.localSnapshot).length > 0 ? data.localSnapshot : null;
+                    if (localSnapshotConsolidado) {
+                        const localStats = app.utils.computeLocalTrabalhoStats(data, localSnapshotConsolidado);
+                        if (localStats && localStats.totalMapeadosOps > 0) {
+                            const { ho, pr, naoMapeados, hasTma, hasRh, totalMapeadosOps } = localStats;
+                            const deltaNota = parseFloat((ho.mediaNota - pr.mediaNota).toFixed(1));
+                            const deltaCrit = parseFloat((ho.taxaCriticaPct - pr.taxaCriticaPct).toFixed(1));
+                            const fmtSigned = (v, suffix = '') => `${v > 0 ? '+' : ''}${v}${suffix}`;
+                            const qcLocCap = app.ui.getQuadCfg ? app.ui.getQuadCfg() : { nomeQ1: 'Excelente', nomeQ2: 'Bom', nomeQ3: 'Regular', nomeQ4: 'Atenção' };
+                            const escLoc = (v) => app.ui._escapeAnaliseModalHtml ? app.ui._escapeAnaliseModalHtml(v) : String(v ?? '');
+
+                            let sinteseExecutiva = '';
+                            if (ho.qtdOps > 0 && pr.qtdOps > 0) {
+                                const melhorNota = Math.abs(deltaNota) < 0.2
+                                    ? 'Equilíbrio técnico entre Home Office e Presencial na média de qualidade'
+                                    : (deltaNota > 0
+                                        ? `Home Office lidera a qualidade com ${deltaNota.toFixed(1)} p.p. acima do Presencial`
+                                        : `Presencial lidera a qualidade com ${Math.abs(deltaNota).toFixed(1)} p.p. acima do Home Office`);
+                                const critObs = Math.abs(deltaCrit) >= 0.5
+                                    ? (deltaCrit > 0
+                                        ? ` · incidência crítica ${deltaCrit.toFixed(1)} p.p. maior no Home Office`
+                                        : ` · incidência crítica ${Math.abs(deltaCrit).toFixed(1)} p.p. menor no Home Office`)
+                                    : '';
+                                const tmaObs = (hasTma && ho.tmaMedioSeg && pr.tmaMedioSeg)
+                                    ? ` · TMA Médio: ${ho.tmaMedioFmt} (HO) vs ${pr.tmaMedioFmt} (Presencial)`
+                                    : '';
+                                sinteseExecutiva = `${melhorNota}${critObs}${tmaObs}.`;
+                            } else {
+                                const ativoMod = ho.qtdOps > 0 ? 'Home Office' : 'Presencial';
+                                sinteseExecutiva = `Recorte atual concentra ${totalMapeadosOps} colaborador(es) mapeados exclusivamente em ${ativoMod}.`;
+                            }
+
+                            const renderModalidadeCard = (mod, corBadge, iconeCls, corAccent) => `
+                                <div class="rounded-2xl bg-slate-50/75 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-700/80 p-5 flex flex-col gap-4">
+                                    <div class="flex items-start justify-between gap-3 pb-3 border-b border-slate-200/70 dark:border-slate-700/70">
+                                        <div class="flex items-center gap-3">
+                                            <div class="w-10 h-10 rounded-xl ${corBadge} flex items-center justify-center text-base shrink-0">
+                                                <i class="fa-solid ${iconeCls}"></i>
+                                            </div>
+                                            <div>
+                                                <h4 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-wide">${mod.label}</h4>
+                                                <p class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">${mod.qtdOps} colaboradores (${mod.pctOps}%) &bull; ${mod.totalAvals} monitorias</p>
+                                            </div>
+                                        </div>
+                                        <button type="button" onclick="app.ui.openLocalTrabalhoModal('${mod.label}')" class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:border-slate-400 transition cursor-pointer shrink-0">
+                                            Ver equipe
+                                        </button>
+                                    </div>
+                                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                        <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
+                                            <div class="text-[10px] font-bold uppercase text-slate-400">Nota Média</div>
+                                            <div class="text-xl font-black ${corAccent} tabular-nums mt-0.5">${mod.mediaNota}%</div>
+                                        </div>
+                                        <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
+                                            <div class="text-[10px] font-bold uppercase text-slate-400">Conformidade 100%</div>
+                                            <div class="text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">${mod.conformidadePct}%</div>
+                                        </div>
+                                        <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
+                                            <div class="text-[10px] font-bold uppercase text-slate-400">Taxa Críticas</div>
+                                            <div class="text-xl font-black text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">${mod.taxaCriticaPct}%</div>
+                                        </div>
+                                        <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
+                                            <div class="text-[10px] font-bold uppercase text-slate-400">Desvios / Av.</div>
+                                            <div class="text-base font-black text-slate-700 dark:text-slate-200 tabular-nums mt-0.5">${mod.mediaDesviosComuns}</div>
+                                        </div>
+                                        ${hasTma ? `
+                                        <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
+                                            <div class="text-[10px] font-bold uppercase text-slate-400">TMA Médio</div>
+                                            <div class="text-base font-black text-cyan-600 dark:text-cyan-400 tabular-nums mt-0.5">${mod.tmaMedioFmt || '--:--:--'}</div>
+                                        </div>` : ''}
+                                        ${hasRh ? `
+                                        <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
+                                            <div class="text-[10px] font-bold uppercase text-slate-400">Casa Média</div>
+                                            <div class="text-xs font-black text-slate-700 dark:text-slate-200 tabular-nums mt-1">${mod.diasCasaFmt || '-'}</div>
+                                        </div>` : ''}
+                                        ${mod.taxaFeedbackPct !== null ? `
+                                        <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
+                                            <div class="text-[10px] font-bold uppercase text-slate-400">Aderência FB</div>
+                                            <div class="text-base font-black text-slate-700 dark:text-slate-200 tabular-nums mt-0.5">${mod.taxaFeedbackPct}%</div>
+                                        </div>` : ''}
+                                    </div>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <div class="rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-900/40 p-3">
+                                            <div class="text-[10px] font-black uppercase text-rose-600 dark:text-rose-400 mb-1.5">Top Falhas Críticas</div>
+                                            ${mod.topCriticos.length > 0 ? mod.topCriticos.map(item => `<div class="text-[11px] text-slate-700 dark:text-slate-300 truncate" title="${escLoc(item.q)}"><strong class="text-rose-600 dark:text-rose-400 tabular-nums mr-1">${item.qtd}x</strong>${escLoc(item.q)}</div>`).join('') : '<div class="text-[11px] text-slate-400 italic">Sem falhas críticas</div>'}
+                                        </div>
+                                        <div class="rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 p-3">
+                                            <div class="text-[11px] sm:text-[10px] font-black uppercase text-amber-700 dark:text-amber-400 mb-1.5">Top Desvios Comuns</div>
+                                            ${mod.topDesvios.length > 0 ? mod.topDesvios.map(item => `<div class="text-[11px] text-slate-700 dark:text-slate-300 truncate" title="${escLoc(item.q)}"><strong class="text-amber-600 dark:text-amber-400 tabular-nums mr-1">${item.qtd}x</strong>${escLoc(item.q)}</div>`).join('') : '<div class="text-[11px] text-slate-400 italic">Sem desvios comuns</div>'}
+                                        </div>
+                                    </div>
+                                </div>
+                            `;
+
+                            html += wrapCapitulo('localdetrabalho', `
+                                ${renderChapterTitle('Modalidade: Home Office vs. Presencial', 'Cruzamento comparativo de qualidade, conformidade, falhas críticas, quadrantes e indicadores auxiliares por local de atuação.', 'fa-house-laptop', 'cyan')}
+
+                                <div class="hideable-box relative mb-8 animate-fade-in">
+                                    ${btnHideCode}
+                                    <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 md:p-6 shadow-sm space-y-5">
+                                        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                                            <div>
+                                                <h3 class="text-sm md:text-base font-black text-slate-800 dark:text-white">Desempenho Cruzado por Modalidade</h3>
+                                                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${sinteseExecutiva}</p>
+                                            </div>
+                                            <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                                                ${(ho.qtdOps > 0 && pr.qtdOps > 0) ? `
+                                                <span class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 tabular-nums">
+                                                    Delta Nota (HO vs Pres.): ${fmtSigned(deltaNota, ' p.p.')}
+                                                </span>` : ''}
+                                                ${naoMapeados.length > 0 ? `
+                                                <button type="button" onclick="app.ui.openLocalTrabalhoModal('Não Mapeado')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 transition cursor-pointer tabular-nums">
+                                                    ${naoMapeados.length} sem vínculo
+                                                </button>` : ''}
+                                            </div>
+                                        </div>
+
+                                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                                            ${renderModalidadeCard(ho, 'bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-400', 'fa-house-laptop', 'text-sky-600 dark:text-sky-400')}
+                                            ${renderModalidadeCard(pr, 'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400', 'fa-building', 'text-indigo-600 dark:text-indigo-400')}
+                                        </div>
+
+                                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+                                            <div class="rounded-2xl bg-slate-50/60 dark:bg-slate-800/35 border border-slate-200/70 dark:border-slate-700/70 p-4">
+                                                <div class="text-[11px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 mb-3">Comparativo Qualidade &amp; Risco Crítico (%)</div>
+                                                <div class="relative w-full h-60"><canvas id="chart-local-comparativo"></canvas></div>
+                                            </div>
+                                            <div class="rounded-2xl bg-slate-50/60 dark:bg-slate-800/35 border border-slate-200/70 dark:border-slate-700/70 p-4">
+                                                <div class="text-[11px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 mb-3">Distribuição nos Quadrantes (${qcLocCap.nomeQ1 || 'Q1'} a ${qcLocCap.nomeQ4 || 'Q4'})</div>
+                                                <div class="relative w-full h-60"><canvas id="chart-local-quadrantes"></canvas></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            `);
+                        } else {
+                            html += wrapCapitulo('localdetrabalho', `
+                                ${renderChapterTitle('Modalidade: Home Office vs. Presencial', 'Base Local carregada na sessão, aguardando vínculo de matrícula para cruzamento.', 'fa-house-laptop', 'cyan')}
+                                <div class="hideable-box relative mb-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                                    Nenhuma matrícula da Base Local coincidiu com os operadores filtrados neste recorte. Caso o relatório principal contenha apenas nomes, importe também a <strong>Base de RH (Dias)</strong> para vincular Matrícula e Nome.
                                 </div>
                             `);
                         }
@@ -50197,20 +51347,15 @@ storage: {
                                     matchCount++;
                                 }
             
-                                const titulo = String(getValByKeyword(row, 'TITULO|TÍTULO') || '').toLowerCase();
                                 const operacao = app.utils.fixEncoding(String(getValByKeyword(row, 'ORGANIZACOES/GRUPOS|OPERACAO|OPERAÇÃO|CAMPANHA|SETOR|ORGANIZACOES|GRUPOS') || '')).toUpperCase().trim();
-                                const isNeutro = titulo.includes('neutro') || operacao.includes('NEUTROS');
-            
-                                let notaFinalLida = 'N/A';
-                                if (!isNeutro) {
-                                    let val1 = getValByKeyword(row, 'NOTA');
-                                    let val2 = getValByKeyword(row, 'RESULTADO');
-                                    let val3 = getValByKeyword(row, 'PONTUACAO DE FORMULARIO|PONTUACAO|PONTUAÇÃO');
-                                    let notaRaw = (val1 !== undefined && val1 !== "") ? val1 : ((val2 !== undefined && val2 !== "") ? val2 : ((val3 !== undefined && val3 !== "") ? val3 : 100));
-                                    
-                                    if (typeof notaRaw === 'string') notaRaw = notaRaw.replace('%', '').replace(',', '.');
-                                    notaFinalLida = parseFloat(notaRaw);
-                                }
+
+                                let val1 = getValByKeyword(row, 'NOTA');
+                                let val2 = getValByKeyword(row, 'RESULTADO');
+                                let val3 = getValByKeyword(row, 'PONTUACAO DE FORMULARIO|PONTUACAO|PONTUAÇÃO');
+                                let notaRaw = (val1 !== undefined && val1 !== "") ? val1 : ((val2 !== undefined && val2 !== "") ? val2 : ((val3 !== undefined && val3 !== "") ? val3 : 100));
+
+                                if (typeof notaRaw === 'string') notaRaw = notaRaw.replace('%', '').replace(',', '.');
+                                let notaFinalLida = parseFloat(notaRaw);
             
                                 let opNomeRaw = app.utils.fixEncoding(String(getValByKeyword(row, 'FUNCIONARIO|OPERADOR|COLABORADOR|ATENDENTE|AGENTE', 'AVALIADOR|MONITOR|AUDITOR|PONTUACAO') || 'Não Identificado')).trim();
                                 let opNomeDetalhe = opNomeRaw.includes(',') ? this.inverterNomeVirgula(opNomeRaw) : opNomeRaw;
@@ -51475,8 +52620,17 @@ storage: {
                 processarTempoDeCasa(input) {
                     const file = input.files[0];
                     if (!file) return;
+                    const fromBasesModal = Boolean(input && input.dataset && input.dataset.fromBasesModal === '1');
+                    const notifyMsg = (title, html, type) => {
+                        if (fromBasesModal && app.ui && typeof app.ui.showToast === 'function') {
+                            app.ui.showToast(String(html || title).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), type);
+                        } else {
+                            app.ui.showAlert(title, html, type);
+                        }
+                    };
 
-                    app.ui.showAlert("Lendo Base RH...", "Cruzando matrículas, nomes e tempo de empresa na base de dados...", "info");
+                    if (fromBasesModal) app.ui?.showToast?.("Lendo Base RH...", "info");
+                    else app.ui.showAlert("Lendo Base RH...", "Cruzando matrículas, nomes e tempo de empresa na base de dados...", "info");
 
                     const reader = new FileReader();
                     reader.onload = (e) => {
@@ -51637,7 +52791,7 @@ storage: {
                             });
 
                             if (contagemMapeados === 0) {
-                                return app.ui.showAlert("Aviso", "Não foi possível identificar colunas válidas de Matrícula e Nome na planilha.", "warning");
+                                return notifyMsg("Aviso", "Não foi possível identificar colunas válidas de Matrícula e Nome na planilha.", "warning");
                             }
 
                             // Salva na gaveta mensal do período ativo
@@ -51659,8 +52813,6 @@ storage: {
 
                                 const msgExtraTMA = resTMA.cruzados > 0 ? `<br><br><span class="text-emerald-600 font-bold"><i class="fa-solid fa-circle-check"></i> Reconciliação Automática:</span> <b>${resTMA.cruzados} colaboradores</b> da Base TMA foram imediatamente conectados à monitoria atual!` : '';
 
-                                app.ui.showAlert("Importação Bem Sucedida!", `O sistema mapeou e memorizou <b>${contagemMapeados} colaboradores</b> da Base de RH (${contagemComTempo} com tempo de empresa calculado).<br><br>O vínculo entre Matrículas e Nomes está ativo e conectado à monitoria!${msgExtraTMA}`, "success");
-
                                 // Recalcula a tabela para aplicar possíveis atualizações instantaneamente
                                 if (app.analiseCSVDinamicoData) {
                                     app.admin.gerarInteligenciaCSV();
@@ -51674,6 +52826,10 @@ storage: {
                                         app.analiseCSVDinamicoData.consolidado.rhMatriculaPorNome = { ...(app.config.rhMatriculaPorNome || {}) };
                                         app.analiseCSVDinamicoData.consolidado.rhNomePorMatricula = { ...(app.config.rhNomePorMatricula || {}) };
                                     }
+                                    app.analiseCSVDinamicoData._unsaved = true;
+                                    if (typeof localforage !== 'undefined') {
+                                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                                    }
                                 }
                                 if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.consolidado) {
                                     const rhSnapQT = {};
@@ -51683,13 +52839,20 @@ storage: {
                                     });
                                     app.ui._cachedQTPayload.consolidado.rhSnapshot = rhSnapQT;
                                 }
-                                const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
-                                app.ui.renderTab(targetTab, true);
+                                if (fromBasesModal) {
+                                    app.ui.openGerenciarBasesModal();
+                                    app.ui._refreshComMemoriaDeScroll();
+                                    notifyMsg("Base RH Atualizada", `Base de RH atualizada (${contagemMapeados} colaboradores mapeados)!`, "success");
+                                } else {
+                                    notifyMsg("Importação Bem Sucedida!", `O sistema mapeou e memorizou <b>${contagemMapeados} colaboradores</b> da Base de RH (${contagemComTempo} com tempo de empresa calculado).<br><br>O vínculo entre Matrículas e Nomes está ativo e conectado à monitoria!${msgExtraTMA}`, "success");
+                                    const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
+                                    app.ui.renderTab(targetTab, true);
+                                }
                             });
 
                         } catch (error) {
                             console.error(error);
-                            app.ui.showAlert("Erro de Leitura", "Falha ao ler a planilha. Verifique se o arquivo possui as colunas 'Matrícula' e 'Nome'.", "error");
+                            notifyMsg("Erro de Leitura", "Falha ao ler a planilha. Verifique se o arquivo possui as colunas 'Matrícula' e 'Nome'.", "error");
                         }
                     };
                     reader.readAsArrayBuffer(file);
@@ -51698,8 +52861,17 @@ storage: {
                 processarArquivoTMA(input) {
                     const file = input.files[0];
                     if (!file) return;
+                    const fromBasesModal = Boolean(input && input.dataset && input.dataset.fromBasesModal === '1');
+                    const notifyTma = (title, html, type) => {
+                        if (fromBasesModal && app.ui && typeof app.ui.showToast === 'function') {
+                            app.ui.showToast(String(html || title).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), type);
+                        } else {
+                            app.ui.showAlert(title, html, type);
+                        }
+                    };
 
-                    app.ui.showAlert("Lendo Base TMA...", "Cruzando Matrícula, Nome e TMA na base de dados...", "info");
+                    if (fromBasesModal) app.ui?.showToast?.("Lendo Base TMA...", "info");
+                    else app.ui.showAlert("Lendo Base TMA...", "Cruzando Matrícula, Nome e TMA na base de dados...", "info");
 
                     const reader = new FileReader();
                     reader.onload = (e) => {
@@ -51833,7 +53005,7 @@ storage: {
                             });
 
                             if (contagem === 0) {
-                                return app.ui.showAlert("Aviso", "Não foi possível identificar colunas válidas de TMA e Matrícula/Nome na planilha.", "warning");
+                                return notifyTma("Aviso", "Não foi possível identificar colunas válidas de TMA e Matrícula/Nome na planilha.", "warning");
                             }
 
                             if (!app.config.metaTMA || app.config.metaTMA <= 0) {
@@ -51844,9 +53016,11 @@ storage: {
                             const resReconc = app.utils.reconciliarBaseTMAComRH();
 
                             app.storage.saveConfig().then(() => {
-                                if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
+                                if (app.analiseCSVDinamicoData) {
+                                    if (!app.analiseCSVDinamicoData.consolidado) app.analiseCSVDinamicoData.consolidado = {};
                                     app.analiseCSVDinamicoData.consolidado.tmaSnapshot = { ...app.config.tmaData };
                                     app.analiseCSVDinamicoData.consolidado.metaTMA = app.config.metaTMA;
+                                    app.analiseCSVDinamicoData._unsaved = true;
                                     try { app.admin.gerarInteligenciaCSV(); } catch (e) {}
                                     if (typeof localforage !== 'undefined') {
                                         localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
@@ -51863,18 +53037,357 @@ storage: {
                                     ? `<b>${resReconc.cruzados} operadores</b> da avaliação atual foram vinculados com sucesso!`
                                     : `Registros gravados, mas ainda não vinculados à monitoria atual (Dica: utilize o <b>Raio-X (Debug)</b> para auditar o cruzamento).`;
 
-                                app.ui.showAlert("Base TMA Integrada!", `Mapeado o TMA de <b>${contagem} colaboradores</b> (TMA Médio: <b>${tmaMedioFmt}</b>).<br><br>${cruzadosTxt}`, "success");
-
-                                const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
-                                app.ui.renderTab(targetTab, true);
+                                if (fromBasesModal) {
+                                    app.ui.openGerenciarBasesModal();
+                                    app.ui._refreshComMemoriaDeScroll();
+                                    notifyTma("Base TMA Atualizada", `Base TMA substituída (${contagem} registros · TMA Médio ${tmaMedioFmt})!`, "success");
+                                } else {
+                                    notifyTma("Base TMA Integrada!", `Mapeado o TMA de <b>${contagem} colaboradores</b> (TMA Médio: <b>${tmaMedioFmt}</b>).<br><br>${cruzadosTxt}`, "success");
+                                    const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
+                                    app.ui.renderTab(targetTab, true);
+                                }
                             });
 
                         } catch (error) {
                             console.error('Erro ao ler base TMA:', error);
-                            app.ui.showAlert("Erro de Leitura", "Falha ao processar arquivo de TMA. Verifique as colunas da planilha.", "error");
+                            notifyTma("Erro de Leitura", "Falha ao processar arquivo de TMA. Verifique as colunas da planilha.", "error");
                         }
                     };
                     reader.readAsArrayBuffer(file);
+                },
+
+                processarArquivoLocalTrabalho(input) {
+                    const file = input && input.files ? input.files[0] : null;
+                    if (!file) return;
+                    const fromBasesModal = Boolean(input && input.dataset && input.dataset.fromBasesModal === '1');
+                    const notifyLoc = (title, html, type) => {
+                        if (fromBasesModal && app.ui && typeof app.ui.showToast === 'function') {
+                            app.ui.showToast(String(html || title).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), type);
+                        } else {
+                            app.ui.showAlert(title, html, type);
+                        }
+                    };
+
+                    if (fromBasesModal) app.ui?.showToast?.("Lendo Base Local...", "info");
+                    else app.ui.showAlert("Lendo Base Local...", "Cruzando Matrícula e Local (Home Office / Presencial)...", "info");
+
+                    const reader = new FileReader();
+                    reader.onerror = () => {
+                        notifyLoc("Erro de Leitura", "Não foi possível ler o arquivo selecionado. Verifique se ele não está aberto no Excel e tente novamente.", "error");
+                    };
+                    reader.onload = (e) => {
+                        setTimeout(() => {
+                            try {
+                                const workbook = this._readMonitoriaWorkbook(e.target.result, file.name);
+                                const firstSheet = workbook.SheetNames[0];
+                                const worksheet = workbook.Sheets[firstSheet];
+                                if (!worksheet) return notifyLoc("Erro", "A planilha anexada não possui abas válidas.", "error");
+
+                                // Previne congelamento em planilhas Excel com formatação até a linha 1.048.576
+                                if (worksheet['!ref'] && XLSX.utils && typeof XLSX.utils.decode_range === 'function') {
+                                    try {
+                                        const rng = XLSX.utils.decode_range(worksheet['!ref']);
+                                        if ((rng.e.r - rng.s.r) > 50000 || (rng.e.c - rng.s.c) > 80) {
+                                            let maxR = rng.s.r;
+                                            let maxC = rng.s.c;
+                                            const wsKeys = Object.keys(worksheet);
+                                            for (let i = 0; i < wsKeys.length; i++) {
+                                                const k = wsKeys[i];
+                                                if (k.charCodeAt(0) === 33) continue; // '!ref', '!merges', etc.
+                                                const cell = worksheet[k];
+                                                if (!cell || cell.v === undefined || cell.v === '') continue;
+                                                const pos = XLSX.utils.decode_cell(k);
+                                                if (pos.r > maxR) maxR = pos.r;
+                                                if (pos.c > maxC && pos.c <= 100) maxC = pos.c;
+                                            }
+                                            worksheet['!ref'] = XLSX.utils.encode_range({ s: rng.s, e: { r: maxR, c: maxC } });
+                                        }
+                                    } catch (eRef) {}
+                                }
+
+                                const rawMatrix = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: "", sheetRows: 15 });
+                                if (!rawMatrix || rawMatrix.length === 0) return notifyLoc("Erro", "A planilha anexada está vazia.", "error");
+
+                                let headerRowIndex = 0;
+                                for (let r = 0; r < Math.min(15, rawMatrix.length); r++) {
+                                    const rowVals = (rawMatrix[r] || []).map(c => app.utils.fixEncoding(String(c || ''))
+                                        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                                    const temLocal = rowVals.some(v => v === 'LOCAL' || v.includes('LOCAL') || v.includes('MODALIDADE') || v.includes('REGIME') || v.includes('HOMEOFFICE') || v.includes('PRESENCIAL'));
+                                    const temMat = rowVals.some(v => v.includes('MATRICULA') || v.includes('MATR') || v.includes('CHAPA') || v === 'RE' || v.includes('LOGIN') || v.includes('CODIGO') || v === 'ID');
+                                    const preenchidas = rowVals.filter(v => v.length > 0).length;
+                                    if (preenchidas >= 2 && (temLocal || temMat)) {
+                                        headerRowIndex = r;
+                                        break;
+                                    }
+                                }
+
+                                const rows = XLSX.utils.sheet_to_json(worksheet, { range: headerRowIndex, defval: "", blankrows: false });
+                                if (!rows || rows.length === 0) return notifyLoc("Erro", "Nenhuma linha de dados encontrada na planilha após o cabeçalho.", "error");
+
+                                const headers = Object.keys(rows[0] || {});
+                                const normHeaderStr = (k) => app.utils.fixEncoding(String(k || '').replace(/[\r\n]+/g, ' ').trim())
+                                    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                                const headerPairs = headers.map(k => ({ raw: k, norm: normHeaderStr(k) }));
+                                const findColKey = (keywords, exclude = []) => {
+                                    for (const kw of keywords) {
+                                        const exact = headerPairs.find(hp => !exclude.some(ex => hp.norm.includes(ex)) && (hp.norm === kw || hp.norm.startsWith(kw)));
+                                        if (exact) return exact.raw;
+                                    }
+                                    for (const kw of keywords) {
+                                        const part = headerPairs.find(hp => !exclude.some(ex => hp.norm.includes(ex)) && hp.norm.includes(kw));
+                                        if (part) return part.raw;
+                                    }
+                                    return null;
+                                };
+
+                                const colMat = findColKey(['MATRICULA', 'MATRCULA', 'CHAPA', 'RE', 'LOGIN', 'IDOPERADOR', 'CODIGO', 'MATR', 'ID', 'REGISTRO', 'CADASTRO'], ['CIDADE', 'ATIVIDADE', 'VALIDADE', 'DIVISAO', 'SUPERVISOR', 'MONITOR']);
+                                const colNome = findColKey(['NOME', 'COLABORADOR', 'OPERADOR', 'ATENDENTE', 'AGENTE', 'FUNCIONARIO'], ['SUPERVISOR', 'MONITOR', 'COORDENADOR', 'GESTOR', 'CLIENTE']);
+                                const colLocal = findColKey(['LOCAL', 'MODALIDADE', 'REGIME', 'ATENDIMENTO', 'MODELO', 'TRABALHO', 'ORIGEM', 'HOME'], ['DATA', 'HORA', 'NOTA', 'STATUS']);
+
+                                if (!colLocal || (!colMat && !colNome)) {
+                                    return notifyLoc("Colunas Não Encontradas", "Verifique se a planilha possui uma coluna de <b>Matrícula</b> (ou Nome) e uma coluna de <b>Local</b> (Home Office / Presencial).", "warning");
+                                }
+
+                                const cleanKey = (str) => app.utils.fixEncoding(String(str || ''))
+                                    .toUpperCase()
+                                    .replace(/\//g, ' - ')
+                                    .replace(/[.#$\[\]]/g, '')
+                                    .replace(/\s+/g, ' ')
+                                    .trim();
+
+                                const mapaSessao = app.utils.mapearMatriculasDaSessao();
+                                const nextLocalMap = {};
+                                let contagemTotal = 0;
+                                let contagemHO = 0;
+                                let contagemPres = 0;
+
+                                for (let i = 0; i < rows.length; i++) {
+                                    const row = rows[i];
+                                    const localRaw = row[colLocal];
+                                    if (localRaw === undefined || localRaw === '') continue;
+                                    const localNorm = app.utils.normalizarLocalTrabalho(localRaw);
+                                    if (!localNorm) continue;
+
+                                    const mat = colMat ? row[colMat] : undefined;
+                                    const nome = colNome ? row[colNome] : undefined;
+
+                                    let matLimpa = (mat !== undefined && mat !== '') ? cleanKey(mat) : '';
+                                    let nomeLimpo = (nome !== undefined && nome !== '') ? cleanKey(nome) : '';
+
+                                    if (matLimpa && !nomeLimpo) {
+                                        const matNoZero = matLimpa.replace(/^0+/, '');
+                                        if (app.config.rhNomePorMatricula) {
+                                            nomeLimpo = app.config.rhNomePorMatricula[matLimpa] || (matNoZero && app.config.rhNomePorMatricula[matNoZero]) || '';
+                                        }
+                                        if (!nomeLimpo && mapaSessao && mapaSessao.matParaNome) {
+                                            nomeLimpo = mapaSessao.matParaNome[matLimpa] || (matNoZero && mapaSessao.matParaNome[matNoZero]) || '';
+                                        }
+                                    }
+                                    if (nomeLimpo && !matLimpa) {
+                                        if (app.config.rhMatriculaPorNome && app.config.rhMatriculaPorNome[nomeLimpo]) {
+                                            matLimpa = app.config.rhMatriculaPorNome[nomeLimpo];
+                                        } else if (mapaSessao && mapaSessao.nomeParaMat && mapaSessao.nomeParaMat[nomeLimpo]) {
+                                            matLimpa = mapaSessao.nomeParaMat[nomeLimpo];
+                                        }
+                                    }
+
+                                    if (!matLimpa && !nomeLimpo) continue;
+
+                                    const entry = { local: localNorm, mat: matLimpa, nome: nomeLimpo };
+                                    const canonKey = matLimpa || nomeLimpo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+                                    nextLocalMap[canonKey] = entry;
+
+                                    contagemTotal++;
+                                    if (localNorm === 'Home Office') contagemHO++;
+                                    else contagemPres++;
+                                }
+
+                                if (contagemTotal === 0) {
+                                    return notifyLoc("Aviso", "Não foram encontradas linhas válidas com valores de Home Office ou Presencial na coluna Local.", "warning");
+                                }
+
+                                if (!app.config) app.config = {};
+                                app.config.localTrabalhoData = nextLocalMap;
+                                if (app.utils) app.utils._localStoreIdxCache = new WeakMap();
+
+                                if (app.analiseCSVDinamicoData) {
+                                    if (!app.analiseCSVDinamicoData.consolidado) app.analiseCSVDinamicoData.consolidado = {};
+                                    app.analiseCSVDinamicoData.consolidado.localSnapshot = nextLocalMap;
+                                    app.analiseCSVDinamicoData._unsaved = true;
+                                    try { app.admin.gerarInteligenciaCSV(); } catch (errG) { console.warn('Erro gerarInteligenciaCSV Base Local:', errG); }
+                                    if (typeof localforage !== 'undefined') {
+                                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                                    }
+                                }
+                                if (typeof localforage !== 'undefined') {
+                                    localforage.setItem('soft_local_trabalho_data', nextLocalMap).catch(() => {});
+                                }
+
+                                const statsSessao = (app.analiseCSVDinamicoData?.consolidado)
+                                    ? app.utils.computeLocalTrabalhoStats(app.analiseCSVDinamicoData.consolidado, nextLocalMap)
+                                    : null;
+                                const vincTxt = (statsSessao && statsSessao.totalMapeadosOps > 0)
+                                    ? `<br><br><b>${statsSessao.totalMapeadosOps} operadores</b> da apresentação atual foram vinculados (${statsSessao.ho.qtdOps} Home Office / ${statsSessao.pr.qtdOps} Presencial).`
+                                    : (app.analiseCSVDinamicoData?.consolidado ? '<br><br>Nenhum operador da sessão coincidiu por matrícula/nome — importe a <b>Base de RH (Dias)</b> caso o relatório principal traga apenas nomes.' : '');
+
+                                if (fromBasesModal) {
+                                    app.ui.openGerenciarBasesModal();
+                                    app.ui._refreshComMemoriaDeScroll();
+                                    notifyLoc("Base Local Atualizada", `Base Local atualizada (${contagemHO} HO / ${contagemPres} Presencial)!`, "success");
+                                } else {
+                                    notifyLoc("Base Local Integrada!", `Lidos <b>${contagemTotal} registros</b> (${contagemHO} Home Office e ${contagemPres} Presencial).${vincTxt}`, "success");
+                                    app.ui.renderTab('analise_csv_dinamico', true);
+                                }
+
+                                // Sincroniza na nuvem em segundo plano sem travar a tela
+                                app.storage.saveConfig().catch(errSave => {
+                                    console.warn('Falha ao persistir config após Base Local:', errSave);
+                                });
+                            } catch (error) {
+                                console.error('Erro ao ler Base Local:', error);
+                                notifyLoc("Erro de Leitura", "Falha ao processar planilha de Local de Trabalho. Verifique as colunas Matrícula e Local.", "error");
+                            }
+                        }, 20);
+                    };
+                    reader.readAsArrayBuffer(file);
+                },
+
+                removerBaseLocalAnalise() {
+                    if (!app.config) app.config = {};
+                    app.config.localTrabalhoData = {};
+                    if (app.ui) app.ui.analiseFiltroLocal = [];
+                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
+                        app.analiseCSVDinamicoData.consolidado.localSnapshot = null;
+                        app.analiseCSVDinamicoData._unsaved = true;
+                        try { this.gerarInteligenciaCSV(); } catch (e) {}
+                    }
+                    if (typeof localforage !== 'undefined') {
+                        localforage.removeItem('soft_local_trabalho_data').catch(() => {});
+                        if (app.analiseCSVDinamicoData) localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
+                    app.storage.saveConfig().catch(() => {});
+                    app.ui.openGerenciarBasesModal();
+                    app.ui._refreshComMemoriaDeScroll();
+                    app.ui?.showToast?.("Base Local removida da apresentação.", "info");
+                },
+
+                removerBaseTMAAnalise() {
+                    if (!app.config) app.config = {};
+                    app.config.tmaData = {};
+                    if (app.utils) app.utils._tmaStoreIdxCache = new WeakMap();
+                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
+                        app.analiseCSVDinamicoData.consolidado.tmaSnapshot = null;
+                        app.analiseCSVDinamicoData.consolidado.metaTMA = null;
+                        app.analiseCSVDinamicoData._unsaved = true;
+                        try { this.gerarInteligenciaCSV(); } catch (e) {}
+                    }
+                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
+                        app.ui._cachedQTPayload.data.tmaSnapshot = null;
+                    }
+                    if (typeof localforage !== 'undefined') {
+                        localforage.removeItem('soft_tma_data').catch(() => {});
+                        if (app.analiseCSVDinamicoData) localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
+                    app.storage.saveConfig().catch(() => {});
+                    app.ui.openGerenciarBasesModal();
+                    app.ui._refreshComMemoriaDeScroll();
+                    app.ui?.showToast?.("Base TMA removida da apresentação.", "info");
+                },
+
+                removerBaseRHAnalise() {
+                    if (!app.config) app.config = {};
+                    app.config.tempoDeCasa = {};
+                    app.config.rhMatriculaPorNome = {};
+                    app.config.rhNomePorMatricula = {};
+                    try {
+                        localStorage.removeItem('soft_rh_matricula_por_nome');
+                        localStorage.removeItem('soft_rh_nome_por_matricula');
+                    } catch (e) {}
+                    if (app.utils) {
+                        app.utils._tcCache = null;
+                        app.utils._sessaoMatCache = null;
+                    }
+                    if (app.ui) {
+                        app.ui.analiseIncluirDesligados = true;
+                        app.ui.analiseFiltroMaturidade = [];
+                    }
+                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
+                        app.analiseCSVDinamicoData.consolidado.rhSnapshot = null;
+                        app.analiseCSVDinamicoData.consolidado.rhMatriculaPorNome = null;
+                        app.analiseCSVDinamicoData.consolidado.rhNomePorMatricula = null;
+                        app.analiseCSVDinamicoData._unsaved = true;
+                        try { this.gerarInteligenciaCSV(); } catch (e) {}
+                    }
+                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.consolidado) {
+                        app.ui._cachedQTPayload.consolidado.rhSnapshot = null;
+                    }
+                    if (typeof localforage !== 'undefined' && app.analiseCSVDinamicoData) {
+                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
+                    app.storage.saveConfig().catch(() => {});
+                    app.ui.openGerenciarBasesModal();
+                    app.ui._refreshComMemoriaDeScroll();
+                    app.ui?.showToast?.("Base de RH removida da apresentação.", "info");
+                },
+
+                substituirBaseRelatorio(input, relId) {
+                    const file = input && input.files ? input.files[0] : null;
+                    if (!file || !app.analiseCSVDinamicoData || !Array.isArray(app.analiseCSVDinamicoData.relatorios)) return;
+                    const rel = app.analiseCSVDinamicoData.relatorios.find(r => String(r.id) === String(relId));
+                    if (!rel) return;
+
+                    app.ui?.showToast?.(`Lendo nova planilha para "${rel.nome}"...`, "info");
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        try {
+                            const data = new Uint8Array(e.target.result);
+                            const workbook = XLSX.read(data, { type: 'array', raw: true });
+                            const firstSheet = workbook.SheetNames[0];
+                            const rows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: "" });
+                            if (!rows || rows.length === 0) {
+                                return app.ui?.showToast?.("A planilha selecionada está vazia.", "warning");
+                            }
+                            rel.rows = rows;
+                            app.analiseCSVDinamicoData._unsaved = true;
+                            const persistP = (typeof localforage !== 'undefined')
+                                ? localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {})
+                                : Promise.resolve();
+                            persistP.then(() => {
+                                this.gerarInteligenciaCSV();
+                                app.ui.openGerenciarBasesModal();
+                                app.ui._refreshComMemoriaDeScroll();
+                                app.ui?.showToast?.(`Base "${rel.nome}" substituída (${rows.length} linhas)!`, "success");
+                            });
+                        } catch (err) {
+                            console.error('Erro ao substituir planilha:', err);
+                            app.ui?.showToast?.("Falha ao ler a planilha substituta.", "error");
+                        }
+                    };
+                    reader.readAsArrayBuffer(file);
+                },
+
+                renomearBaseRelatorio(relId, novoNomeRaw) {
+                    const novoNome = String(novoNomeRaw || '').trim();
+                    if (!novoNome || !app.analiseCSVDinamicoData || !Array.isArray(app.analiseCSVDinamicoData.relatorios)) {
+                        return app.ui?.showToast?.("Informe um nome válido.", "warning");
+                    }
+                    const rel = app.analiseCSVDinamicoData.relatorios.find(r => String(r.id) === String(relId));
+                    if (!rel) return;
+                    const nomeAntigo = rel.nome;
+                    rel.nome = novoNome;
+                    if (app.ui && Array.isArray(app.ui.analiseFiltroRelatorio)) {
+                        app.ui.analiseFiltroRelatorio = app.ui.analiseFiltroRelatorio.map(n => n === nomeAntigo ? novoNome : n);
+                    }
+                    app.analiseCSVDinamicoData._unsaved = true;
+                    const persistP = (typeof localforage !== 'undefined')
+                        ? localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {})
+                        : Promise.resolve();
+                    persistP.then(() => {
+                        this.gerarInteligenciaCSV();
+                        app.ui.openGerenciarBasesModal();
+                        app.ui._refreshComMemoriaDeScroll();
+                        app.ui?.showToast?.(`Base renomeada para "${novoNome}".`, "success");
+                    });
                 },
 
                 processarCSVAvancado(input) {
@@ -53106,6 +54619,9 @@ storage: {
                                 app.analiseCSVDinamicoData.consolidado.rhSnapshot = rhSnap;
                                 if (app.config.tmaData && Object.keys(app.config.tmaData).length > 0) {
                                     app.analiseCSVDinamicoData.consolidado.tmaSnapshot = { ...(app.analiseCSVDinamicoData.consolidado.tmaSnapshot || {}), ...app.config.tmaData };
+                                }
+                                if (app.config.localTrabalhoData && Object.keys(app.config.localTrabalhoData).length > 0 && !app.analiseCSVDinamicoData.consolidado.localSnapshot) {
+                                    app.analiseCSVDinamicoData.consolidado.localSnapshot = { ...app.config.localTrabalhoData };
                                 }
                                 if (app.config.metaTMA) {
                                     app.analiseCSVDinamicoData.consolidado.metaTMA = app.config.metaTMA;
@@ -54575,6 +56091,7 @@ storage: {
                     let oldBgColor = '';
                     let oldRhSnapshot = null;
                     let oldTmaSnapshot = null;
+                    let oldLocalSnapshot = null;
                     let oldMetaTMA = null;
                     let oldChapterCustomData = {}; // <--- SALVA VIDAS DOS CAPÍTULOS
 
@@ -54586,11 +56103,21 @@ storage: {
                         oldBgColor = app.analiseCSVDinamicoData.consolidado.bgColor || '';
                         oldRhSnapshot = app.analiseCSVDinamicoData.consolidado.rhSnapshot || null;
                         oldTmaSnapshot = app.analiseCSVDinamicoData.consolidado.tmaSnapshot || (app.config.tmaData && Object.keys(app.config.tmaData).length > 0 ? { ...app.config.tmaData } : null);
+                        if (app.analiseCSVDinamicoData.consolidado.localSnapshot !== undefined) {
+                            oldLocalSnapshot = app.analiseCSVDinamicoData.consolidado.localSnapshot;
+                        } else if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.localTrabalhoData && Object.keys(app.config.localTrabalhoData).length > 0) {
+                            oldLocalSnapshot = { ...app.config.localTrabalhoData };
+                        }
                         oldMetaTMA = app.analiseCSVDinamicoData.consolidado.metaTMA || app.config.metaTMA || null;
                         oldChapterCustomData = app.analiseCSVDinamicoData.consolidado.chapterCustomData || {}; // <--- RESGATA DA MEMÓRIA ANTERIOR
-                    } else if (app.config.tmaData && Object.keys(app.config.tmaData).length > 0) {
-                        oldTmaSnapshot = { ...app.config.tmaData };
-                        oldMetaTMA = app.config.metaTMA || null;
+                    } else {
+                        if (app.config.tmaData && Object.keys(app.config.tmaData).length > 0) {
+                            oldTmaSnapshot = { ...app.config.tmaData };
+                            oldMetaTMA = app.config.metaTMA || null;
+                        }
+                        if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.localTrabalhoData && Object.keys(app.config.localTrabalhoData).length > 0) {
+                            oldLocalSnapshot = { ...app.config.localTrabalhoData };
+                        }
                     }
 
                     const data = {
@@ -54617,6 +56144,7 @@ storage: {
                         bgColor: oldBgColor,
                         rhSnapshot: oldRhSnapshot,
                         tmaSnapshot: oldTmaSnapshot,
+                        localSnapshot: oldLocalSnapshot,
                         metaTMA: oldMetaTMA,
                         chapterCustomData: oldChapterCustomData, // <--- DEVOLVE PRA ESTRUTURA BLINDADA
                         notasDistribuicao: {}, // <--- NOVO: Armazena a contagem exata de cada nota
@@ -54648,7 +56176,74 @@ storage: {
                     const inativosOpsSet = new Set();
                     let inativosLigsCount = 0;
 
+                    // Classificação Monitor vs Supervisor: preserva CARGO_AVALIADOR existente (Unir 3 Arquivos) e resolve CSV único via coluna MONITOR ("MATRICULA - NOME") vs usuários de Qualidade
+                    const normAvalText = (s) => app.utils.fixEncoding(String(s || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+                    const normAvalMat = (m) => {
+                        const raw = String(m || '').trim().toUpperCase();
+                        return raw.replace(/^0+/, '') || raw;
+                    };
+                    const qualidadeUsersIndex = (Array.isArray(app.users) ? app.users : []).filter(u => {
+                        if (!u || typeof u !== 'object') return false;
+                        return typeof app.isUserQualidade === 'function'
+                            ? app.isUserQualidade(u)
+                            : (!(typeof app.isUserOperador === 'function' && app.isUserOperador(u)) && String(u.tipoAcesso || 'Qualidade').trim() === 'Qualidade');
+                    }).map(u => {
+                        const uNomeNorm = normAvalText(u.nome || '');
+                        return {
+                            matRaw: String(u.matricula || '').trim().toUpperCase(),
+                            matNorm: normAvalMat(u.matricula),
+                            nomeNorm: uNomeNorm,
+                            tokens: uNomeNorm.split(' ').filter(Boolean)
+                        };
+                    });
+                    const cargoAvalCache = new Map();
+                    const getCargoAvaliadorRow = (row, colMonitorKey) => {
+                        if (row && row['CARGO_AVALIADOR']) return String(row['CARGO_AVALIADOR']).trim();
+                        if (!row || !colMonitorKey) return 'Supervisor';
+                        const rawVal = app.utils.fixEncoding(String(row[colMonitorKey] || '')).trim();
+                        if (!rawVal) return 'Supervisor';
+                        if (cargoAvalCache.has(rawVal)) return cargoAvalCache.get(rawVal);
+
+                        let resolvedCargo = 'Supervisor';
+                        const m = rawVal.match(/^([A-Za-z0-9]+)\s*[-–—]\s*(.+)$/);
+                        if (m && qualidadeUsersIndex.length > 0) {
+                            const matExtraidaRaw = m[1].trim().toUpperCase();
+                            const matExtraidaNorm = normAvalMat(matExtraidaRaw);
+                            const nomeExtraidoNorm = normAvalText(m[2]);
+                            const tokensExtraidos = nomeExtraidoNorm.split(' ').filter(Boolean);
+
+                            const matched = qualidadeUsersIndex.some(u => {
+                                if (!u.matNorm || !u.nomeNorm) return false;
+                                const matMatch = (u.matRaw === matExtraidaRaw) || (u.matNorm === matExtraidaNorm);
+                                if (!matMatch) return false;
+                                if (u.nomeNorm === nomeExtraidoNorm) return true;
+                                if (u.nomeNorm.startsWith(nomeExtraidoNorm + ' ') || nomeExtraidoNorm.startsWith(u.nomeNorm + ' ')) return true;
+                                if (u.tokens.length >= 2 && tokensExtraidos.length >= 2 && u.tokens[0] === tokensExtraidos[0]) {
+                                    const menor = u.tokens.length <= tokensExtraidos.length ? u.tokens : tokensExtraidos;
+                                    const maior = u.tokens.length <= tokensExtraidos.length ? tokensExtraidos : u.tokens;
+                                    return menor.every(t => maior.includes(t));
+                                }
+                                return false;
+                            });
+                            if (matched) resolvedCargo = 'Monitor';
+                        }
+                        cargoAvalCache.set(rawVal, resolvedCargo);
+                        return resolvedCargo;
+                    };
+
                     // PRÉ-CÁLCULO DE QUADRANTE POR OPERADOR (quando o filtro de Quadrante de Média de Nota estiver ativo)
+                    const filtrosLocal = (oldLocalSnapshot && Object.keys(oldLocalSnapshot).length > 0 && Array.isArray(app.ui.analiseFiltroLocal))
+                        ? app.ui.analiseFiltroLocal.filter(Boolean)
+                        : [];
+                    const localFilterCache = Object.create(null);
+                    const getLocalFiltroOp = (opNome) => {
+                        if (localFilterCache[opNome] !== undefined) return localFilterCache[opNome];
+                        const loc = (oldLocalSnapshot && app.utils && typeof app.utils.getLocalTrabalhoDoOperador === 'function')
+                            ? (app.utils.getLocalTrabalhoDoOperador(opNome, oldLocalSnapshot) || 'Não Mapeado')
+                            : 'Não Mapeado';
+                        localFilterCache[opNome] = loc;
+                        return loc;
+                    };
                     const filtrosQuadrante = Array.isArray(app.ui.analiseFiltroQuadrante) ? app.ui.analiseFiltroQuadrante.filter(Boolean) : [];
                     let opsPermitidosQuadrante = null;
                     if (filtrosQuadrante.length > 0) {
@@ -54678,7 +56273,8 @@ storage: {
                                 if (filtrosMes.length > 0 && filtrosMes[0] !== "" && !filtrosMes.includes(mesRef)) return;
                                 if (filtrosCiclo.length > 0 && weekStr && !filtrosCiclo.includes(weekStr)) return;
                                 if (filtrosMaturidade.length > 0 && !filtrosMaturidade.includes(nivelMatStr)) return;
-                                if (cargoFiltro && row['CARGO_AVALIADOR'] && row['CARGO_AVALIADOR'] !== cargoFiltro) return;
+                                if (filtrosLocal.length > 0 && !filtrosLocal.includes(getLocalFiltroOp(opNome))) return;
+                                if (cargoFiltro && getCargoAvaliadorRow(row, colMonitor) !== cargoFiltro) return;
                                 if (filtrosAssunto.length > 0 && assuntoBruto && !filtrosAssunto.includes(assuntoBruto)) return;
                                 let monitor = app.utils.fixEncoding((row[colMonitor] || 'Desconhecido').toString().trim());
                                 if (monitor.includes(' - ')) monitor = monitor.split(' - ').slice(1).join(' - ').trim();
@@ -54753,7 +56349,8 @@ storage: {
                                 !(filtrosMes.length > 0 && filtrosMes[0] !== "" && !filtrosMes.includes(mesRef)) &&
                                 !(filtrosCiclo.length > 0 && weekStr && !filtrosCiclo.includes(weekStr)) &&
                                 !(filtrosMaturidade.length > 0 && !filtrosMaturidade.includes(nivelMatStr)) &&
-                                !(cargoFiltro && row['CARGO_AVALIADOR'] && row['CARGO_AVALIADOR'] !== cargoFiltro) &&
+                                !(filtrosLocal.length > 0 && !filtrosLocal.includes(getLocalFiltroOp(opNomeDetalhe))) &&
+                                !(cargoFiltro && getCargoAvaliadorRow(row, colMonitor) !== cargoFiltro) &&
                                 !(filtrosAssunto.length > 0 && assuntoBruto && !filtrosAssunto.includes(assuntoBruto)) &&
                                 !(monitorFiltro && monitor !== monitorFiltro);
 
@@ -75713,6 +77310,149 @@ app.pdcaTeste = {
         };
     },
 
+    _explainAreaMotivo(c) {
+        const area = this._resolveArea(c);
+        const areaNome = area === 'Qualidade + Treinamento' ? 'Conjunto (Qualidade + Treinamento)' : area;
+        const tipo = String(c?.criterioTipo || '').trim();
+        const areaInf = this._inferAreaSugerida({ ...c, areaSugerida: undefined });
+        const divergente = (tipo === 'critica' || tipo === 'comum' || tipo === 'nota') && area !== areaInf;
+
+        let curto = '';
+        let detalhe = '';
+
+        if (tipo === 'critica') {
+            const qtd = Number(c?.ocorrencias || this._extractOcorrencias(c) || 0);
+            if (area === 'Treinamento') {
+                curto = `Falha Crítica com ${qtd} ocorr. (>= 5 ocorr. -> Treinamento)`;
+                detalhe = `Item classificado como Falha Crítica com ${qtd} ocorrência(s). Pela regra, falhas críticas com 5 ou mais ocorrências vão para Treinamento para reciclagem técnica dirigida.`;
+            } else {
+                curto = `Falha Crítica com ${qtd} ocorr. (1 a 4 ocorr. -> Conjunto)`;
+                detalhe = `Item classificado como Falha Crítica com ${qtd} ocorrência(s). Pela regra, falhas críticas com menos de 5 ocorrências vão para Conjunto (Qualidade + Treinamento) para auditoria e alinhamento corretivo.`;
+            }
+        } else if (tipo === 'comum') {
+            const qtd = Number(c?.ocorrencias || this._extractOcorrencias(c) || 0);
+            if (area === 'Qualidade + Treinamento') {
+                curto = `Desvio Comum com ${qtd} ocorr. (>= 8 ocorr. -> Conjunto)`;
+                detalhe = `Principal Desvio com ${qtd} ocorrência(s). Pela regra, desvios comuns com 8 ou mais ocorrências vão para Conjunto (Qualidade + Treinamento) para calibração e reforço operacional.`;
+            } else {
+                curto = `Desvio Comum com ${qtd} ocorr. (< 8 ocorr. -> Qualidade)`;
+                detalhe = `Principal Desvio com ${qtd} ocorrência(s). Pela regra, desvios comuns com menos de 8 ocorrências vão para Qualidade para feedback pontual e acompanhamento amostral.`;
+            }
+        } else if (tipo === 'nota') {
+            const nota = Number(c?.antesValor || 0);
+            const notaFmt = this._formatNum(nota);
+            const qtLinkStr = String(c?.qtLink || '').toLowerCase();
+            if (area === 'Treinamento') {
+                if (nota >= 75 || qtLinkStr.includes('trein') || qtLinkStr.includes('recicl')) {
+                    curto = `Operador com tratativa de treinamento/reciclagem em Q&T -> Treinamento`;
+                    detalhe = `Operador Ofensor com nota ${notaFmt} (< 92%) cuja tratativa ativa em Q&T indica treinamento/reciclagem (ou nota abaixo de 75%), direcionando para Treinamento.`;
+                } else {
+                    curto = `Operador Ofensor com nota ${notaFmt} (< 75% -> Treinamento)`;
+                    detalhe = `Operador Ofensor com nota média ${notaFmt}. Pela regra, notas abaixo de 75% vão automaticamente para Treinamento (reciclagem focada + simulado prático).`;
+                }
+            } else {
+                curto = `Operador Ofensor com nota ${notaFmt} (75% a 91,9% -> Qualidade)`;
+                detalhe = `Operador Ofensor com nota média ${notaFmt} (< 92%). Como está entre 75% e 91,9% e sem tratativa de reciclagem, vai para Qualidade (feedback individual + monitoria assistida).`;
+            }
+        } else {
+            curto = `Card manual -> ${areaNome}`;
+            detalhe = `Este card foi cadastrado manualmente e teve a tag ${areaNome} definida na criação.`;
+        }
+
+        if (divergente) {
+            const infNome = areaInf === 'Qualidade + Treinamento' ? 'Conjunto (Qualidade + Treinamento)' : areaInf;
+            detalhe += ` (Observação: a tag salva neste card é ${areaNome}; pelo recálculo atual dos números seria ${infNome}.)`;
+        }
+
+        return { area, areaNome, curto, detalhe };
+    },
+
+    openCriteriosTagsModal(cicloId = null) {
+        const esc = app.utils.escapeHtml;
+        const c = cicloId && this.ciclos ? this.ciclos[cicloId] : null;
+        const motivo = c ? this._explainAreaMotivo(c) : null;
+        const areaMeta = motivo ? this._getAreaMeta(motivo.area) : null;
+
+        const cardMotivoHtml = (c && motivo) ? `
+            <div class="mb-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-[10px] font-black uppercase tracking-widest text-slate-400">Por que este card recebeu esta tag?</span>
+                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1.5 ${areaMeta.cls}">
+                        <i class="fa-solid ${areaMeta.icon} text-[10px]"></i>
+                        <span>${esc(motivo.areaNome)}</span>
+                    </span>
+                </div>
+                <div class="text-sm font-black text-slate-800 dark:text-white">${esc(c.titulo || 'Card PDCA')}</div>
+                <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">${esc(motivo.detalhe)}</p>
+                ${c.criterioGap ? `<div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Origem detectada: ${esc(c.criterioGap)}</div>` : ''}
+            </div>
+        ` : '';
+
+        const tagBlock = (titulo, corCls, iconCls, badgeCls, regras) => `
+            <div class="p-3.5 rounded-2xl border ${corCls} space-y-2">
+                <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1.5 ${badgeCls}">
+                        <i class="fa-solid ${iconCls} text-[10px]"></i>
+                        <span>${titulo}</span>
+                    </span>
+                </div>
+                <ul class="space-y-1.5 text-xs text-slate-700 dark:text-slate-200 leading-relaxed list-disc pl-4">
+                    ${regras.map(r => `<li>${r}</li>`).join('')}
+                </ul>
+            </div>
+        `;
+
+        document.getElementById('modal-title').innerHTML = `<i class="fa-regular fa-circle-question text-blue-500"></i> Critérios das Tags no Ciclo PDCA`;
+        document.getElementById('modal-content').innerHTML = `
+            ${cardMotivoHtml}
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">Ao importar os gaps da Apresentação de Resultados, o PDCA classifica automaticamente cada item para <strong>Qualidade</strong>, <strong>Treinamento</strong> ou <strong>Conjunto</strong> de acordo com a gravidade e a recorrência:</p>
+            <div class="space-y-2.5 max-h-[54vh] overflow-y-auto custom-scrollbar pr-1">
+                ${tagBlock(
+                    'Qualidade',
+                    'bg-sky-50/70 dark:bg-sky-950/20 border-sky-200/80 dark:border-sky-800/50',
+                    'fa-magnifying-glass-chart',
+                    'bg-sky-50 text-sky-800 border-sky-200/80 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-700/60',
+                    [
+                        '<strong>Desvios Comuns (Top 3) com 1 a 7 ocorrências:</strong> itens de desconto com volume menor ficam com a Qualidade para feedback pontual nas monitorias e acompanhamento amostral.',
+                        '<strong>Operadores Ofensores com nota entre 75% e 91,9%:</strong> quando o operador ainda não atingiu a meta de 92% e não está em reciclagem em Q&amp;T, vai para Qualidade (feedback individual + monitoria assistida).'
+                    ]
+                )}
+                ${tagBlock(
+                    'Treinamento',
+                    'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200/80 dark:border-amber-800/50',
+                    'fa-graduation-cap',
+                    'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700/60',
+                    [
+                        '<strong>Falhas Críticas com 5 ou mais ocorrências:</strong> erros graves repetitivos na operação vão direto para Treinamento para reciclagem técnica dirigida e material visual do processo.',
+                        '<strong>Operadores Ofensores com nota abaixo de 75%:</strong> médias críticas (&lt; 75%) são encaminhadas para Treinamento (reciclagem focada + simulado prático).',
+                        '<strong>Operadores já em tratativa de treinamento/reciclagem em Q&amp;T:</strong> se o status registrado na aba Qualidade &amp; Treinamento envolver treino ou reciclagem, assume automaticamente a tag Treinamento (mesmo com nota &ge; 75%).'
+                    ]
+                )}
+                ${tagBlock(
+                    'Conjunto (Qualidade + Treinamento)',
+                    'bg-violet-50/70 dark:bg-violet-950/20 border-violet-200/80 dark:border-violet-800/50',
+                    'fa-people-arrows',
+                    'bg-violet-50 text-violet-800 border-violet-200/80 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-700/60',
+                    [
+                        '<strong>Falhas Críticas com 1 a 4 ocorrências:</strong> mesmo em volume baixo, por ser item crítico, exige atuação dupla — checklist de auditoria da Qualidade + alinhamento corretivo em sala com Treinamento.',
+                        '<strong>Desvios Comuns (Top 3) com 8 ou mais ocorrências:</strong> quando um desvio comum se torna muito recorrente na operação (&ge; 8 ocorr.), passa a exigir calibração conjunta + reforço operacional.'
+                    ]
+                )}
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    <strong>Cards manuais:</strong> quando criados pelo botão <em>Novo Ciclo</em>, a equipe responsável é definida livremente na criação. Após criado, a tag permanece bloqueada para manter o histórico da trilha.
+                </div>
+            </div>
+        `;
+        document.getElementById('modal-actions').innerHTML = `<button type="button" onclick="if(app.admin && app.admin._restoreGlobalModalSize) app.admin._restoreGlobalModalSize(); document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2.5 bg-slate-800 hover:bg-black dark:bg-slate-700 dark:hover:bg-slate-600 text-white rounded-xl font-bold text-xs shadow-sm transition-colors cursor-pointer">Fechar</button>`;
+
+        const modalBox = document.querySelector('#global-modal > div');
+        if (modalBox) {
+            modalBox.classList.remove('max-w-sm', 'max-w-lg', 'max-w-3xl', 'max-w-4xl', 'max-w-5xl');
+            modalBox.classList.add('max-w-2xl');
+        }
+        document.getElementById('global-modal').classList.remove('hidden');
+    },
+
     async salvarModal(evt) {
         if (evt) evt.preventDefault();
         const getVal = (id) => document.getElementById(id)?.value?.trim() || '';
@@ -76028,6 +77768,7 @@ app.pdcaTeste = {
         const bateuMeta = hasDepois && depois >= meta;
         const areaDona = this._resolveArea(c);
         const areaMeta = this._getAreaMeta(areaDona);
+        const motivoArea = this._explainAreaMotivo(c);
         const opCiclo = this._resolveOperacaoCiclo(c);
         const cicloNum = Number(c.cicloNumero || 1);
 
@@ -76101,10 +77842,11 @@ app.pdcaTeste = {
             <div class="group relative rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/75 dark:border-white/10 shadow-sm hover:shadow-md p-3.5 transition-all duration-200 hover:-translate-y-0.5 min-w-0">
                 <div class="flex items-start justify-between gap-2 mb-2">
                     <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span title="Equipe responsável bloqueada para alteração" class="px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 select-none shrink-0 ${areaMeta.cls}">
+                        <button type="button" onclick="event.stopPropagation(); app.pdcaTeste.openCriteriosTagsModal('${esc(c.id)}')" title="${esc(motivoArea.curto)} • Clique para ver o motivo e os critérios completos" class="px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 shrink-0 cursor-pointer hover:brightness-95 transition ${areaMeta.cls}">
                             <i class="fa-solid ${areaMeta.icon} text-[9px]"></i>
                             <span>${esc(areaMeta.label)}</span>
-                        </span>
+                            <i class="fa-regular fa-circle-question text-[9px] opacity-60 ml-0.5"></i>
+                        </button>
                         ${respNome ? `
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 break-words" title="Responsável pela execução: ${esc(respNome)}">
                                 ${esc(respNome)}
@@ -76473,6 +78215,9 @@ app.pdcaTeste = {
                                         </button>
                                     `;
                                 }).join('')}
+                                <button type="button" id="pdca-btn-criterios-tags" onclick="app.pdcaTeste.openCriteriosTagsModal()" title="Entender por que cada card vai para Qualidade, Treinamento ou Conjunto" aria-label="Critérios das tags Qualidade, Treinamento e Conjunto" class="w-6 h-6 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-white dark:hover:bg-slate-700 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0">
+                                    <i class="fa-regular fa-circle-question text-[11px]"></i>
+                                </button>
                             </div>
 
                             <!-- Tipo de Gap -->
@@ -76518,26 +78263,42 @@ app.pdcaTeste = {
                     </div>
 
                     ${this.showCriterios ? `
-                        <div class="mt-3 pt-3 border-t border-slate-100 dark:border-white/10 grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px]">
-                            <div class="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 px-3 py-2 flex items-start gap-2">
-                                <i class="fa-solid fa-fire text-rose-500 mt-0.5 shrink-0"></i>
-                                <div>
-                                    <div class="font-black text-slate-800 dark:text-white">1. Todos os Críticos</div>
-                                    <div class="text-slate-500 dark:text-slate-400">Importa 100% das falhas críticas da operação. Com 5+ ocorr. vai p/ <strong>Treinamento</strong>; senão <strong>Conjunto</strong>.</div>
+                        <div class="mt-3 pt-3 border-t border-slate-100 dark:border-white/10 space-y-2.5 text-[11px]">
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                <div class="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 px-3 py-2 flex items-start gap-2">
+                                    <i class="fa-solid fa-fire text-rose-500 mt-0.5 shrink-0"></i>
+                                    <div>
+                                        <div class="font-black text-slate-800 dark:text-white">1. Todos os Críticos</div>
+                                        <div class="text-slate-500 dark:text-slate-400">Importa 100% das falhas críticas. Com <strong>5+ ocorr.</strong> vai p/ <strong>Treinamento</strong>; com <strong>1 a 4 ocorr.</strong> vai p/ <strong>Conjunto</strong>.</div>
+                                    </div>
+                                </div>
+                                <div class="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 px-3 py-2 flex items-start gap-2">
+                                    <i class="fa-solid fa-triangle-exclamation text-amber-500 mt-0.5 shrink-0"></i>
+                                    <div>
+                                        <div class="font-black text-slate-800 dark:text-white">2. Top 3 Principais Desvios</div>
+                                        <div class="text-slate-500 dark:text-slate-400">3 desvios de qualidade com maior volume. Com <strong>8+ ocorr.</strong> vai p/ <strong>Conjunto</strong>; com <strong>1 a 7 ocorr.</strong> vai p/ <strong>Qualidade</strong>.</div>
+                                    </div>
+                                </div>
+                                <div class="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 px-3 py-2 flex items-start gap-2">
+                                    <i class="fa-solid fa-chart-line text-sky-500 mt-0.5 shrink-0"></i>
+                                    <div>
+                                        <div class="font-black text-slate-800 dark:text-white">3. Top 5 Operadores Ofensores</div>
+                                        <div class="text-slate-500 dark:text-slate-400">5 piores abaixo de 92%: <strong>&lt; 75%</strong> ou em reciclagem em Q&amp;T &rarr; <strong>Treinamento</strong>; <strong>75% a 91,9%</strong> &rarr; <strong>Qualidade</strong> (em Q&amp;T nasce em D).</div>
+                                    </div>
                                 </div>
                             </div>
-                            <div class="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 px-3 py-2 flex items-start gap-2">
-                                <i class="fa-solid fa-triangle-exclamation text-amber-500 mt-0.5 shrink-0"></i>
-                                <div>
-                                    <div class="font-black text-slate-800 dark:text-white">2. Top 3 Principais Desvios</div>
-                                    <div class="text-slate-500 dark:text-slate-400">Filtra os 3 desvios de qualidade com maior ocorrência na operação para foco direto em <strong>P</strong>.</div>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                <div class="rounded-xl bg-sky-50/75 dark:bg-sky-950/25 border border-sky-200/75 dark:border-sky-800/50 px-3 py-2">
+                                    <div class="font-black text-sky-800 dark:text-sky-300 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span> Tag Qualidade</div>
+                                    <div class="text-slate-600 dark:text-slate-300 mt-0.5">Desvio comum (&lt; 8 ocorr.) ou operador com nota entre 75% e 91,9% sem reciclagem ativa.</div>
                                 </div>
-                            </div>
-                            <div class="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-white/10 px-3 py-2 flex items-start gap-2">
-                                <i class="fa-solid fa-chart-line text-sky-500 mt-0.5 shrink-0"></i>
-                                <div>
-                                    <div class="font-black text-slate-800 dark:text-white">3. Top 5 Operadores Ofensores</div>
-                                    <div class="text-slate-500 dark:text-slate-400">Filtra os 5 piores desempenhos abaixo de 92% (&lt; 75% ➔ <strong>Treinamento</strong>). Quem já está em Q&amp;T nasce em <strong>D</strong>.</div>
+                                <div class="rounded-xl bg-amber-50/75 dark:bg-amber-950/25 border border-amber-200/75 dark:border-amber-800/50 px-3 py-2">
+                                    <div class="font-black text-amber-800 dark:text-amber-300 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Tag Treinamento</div>
+                                    <div class="text-slate-600 dark:text-slate-300 mt-0.5">Falha crítica (&ge; 5 ocorr.), operador com nota &lt; 75%, ou operador em tratativa de treino/reciclagem em Q&amp;T.</div>
+                                </div>
+                                <div class="rounded-xl bg-violet-50/75 dark:bg-violet-950/25 border border-violet-200/75 dark:border-violet-800/50 px-3 py-2">
+                                    <div class="font-black text-violet-800 dark:text-violet-300 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-violet-500"></span> Tag Conjunto (Qualidade + Trein.)</div>
+                                    <div class="text-slate-600 dark:text-slate-300 mt-0.5">Falha crítica com 1 a 4 ocorrências ou desvio comum muito recorrente (&ge; 8 ocorrências).</div>
                                 </div>
                             </div>
                         </div>
