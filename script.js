@@ -3163,6 +3163,8 @@ storage: {
                         if (!nome && !mat) return;
                         const nLimpo = app.utils.fixEncoding(String(nome || '')).toUpperCase().trim();
                         const mLimpo = String(mat || '').trim();
+                        const mUp = mLimpo.toUpperCase();
+                        if (!mLimpo || mUp === 'SIM' || mUp === 'NAO' || mUp === 'NÃO' || mUp === 'S' || mUp === 'N' || mUp === 'OK') return;
                         if (nLimpo && mLimpo && !nLimpo.includes('TOTAL') && !nLimpo.includes('NAO IDENTIFICADO') && !nLimpo.includes('NÃO IDENTIFICADO')) {
                             nomeParaMat[nLimpo] = mLimpo;
                             matParaNome[mLimpo] = nLimpo;
@@ -3183,11 +3185,12 @@ storage: {
                             const chaves = Object.keys(rows[0]);
                             const colNome = chaves.find(k => {
                                 const up = k.trim().toUpperCase();
-                                return (up.includes('NOME') || up.includes('OPERADOR') || up.includes('COLABORADOR') || up.includes('ATENDENTE') || up.includes('AGENTE')) && !up.includes('SUPERVISOR') && !up.includes('MONITOR') && !up.includes('COORDENADOR') && !up.includes('GESTOR') && !up.includes('CLIENTE');
+                                return !up.includes('PESO') && (up.includes('NOME') || up.includes('OPERADOR') || up.includes('COLABORADOR') || up.includes('ATENDENTE') || up.includes('AGENTE')) && !up.includes('SUPERVISOR') && !up.includes('MONITOR') && !up.includes('COORDENADOR') && !up.includes('GESTOR') && !up.includes('CLIENTE');
                             });
                             const colMat = chaves.find(k => {
                                 const up = k.trim().toUpperCase();
-                                return (up.includes('MATRICULA') || up.includes('MATRÍCULA') || up.includes('MATR') || up.includes('CHAPA') || up.includes('LOGIN') || up.includes('RE') || up.includes('ID_OPERADOR') || up.includes('IDOPERADOR') || up.includes('CODIGO') || up.includes('CÓDIGO')) && !up.includes('SUPERVISOR') && !up.includes('MONITOR');
+                                if (up.includes('PESO') || up.includes('SUPERVISOR') || up.includes('MONITOR') || up.includes('CIDADE') || up.includes('REGIME') || up.includes('RESULTADO')) return false;
+                                return up.includes('MATRICULA') || up.includes('MATRÍCULA') || up.includes('MATR') || up.includes('CHAPA') || up.includes('LOGIN') || /\bRE\b/.test(up) || up.includes('ID_OPERADOR') || up.includes('IDOPERADOR') || up.includes('CODIGO') || up.includes('CÓDIGO');
                             });
                             if (colNome && colMat) {
                                 for (let i = 0; i < rows.length; i++) {
@@ -3523,6 +3526,7 @@ storage: {
                         somaNotas: 0,
                         notas100: 0,
                         critAvalCount: 0,
+                        comumAvalCount: 0,
                         totalCriticos: 0,
                         totalComuns: 0,
                         fbAplic: 0,
@@ -3577,6 +3581,7 @@ storage: {
                         let opComumCount = 0;
                         (op.avaliacoes || []).forEach(av => {
                             let avTeveCrit = false;
+                            let avTeveComum = false;
                             (av.perguntas || []).forEach(p => {
                                 const aU = app.utils.fixEncoding(String(p.a || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
                                 const isSim = aU === 'SIM' || aU === 'S' || aU.startsWith('SIM ');
@@ -3589,10 +3594,12 @@ storage: {
                                 } else if (p.p !== 100 && p.p !== 0 && isNao) {
                                     b.totalComuns++;
                                     opComumCount++;
+                                    avTeveComum = true;
                                     b.comunsMap[p.q] = (b.comunsMap[p.q] || 0) + 1;
                                 }
                             });
                             if (avTeveCrit) b.critAvalCount++;
+                            if (avTeveComum) b.comumAvalCount++;
                         });
 
                         let tmaSeg = null;
@@ -3648,6 +3655,7 @@ storage: {
                         const mediaNota = b.totalAvals > 0 ? parseFloat((b.somaNotas / b.totalAvals).toFixed(1)) : 0;
                         const conformidadePct = b.totalAvals > 0 ? parseFloat(((b.notas100 / b.totalAvals) * 100).toFixed(1)) : 0;
                         const taxaCriticaPct = b.totalAvals > 0 ? parseFloat(((b.critAvalCount / b.totalAvals) * 100).toFixed(1)) : 0;
+                        const taxaDesviosPct = b.totalAvals > 0 ? parseFloat(((b.comumAvalCount / b.totalAvals) * 100).toFixed(1)) : 0;
                         const mediaDesviosComuns = b.totalAvals > 0 ? parseFloat((b.totalComuns / b.totalAvals).toFixed(2)) : 0;
                         const fbEleg = b.fbAplic + b.fbPend;
                         const taxaFeedbackPct = fbEleg > 0 ? parseFloat(((b.fbAplic / fbEleg) * 100).toFixed(1)) : null;
@@ -3657,8 +3665,8 @@ storage: {
                         ['Q1', 'Q2', 'Q3', 'Q4'].forEach(q => {
                             quadPcts[q] = b.qtdOps > 0 ? parseFloat(((b.quadCounts[q] / b.qtdOps) * 100).toFixed(1)) : 0;
                         });
-                        const topCriticos = Object.entries(b.criticosMap).sort((a, c) => c[1] - a[1]).slice(0, 3).map(([q, qtd]) => ({ q, qtd }));
-                        const topDesvios = Object.entries(b.comunsMap).sort((a, c) => c[1] - a[1]).slice(0, 3).map(([q, qtd]) => ({ q, qtd }));
+                        const topCriticos = Object.entries(b.criticosMap).sort((a, c) => c[1] - a[1]).slice(0, 5).map(([q, qtd]) => ({ q, qtd }));
+                        const topDesvios = Object.entries(b.comunsMap).sort((a, c) => c[1] - a[1]).slice(0, 5).map(([q, qtd]) => ({ q, qtd }));
                         b.operadores.sort((a, c) => a.media - c.media || c.criticos - a.criticos);
                         return {
                             ...b,
@@ -3666,6 +3674,7 @@ storage: {
                             mediaNota,
                             conformidadePct,
                             taxaCriticaPct,
+                            taxaDesviosPct,
                             mediaDesviosComuns,
                             taxaFeedbackPct,
                             tmaMedioSeg,
@@ -20366,7 +20375,7 @@ storage: {
                             window.chartLocalComparativo = new Chart(elComp, {
                                 type: 'bar',
                                 data: {
-                                    labels: ['Nota Média (%)', 'Conformidade 100% (%)', 'Taxa Críticas (%)'],
+                                    labels: ['Nota Média', 'Conformidade 100% (%)', 'Taxa Críticas (%)'],
                                     datasets: [
                                         {
                                             label: `Home Office (${statsLocal.ho.qtdOps})`,
@@ -20392,7 +20401,7 @@ storage: {
                                     maintainAspectRatio: false,
                                     plugins: {
                                         legend: { position: 'top', labels: { color: textColor, boxWidth: 12, font: { size: 11, weight: 'bold' } } },
-                                        tooltip: { ...tt, callbacks: { label: c => ` ${c.dataset.label}: ${c.parsed.y}%` } }
+                                        tooltip: { ...tt, callbacks: { label: c => ` ${c.dataset.label}: ${c.parsed.y}${c.dataIndex === 0 ? '' : '%'}` } }
                                     },
                                     scales: {
                                         y: { min: 0, max: 100, ticks: { color: textColor, callback: pctTick }, grid: { color: gridColor } },
@@ -39101,6 +39110,19 @@ storage: {
                     this._refreshComMemoriaDeScroll();
                 },
 
+                setEvolutivoUltimosMeses(qtd) {
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    const meses = Array.isArray(data?.mesesDisponiveis) ? data.mesesDisponiveis : [];
+                    const n = Number(qtd) || 0;
+                    if (n <= 0 || n >= meses.length) {
+                        this.evolutivoFiltroMes = [];
+                    } else {
+                        this.evolutivoFiltroMes = meses.slice(-n);
+                    }
+                    app.admin.gerarInteligenciaCSV();
+                    this._refreshComMemoriaDeScroll();
+                },
+
                 setIncluirDesligadosFiltro(incluir) {
                     this.analiseIncluirDesligados = (incluir !== false);
                     app.admin.gerarInteligenciaCSV();
@@ -39564,64 +39586,20 @@ storage: {
                         });
                     }
 
-                    // --- GERADOR DOS MINI-GRÁFICOS (SPARKLINES) ---
-                    let htmlList = `<div class="grid grid-cols-1 gap-4 mt-4 max-h-[40vh] overflow-y-auto custom-scrollbar p-2">`;
-                    const linhaCor = type === 'critica' ? '#ef4444' : '#f97316';
-                    
-                    falhaObj.operadores.forEach((op, opIndex) => {
-                        let historicoIndividual = historicoIndivMap[op.nome] || [];
-                        let svgSparkline = '';
-                        
-                        if (historicoIndividual.length > 1) {
-                            let maxOpErro = Math.max(...historicoIndividual, 1);
-                            let stepX = 100 / (historicoIndividual.length - 1);
-                            let coords = historicoIndividual.map((val, i) => {
-                                let x = (i * stepX).toFixed(1);
-                                let y = (40 - ((val / maxOpErro) * 32)).toFixed(1); // Margens refinadas para o gráfico respirar
-                                return `${x},${y}`;
-                            });
-                            
-                            // Criação de gradiente e área preenchida cobrindo toda a base
-                            let fillCoords = `0,50 ${coords.join(' ')} 100,50`; 
-                            let gradId = 'grad-' + Math.random().toString(36).substring(7);
-
-                            let pointsHtml = coords.map(c => {
-                                let xPct = c.split(',')[0];
-                                let yPct = ((parseFloat(c.split(',')[1]) + 5) / 50) * 100;
-                                return `<div class="absolute w-2 h-2 rounded-full border border-white dark:border-slate-800 z-10 shadow-sm" style="background-color: ${linhaCor}; left: calc(${xPct}% - 4px); top: calc(${yPct}% - 4px);"></div>`;
-                            }).join('');
-
-                            svgSparkline = `<div class="relative w-full h-[45px] mt-1">
-                                <svg width="100%" height="100%" viewBox="0 -5 100 50" preserveAspectRatio="none" class="absolute inset-0 overflow-visible drop-shadow-sm">
-                                    <defs>
-                                        <linearGradient id="${gradId}" x1="0" x2="0" y1="0" y2="1">
-                                            <stop offset="0%" stop-color="${linhaCor}" stop-opacity="0.4"/>
-                                            <stop offset="100%" stop-color="${linhaCor}" stop-opacity="0.0"/>
-                                        </linearGradient>
-                                    </defs>
-                                    <polygon fill="url(#${gradId})" points="${fillCoords}" />
-                                    <polyline fill="none" stroke="${linhaCor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${coords.join(' ')}" vector-effect="non-scaling-stroke" />
-                                </svg>
-                                ${pointsHtml}
-                            </div>`;
-                        } else {
-                            svgSparkline = `<div class="h-[45px] flex items-center justify-center text-[10px] text-slate-400 italic">Dados insuficientes para linha de tendência</div>`;
-                        }
-
-                        htmlList += `
-                            <div onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}')" class="relative bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer hover:border-blue-500 hover:shadow-md transition-all group overflow-hidden flex flex-col pt-3">
-                                <div class="flex justify-between items-center w-full px-4 z-10 relative">
-                                    <span class="font-black text-slate-700 dark:text-slate-300 text-[11px] uppercase tracking-wide truncate pr-2 group-hover:text-blue-500 transition-colors" title="${op.nome}">${opIndex + 1}. ${op.nome}</span>
-                                    <span class="text-slate-500 dark:text-slate-400 text-[11px] font-black shrink-0">${op.qtd}x</span>
-                                </div>
-                                <div class="w-full mt-1 -mb-1 px-1 opacity-90 group-hover:opacity-100 transition-opacity">
-                                    ${svgSparkline}
-                                </div>
+                    // --- LISTA LIMPA DE OPERADORES (APENAS POSIÇÃO, NOME E QUANTIDADE) ---
+                    const escOpModal = (v) => app.ui._escapeAnaliseModalHtml ? app.ui._escapeAnaliseModalHtml(v) : String(v ?? '');
+                    const badgeCor = type === 'critica'
+                        ? 'text-red-600 bg-red-50 dark:bg-red-950/50 dark:text-red-400 border-red-200 dark:border-red-800/60'
+                        : 'text-orange-600 bg-orange-50 dark:bg-orange-950/50 dark:text-orange-400 border-orange-200 dark:border-orange-800/60';
+                    const htmlList = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3 max-h-[38vh] overflow-y-auto custom-scrollbar pr-1">
+                        ${falhaObj.operadores.map((op, opIndex) => `
+                            <div onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}')" class="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xs cursor-pointer hover:border-blue-500 hover:shadow-sm transition-all group">
+                                <span class="font-bold text-slate-700 dark:text-slate-200 text-xs uppercase tracking-wide truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors" title="${escOpModal(op.nome)}"><span class="text-slate-400 font-semibold mr-1.5 tabular-nums">${opIndex + 1}.</span>${escOpModal(op.nome)}</span>
+                                <span class="px-2 py-0.5 rounded-lg text-[11px] font-black border shrink-0 tabular-nums ${badgeCor}">${op.qtd}x</span>
                             </div>
-                        `;
-                    });
-                    htmlList += `</div>`;
-                
+                        `).join('')}
+                    </div>`;
+
                     // --- CÁLCULO DE DISTRIBUIÇÃO POR MATURIDADE NESTE QUESITO ---
                     const matCfgRaw = (Array.isArray(data.matConfig) && data.matConfig.length > 0)
                         ? data.matConfig
@@ -39655,10 +39633,30 @@ storage: {
                     const topMat = matErros.reduce((best, cur) => (cur.qtdErros > best.qtdErros ? cur : best), matErros[0] || { label: '-', qtdErros: 0, cor: '#64748b' });
                     const topMatPct = totalErrosMat > 0 ? ((topMat.qtdErros / totalErrosMat) * 100).toFixed(1) : '0.0';
 
+                    // --- CÁLCULO DE ORIGEM POR MODALIDADE (HOME OFFICE vs. PRESENCIAL) ---
+                    const localSnapModal = (data.localSnapshot && Object.keys(data.localSnapshot).length > 0) ? data.localSnapshot : null;
+                    let hoErr = 0, hoOps = 0, prErr = 0, prOps = 0, semLocalErr = 0;
+                    if (localSnapModal && app.utils && typeof app.utils.getLocalTrabalhoDoOperador === 'function') {
+                        falhaObj.operadores.forEach(op => {
+                            const mod = app.utils.getLocalTrabalhoDoOperador(op.nome, localSnapModal);
+                            const qErr = Number(op.qtd) || 0;
+                            if (mod === 'Home Office') { hoErr += qErr; hoOps++; }
+                            else if (mod === 'Presencial') { prErr += qErr; prOps++; }
+                            else { semLocalErr += qErr; }
+                        });
+                    }
+                    const totalLocalErr = hoErr + prErr;
+                    const temLocalFalha = totalLocalErr > 0;
+                    const hoLocalPct = temLocalFalha ? ((hoErr / totalLocalErr) * 100).toFixed(1) : '0.0';
+                    const prLocalPct = temLocalFalha ? ((prErr / totalLocalErr) * 100).toFixed(1) : '0.0';
+                    const topLocalLabel = hoErr === prErr ? 'Empate' : (hoErr > prErr ? `Home Office (${hoLocalPct.replace('.', ',')}%)` : `Presencial (${prLocalPct.replace('.', ',')}%)`);
+                    const topLocalCor = hoErr >= prErr ? '#0ea5e9' : '#6366f1';
+
                     // Geração de Identificadores Únicos para os Canvases
                     const tsModal = Date.now();
                     const uniqueCanvasId = 'canvas-falha-global-' + tsModal;
                     const uniqueMatCanvasId = 'canvas-falha-maturidade-' + tsModal;
+                    const uniqueLocalCanvasId = 'canvas-falha-local-' + tsModal;
 
                     document.getElementById('modal-title').innerHTML = ``;
                     document.getElementById('modal-content').innerHTML = `
@@ -39667,17 +39665,17 @@ storage: {
                                 <i class="fa-solid ${type === 'critica' ? 'fa-circle-exclamation' : 'fa-layer-group'}"></i>
                             </div>
                             <h2 class="text-xl md:text-2xl font-black text-slate-800 dark:text-white tracking-tight leading-tight mb-2">Histórico Global da Falha:</h2>
-                            <div class="text-sm font-bold ${type === 'critica' ? 'text-red-500' : 'text-orange-500'} w-full line-clamp-3 leading-relaxed px-4 mb-4" title="${decodedNome}">"${decodedNome}"</div>
+                            <div class="text-sm font-bold ${type === 'critica' ? 'text-red-500' : 'text-orange-500'} w-full line-clamp-3 leading-relaxed px-4 mb-4" title="${escOpModal(decodedNome)}">"${escOpModal(decodedNome)}"</div>
 
                             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 text-left">
-                                <div class="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col">
+                                <div class="${temLocalFalha ? 'lg:col-span-5' : 'lg:col-span-7'} bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col">
                                     <div class="text-[10px] uppercase font-bold tracking-widest text-slate-400 mb-2">Variação % vs mês anterior (taxa por ligação monitorada)</div>
                                     <div class="w-full h-56 relative flex-1"><canvas id="${uniqueCanvasId}"></canvas></div>
                                 </div>
-                                <div class="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col">
+                                <div class="${temLocalFalha ? 'lg:col-span-4' : 'lg:col-span-5'} bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col">
                                     <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2">
                                         <span class="text-[10px] uppercase font-bold tracking-widest text-slate-400"><i class="fa-solid fa-seedling text-teal-500 mr-1"></i>Maturidade no Quesito</span>
-                                        ${totalErrosMat > 0 ? `<span class="text-[10px] font-black px-2 py-0.5 rounded-full text-white" style="background:${topMat.cor}">Mais erra: ${topMat.label} (${topMatPct}%)</span>` : ''}
+                                        ${totalErrosMat > 0 ? `<span class="text-[10px] font-black px-2 py-0.5 rounded-full text-white" style="background:${topMat.cor}">Mais erra: ${topMat.label} (${topMatPct.replace('.', ',')}%)</span>` : ''}
                                     </div>
                                     ${totalErrosMat > 0
                                         ? `<div class="w-full h-52 relative flex-1"><canvas id="${uniqueMatCanvasId}"></canvas></div>
@@ -39688,6 +39686,19 @@ storage: {
                                         : `<div class="flex-1 min-h-[180px] flex flex-col items-center justify-center text-center p-4 text-xs text-slate-400 italic border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">Sem tempo de casa (base de RH) vinculado aos operadores deste desvio.</div>`
                                     }
                                 </div>
+                                ${temLocalFalha ? `
+                                <div class="lg:col-span-3 bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col">
+                                    <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2">
+                                        <span class="text-[10px] uppercase font-bold tracking-widest text-slate-400"><i class="fa-solid fa-house-laptop text-sky-500 mr-1"></i>Origem (HO x Pres.)</span>
+                                        <span class="text-[10px] font-black px-2 py-0.5 rounded-full text-white" style="background:${topLocalCor}">Mais vem de: ${topLocalLabel}</span>
+                                    </div>
+                                    <div class="w-full h-44 relative flex-1"><canvas id="${uniqueLocalCanvasId}"></canvas></div>
+                                    <div class="text-[10px] text-slate-400 mt-1.5 flex items-center justify-between tabular-nums">
+                                        <span>HO: <strong class="text-sky-600 dark:text-sky-400">${hoErr}x</strong> (${hoOps} op.)</span>
+                                        <span>Pres.: <strong class="text-indigo-600 dark:text-indigo-400">${prErr}x</strong> (${prOps} op.)</span>
+                                    </div>
+                                    ${semLocalErr > 0 ? `<div class="text-[9px] text-slate-400 mt-0.5 text-right">Sem vínculo: ${semLocalErr}x</div>` : ''}
+                                </div>` : ''}
                             </div>
                         </div>
                         <div class="text-[10px] uppercase font-bold text-slate-400 tracking-widest mb-2 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700 pb-2 ml-1"><i class="fa-solid fa-users text-blue-500"></i> Operadores Mapeados (${falhaObj.operadores.length})</div>
@@ -39743,7 +39754,7 @@ storage: {
                                             callbacks: {
                                                 label: (c) => {
                                                     const m = matErros[c.dataIndex];
-                                                    return ` ${c.parsed.x}% dos erros (${m.qtdErros}x · ${m.qtdOps} operador(es))`;
+                                                    return ` ${String(c.parsed.x).replace('.', ',')}% dos erros (${m.qtdErros}x · ${m.qtdOps} operador(es))`;
                                                 }
                                             }
                                         }
@@ -39758,6 +39769,49 @@ storage: {
                                         y: {
                                             ticks: { color: txtColor, font: { size: 11, weight: 'bold' } },
                                             grid: { display: false }
+                                        }
+                                    }
+                                }
+                            });
+                        }
+
+                        const ctxLocalFalha = document.getElementById(uniqueLocalCanvasId);
+                        if (ctxLocalFalha && temLocalFalha) {
+                            if (window.chartFalhaLocal) window.chartFalhaLocal.destroy();
+                            window.chartFalhaLocal = new Chart(ctxLocalFalha, {
+                                type: 'doughnut',
+                                data: {
+                                    labels: ['Home Office', 'Presencial'],
+                                    datasets: [{
+                                        data: [hoErr, prErr],
+                                        backgroundColor: ['#0ea5e9', '#6366f1'],
+                                        borderWidth: 0,
+                                        borderRadius: 6,
+                                        spacing: 3
+                                    }]
+                                },
+                                options: {
+                                    animation: false,
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    cutout: '62%',
+                                    plugins: {
+                                        legend: {
+                                            position: 'bottom',
+                                            labels: {
+                                                color: document.documentElement.classList.contains('dark') ? '#cbd5e1' : '#334155',
+                                                boxWidth: 10,
+                                                font: { size: 10, weight: 'bold' }
+                                            }
+                                        },
+                                        tooltip: {
+                                            callbacks: {
+                                                label: (c) => {
+                                                    const v = Number(c.parsed || 0);
+                                                    const pct = totalLocalErr > 0 ? ((v / totalLocalErr) * 100).toFixed(1).replace('.', ',') : '0,0';
+                                                    return ` ${c.label}: ${v}x (${pct}%)`;
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -39818,25 +39872,27 @@ storage: {
                             else avisoCoerencia = '<div class="text-[10px] text-slate-500 dark:text-slate-400 font-medium mt-3 border-t border-slate-200 dark:border-slate-700/50 pt-2"><i class="fa-solid fa-check"></i> Desempenho dentro da coerência de maturidade.</div>';
 
                             maturidadeHtml = `
-                                <div class="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-inner flex flex-col justify-center relative overflow-hidden">
-                                    <i class="fa-solid fa-medal absolute -right-4 -bottom-4 text-6xl text-slate-200 dark:text-slate-700/30 opacity-50"></i>
-                                    <h4 class="text-[10px] uppercase font-bold text-slate-400 mb-4 relative z-10"><i class="fa-solid fa-business-time text-indigo-500 mr-1"></i> Maturidade Operacional</h4>
-                                    <div class="flex items-center gap-3 mb-2 relative z-10">
-                                        <div class="w-12 h-12 rounded-full ${matBg} ${matColor} flex items-center justify-center text-xl font-black shadow-sm shrink-0 border border-current opacity-80"><i class="fa-solid fa-hourglass-half"></i></div>
-                                        <div>
-                                            <div class="font-black text-slate-800 dark:text-white text-sm leading-tight">${matNivel}</div>
-                                            <div class="text-[10px] font-bold text-slate-500 uppercase mt-0.5">${app.utils.formatTempoCasa(diasCasa)}</div>
+                                <div class="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between relative overflow-hidden">
+                                    <i class="fa-solid fa-medal absolute -right-3 -bottom-3 text-5xl text-slate-200 dark:text-slate-700/30 opacity-45 pointer-events-none"></i>
+                                    <div class="relative z-10">
+                                        <h4 class="text-[10px] uppercase font-bold text-slate-400 tracking-wider mb-3"><i class="fa-solid fa-business-time text-indigo-500 mr-1"></i> Maturidade Operacional</h4>
+                                        <div class="flex items-center gap-3">
+                                            <div class="w-11 h-11 rounded-full ${matBg} ${matColor} flex items-center justify-center text-lg font-black shadow-xs shrink-0 border border-current/25"><i class="fa-solid fa-hourglass-half"></i></div>
+                                            <div>
+                                                <div class="font-black text-slate-800 dark:text-white text-base leading-tight">${matNivel}</div>
+                                                <div class="text-[11px] font-bold text-slate-500 uppercase mt-0.5">${app.utils.formatTempoCasa(diasCasa)}</div>
+                                            </div>
                                         </div>
                                     </div>
-                                    ${avisoCoerencia}
+                                    <div class="relative z-10">${avisoCoerencia}</div>
                                 </div>
                             `;
                         } else {
                             maturidadeHtml = `
-                                <div class="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-inner flex flex-col items-center justify-center text-center">
-                                    <i class="fa-solid fa-clock-rotate-left text-slate-300 dark:text-slate-600 text-3xl mb-2"></i>
+                                <div class="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col items-center justify-center text-center">
+                                    <i class="fa-solid fa-clock-rotate-left text-slate-300 dark:text-slate-600 text-2xl mb-1.5"></i>
                                     <div class="text-xs text-slate-400 font-bold">Maturidade Oculta</div>
-                                    <div class="text-[9px] text-slate-500 mt-1 max-w-[180px]">Importe a base do RH na tela inicial para ativar este cruzamento e ver os insights.</div>
+                                    <div class="text-[10px] text-slate-500 mt-1 max-w-[200px]">Importe a base do RH para ativar este cruzamento.</div>
                                 </div>
                             `;
                         }
@@ -39844,34 +39900,39 @@ storage: {
                         let miniResumoHtml = '';
                         if (chartData.length > 1 || topErros.length > 0 || topCriticos.length > 0 || diasCasa !== null) {
                             miniResumoHtml = `
-                                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6 border-b border-slate-200 dark:border-slate-700 pb-6">
-                                    ${chartData.length > 1 ? `
-                                        <div class="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-inner">
-                                            <h4 class="text-[10px] uppercase font-bold text-slate-400 mb-2">Curva de Aprendizagem</h4>
-                                            <div class="w-full h-32 relative"><canvas id="modal-chart-${nome.replace(/\s+/g, '')}"></canvas></div>
-                                        </div>
-                                    ` : `
-                                        <div class="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col items-center justify-center text-center shadow-inner">
-                                            <i class="fa-solid fa-chart-line text-slate-300 dark:text-slate-600 text-3xl mb-2"></i>
-                                            <div class="text-xs text-slate-400 font-bold">Gráfico Indisponível</div>
-                                            <div class="text-[10px] text-slate-500">Avaliações insuficientes.</div>
-                                        </div>
-                                    `}
-                                    <div class="space-y-3">
-                                        <div class="bg-red-50 dark:bg-red-900/10 p-3 rounded-xl border border-red-200 dark:border-red-900/30">
-                                            <h4 class="text-[10px] uppercase font-bold text-red-600 mb-1.5"><i class="fa-solid fa-circle-exclamation"></i> Recorrência Crítica</h4>
-                                            ${topCriticos.length > 0 
-                                                ? topCriticos.map(c => `<div class="text-[11px] font-bold text-slate-700 dark:text-slate-200 break-words whitespace-normal leading-relaxed mb-2 flex items-start gap-1.5 border-b border-red-100 dark:border-red-900/30 pb-1.5"><span class="text-red-500 bg-red-100 dark:bg-red-950/60 px-1.5 py-0.5 rounded text-[10px] shrink-0 mt-0.5">${c[1]}x</span><span class="flex-1">${c[0]}</span></div>`).join('')
-                                                : '<div class="text-xs text-slate-500 italic">Nenhuma falha crítica recorrente.</div>'}
-                                        </div>
-                                        <div class="bg-orange-50 dark:bg-orange-900/10 p-3 rounded-xl border border-orange-200 dark:border-orange-900/30">
-                                            <h4 class="text-[10px] uppercase font-bold text-orange-600 mb-1.5"><i class="fa-solid fa-layer-group"></i> Maior Oportunidade</h4>
-                                            ${topErros.length > 0 
-                                                ? topErros.map(e => `<div class="text-[11px] font-bold text-slate-700 dark:text-slate-200 break-words whitespace-normal leading-relaxed mb-2 flex items-start gap-1.5 border-b border-orange-100 dark:border-orange-900/30 pb-1.5"><span class="text-orange-500 bg-orange-100 dark:bg-orange-950/60 px-1.5 py-0.5 rounded text-[10px] shrink-0 mt-0.5">${e[1]}x</span><span class="flex-1">${e[0]}</span></div>`).join('')
-                                                : '<div class="text-xs text-slate-500 italic">Sem desvios padrões registrados.</div>'}
+                                <div class="space-y-4 mb-5 border-b border-slate-200 dark:border-slate-700 pb-5">
+                                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                                        ${chartData.length > 1 ? `
+                                            <div class="lg:col-span-7 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col">
+                                                <h4 class="text-[10px] uppercase font-bold text-slate-400 tracking-wider mb-2">Curva de Aprendizagem</h4>
+                                                <div class="w-full h-36 relative flex-1"><canvas id="modal-chart-${nome.replace(/\s+/g, '')}"></canvas></div>
+                                            </div>
+                                        ` : `
+                                            <div class="lg:col-span-7 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col items-center justify-center text-center shadow-xs min-h-[140px]">
+                                                <i class="fa-solid fa-chart-line text-slate-300 dark:text-slate-600 text-2xl mb-1.5"></i>
+                                                <div class="text-xs text-slate-400 font-bold">Gráfico Indisponível</div>
+                                                <div class="text-[10px] text-slate-500">Avaliações insuficientes para curva mensal.</div>
+                                            </div>
+                                        `}
+                                        <div class="lg:col-span-5 flex [&>div]:w-full">
+                                            ${maturidadeHtml}
                                         </div>
                                     </div>
-                                    ${maturidadeHtml}
+                                    ${(topCriticos.length > 0 || topErros.length > 0) ? `
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div class="bg-red-50/80 dark:bg-red-900/10 p-3.5 rounded-2xl border border-red-200/80 dark:border-red-900/30">
+                                            <h4 class="text-[10px] uppercase font-black tracking-wider text-red-600 dark:text-red-400 mb-2"><i class="fa-solid fa-circle-exclamation mr-1"></i> Recorrência Crítica</h4>
+                                            ${topCriticos.length > 0
+                                                ? `<div class="space-y-1.5">${topCriticos.map(c => `<div class="text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white/80 dark:bg-slate-900/60 px-2.5 py-2 rounded-xl border border-red-100 dark:border-red-900/30 break-words whitespace-normal leading-snug flex items-start gap-2"><span class="text-red-600 bg-red-100 dark:bg-red-950/60 px-1.5 py-0.5 rounded text-[10px] font-black shrink-0 tabular-nums">${c[1]}x</span><span class="flex-1">${c[0]}</span></div>`).join('')}</div>`
+                                                : '<div class="text-xs text-slate-500 italic py-2">Nenhuma falha crítica recorrente.</div>'}
+                                        </div>
+                                        <div class="bg-orange-50/80 dark:bg-orange-900/10 p-3.5 rounded-2xl border border-orange-200/80 dark:border-orange-900/30">
+                                            <h4 class="text-[10px] uppercase font-black tracking-wider text-orange-600 dark:text-orange-400 mb-2"><i class="fa-solid fa-layer-group mr-1"></i> Maior Oportunidade</h4>
+                                            ${topErros.length > 0
+                                                ? `<div class="space-y-1.5">${topErros.map(e => `<div class="text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white/80 dark:bg-slate-900/60 px-2.5 py-2 rounded-xl border border-orange-100 dark:border-orange-900/30 break-words whitespace-normal leading-snug flex items-start gap-2"><span class="text-orange-600 bg-orange-100 dark:bg-orange-950/60 px-1.5 py-0.5 rounded text-[10px] font-black shrink-0 tabular-nums">${e[1]}x</span><span class="flex-1">${e[0]}</span></div>`).join('')}</div>`
+                                                : '<div class="text-xs text-slate-500 italic py-2">Sem desvios comuns registrados.</div>'}
+                                        </div>
+                                    </div>` : ''}
                                 </div>
                             `;
                         }
@@ -40449,7 +40510,7 @@ storage: {
                     }
                 },
 
-                openLocalTrabalhoModal(modalidade) {
+                openLocalTrabalhoModal(modalidade, sortCol = 'media', sortDir = 'asc') {
                     const data = app.analiseCSVDinamicoData?.consolidado;
                     const stats = data ? app.utils.computeLocalTrabalhoStats(data) : null;
                     if (!stats) return;
@@ -40457,17 +40518,52 @@ storage: {
                     let listaOps = [];
                     let titulo = 'Operadores por Modalidade';
                     if (modalidade === 'Home Office') {
-                        listaOps = stats.ho.operadores;
+                        listaOps = [...stats.ho.operadores];
                         titulo = `Home Office (${listaOps.length} operadores)`;
                     } else if (modalidade === 'Presencial') {
-                        listaOps = stats.pr.operadores;
+                        listaOps = [...stats.pr.operadores];
                         titulo = `Presencial (${listaOps.length} operadores)`;
                     } else {
-                        listaOps = stats.naoMapeados.map(o => ({ ...o, local: 'Não Mapeado', quadId: '-', criticos: '-', comuns: '-', tmaFmt: '-' }));
+                        listaOps = stats.naoMapeados.map(o => ({ ...o, local: 'Não Mapeado', quadId: '-', criticos: '-', comuns: '-', tmaSegundos: null, tmaFmt: '-' }));
                         titulo = `Sem Vínculo na Base Local (${listaOps.length} operadores)`;
                     }
 
+                    const dirMul = sortDir === 'desc' ? -1 : 1;
+                    listaOps.sort((a, b) => {
+                        if (sortCol === 'matricula') {
+                            const ma = String(a.matricula || '');
+                            const mb = String(b.matricula || '');
+                            const na = /^\d+$/.test(ma) ? parseInt(ma, 10) : null;
+                            const nb = /^\d+$/.test(mb) ? parseInt(mb, 10) : null;
+                            if (na !== null && nb !== null) return (na - nb) * dirMul;
+                            return ma.localeCompare(mb, 'pt-BR', { numeric: true }) * dirMul;
+                        }
+                        if (sortCol === 'nome') {
+                            return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR') * dirMul;
+                        }
+                        if (sortCol === 'quadId') {
+                            return String(a.quadId || 'ZZ').localeCompare(String(b.quadId || 'ZZ'), 'pt-BR') * dirMul;
+                        }
+                        if (sortCol === 'tmaSegundos') {
+                            const ta = Number.isFinite(Number(a.tmaSegundos)) ? Number(a.tmaSegundos) : -1;
+                            const tb = Number.isFinite(Number(b.tmaSegundos)) ? Number(b.tmaSegundos) : -1;
+                            return (ta - tb) * dirMul;
+                        }
+                        const mapNum = { totalAvals: 'totalAvals', media: 'media', criticos: 'criticos' };
+                        const field = mapNum[sortCol] || 'media';
+                        const va = Number.isFinite(Number(a[field])) ? Number(a[field]) : -Infinity;
+                        const vb = Number.isFinite(Number(b[field])) ? Number(b[field]) : -Infinity;
+                        return (va - vb) * dirMul;
+                    });
+
                     const esc = (v) => app.ui._escapeAnaliseModalHtml ? app.ui._escapeAnaliseModalHtml(v) : String(v ?? '');
+                    const sortTh = (col, label, alignCls = 'text-center') => {
+                        const isAct = sortCol === col;
+                        const nextDir = (isAct && sortDir === 'asc') ? 'desc' : 'asc';
+                        const icon = isAct ? (sortDir === 'asc' ? 'fa-sort-up text-blue-600 dark:text-blue-400' : 'fa-sort-down text-blue-600 dark:text-blue-400') : 'fa-sort opacity-35';
+                        return `<th onclick="app.ui.openLocalTrabalhoModal('${esc(modalidade)}', '${col}', '${nextDir}')" class="py-2.5 px-3 ${alignCls} cursor-pointer select-none hover:text-slate-900 dark:hover:text-white transition-colors" title="Clique para ordenar por ${label}"><span class="inline-flex items-center gap-1">${label}<i class="fa-solid ${icon}"></i></span></th>`;
+                    };
+
                     const rowsHtml = listaOps.map(op => {
                         const notaCor = op.media < 80 ? 'text-rose-600 dark:text-rose-400' : (op.media < 90 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400');
                         return `
@@ -40485,18 +40581,18 @@ storage: {
 
                     document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-house-laptop text-sky-500 mr-2"></i> ${esc(titulo)}`;
                     document.getElementById('modal-content').innerHTML = `
-                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">Clique em qualquer colaborador para abrir a auditoria individual completa.</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">Clique nos títulos das colunas para ordenar ou em qualquer colaborador para abrir a auditoria individual.</p>
                         <div class="overflow-x-auto max-h-[55vh] overflow-y-auto custom-scrollbar rounded-2xl border border-slate-200 dark:border-slate-700">
                             <table class="w-full text-left border-collapse">
-                                <thead class="bg-slate-100 dark:bg-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 sticky top-0">
+                                <thead class="bg-slate-100 dark:bg-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 sticky top-0 z-10">
                                     <tr>
-                                        <th class="py-2.5 px-3">Matrícula</th>
-                                        <th class="py-2.5 px-3">Operador</th>
-                                        <th class="py-2.5 px-3 text-center">Avals.</th>
-                                        <th class="py-2.5 px-3 text-center">Média</th>
-                                        <th class="py-2.5 px-3 text-center">Quad.</th>
-                                        <th class="py-2.5 px-3 text-center">Críticos</th>
-                                        ${stats.hasTma ? '<th class="py-2.5 px-3 text-center">TMA</th>' : ''}
+                                        ${sortTh('matricula', 'Matrícula', 'text-left')}
+                                        ${sortTh('nome', 'Operador', 'text-left')}
+                                        ${sortTh('totalAvals', 'Avals.', 'text-center')}
+                                        ${sortTh('media', 'Média', 'text-center')}
+                                        ${sortTh('quadId', 'Quad.', 'text-center')}
+                                        ${sortTh('criticos', 'Críticos', 'text-center')}
+                                        ${stats.hasTma ? sortTh('tmaSegundos', 'TMA', 'text-center') : ''}
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-slate-100 dark:divide-slate-800">${rowsHtml}</tbody>
@@ -43306,29 +43402,32 @@ storage: {
                     }
                     htmlList += `</div>`;
 
-                    // --- NOVA LÓGICA DO GRÁFICO EVOLUTIVO DO QUADRANTE ---
+                    // --- LÓGICA DO GRÁFICO EVOLUTIVO DO QUADRANTE (NÚMERO ABSOLUTO DE OPERADORES) ---
                     let mesesOrd = data.mesesDisponiveis || [];
                     let chartLabels = mesesOrd.map(m => app.ui.formatMonthLabel(m).substring(0,3));
                     let chartData = [];
+                    let chartPcts = [];
 
                     mesesOrd.forEach(mes => {
-                        let countMes = 0; const ativosMes = data.rankOperadores.filter(o => data.operadoresEvolutivo[o.nome] && data.operadoresEvolutivo[o.nome][mes] && data.operadoresEvolutivo[o.nome][mes].count > 0).length;
-                        lista.forEach(op => {
-                            if(data.operadoresEvolutivo[op.nome] && data.operadoresEvolutivo[op.nome][mes]) {
-                                let dMes = data.operadoresEvolutivo[op.nome][mes];
-                                if(dMes.count > 0) {
-                                    countMes++;
-                                }
-                            }
+                        let countMes = 0;
+                        let ativosMes = 0;
+                        Object.values(data.operadoresEvolutivo || {}).forEach(opHist => {
+                            const dMes = opHist && opHist[mes];
+                            if (!dMes || !(dMes.count > 0)) return;
+                            ativosMes++;
+                            const mOp = dMes.soma / dMes.count;
+                            const qMes = mOp >= qc.q1 ? 'Q1' : (mOp >= qc.q2 ? 'Q2' : (mOp >= qc.q3 ? 'Q3' : 'Q4'));
+                            if (qMes === qName) countMes++;
                         });
-                        chartData.push(ativosMes > 0 ? parseFloat(((countMes / ativosMes) * 100).toFixed(1)) : 0);
+                        chartData.push(countMes);
+                        chartPcts.push(ativosMes > 0 ? ((countMes / ativosMes) * 100).toFixed(1).replace('.', ',') : '0,0');
                     });
 
                     let chartHtml = '';
                     if(chartData.length > 1) {
                         chartHtml = `
                             <div class="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-inner mt-4 mb-2">
-                                <h4 class="text-[10px] uppercase font-bold text-slate-400 mb-2">Evolução % de Operadores Enquadrados</h4>
+                                <h4 class="text-[10px] uppercase font-bold text-slate-400 mb-2">Evolução em Quantidade de Operadores Enquadrados</h4>
                                 <div class="w-full h-32 relative"><canvas id="quadrante-chart-canvas"></canvas></div>
                             </div>
                         `;
@@ -43366,10 +43465,25 @@ storage: {
                                 window.quadranteChart = new Chart(ctx, {
                                     type: 'line',
                                     data: { labels: chartLabels, datasets: [{ data: chartData, borderColor: hexColor, backgroundColor: hexColor+'20', fill: true, borderWidth: 3, pointBackgroundColor: hexColor, tension: 0.3 }] },
-                                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { min: 0, max: 100, ticks: {font: {size: 9}, callback: v => v + '%'} }, x: { ticks: {font: {size: 9}} } } }
-                                    });
-                                }
-                            } // <--- CORREÇÃO: A CHAVE QUE FALTAVA FOI ADICIONADA AQUI
+                                    options: {
+                                        responsive: true,
+                                        maintainAspectRatio: false,
+                                        plugins: {
+                                            legend: { display: false },
+                                            tooltip: {
+                                                callbacks: {
+                                                    label: (c) => ` ${c.parsed.y} operador(es) (${chartPcts[c.dataIndex]}%)`
+                                                }
+                                            }
+                                        },
+                                        scales: {
+                                            y: { beginAtZero: true, ticks: { precision: 0, stepSize: 1, font: { size: 9 } } },
+                                            x: { ticks: { font: { size: 9 } } }
+                                        }
+                                    }
+                                });
+                            }
+                        } // <--- CORREÇÃO: A CHAVE QUE FALTAVA FOI ADICIONADA AQUI
 
                             // --- INTERAÇÃO DE STORYTELLING E ROLAGEM MÁGICA (NOVO MOTOR GLOBAL) ---
                     const activeContainer = document.getElementById('view-container-' + app.currentTab);
@@ -44869,6 +44983,8 @@ storage: {
                         `;
                     };
                     
+                    const fmtIntBr = (v) => Math.round(Number(v) || 0).toLocaleString('pt-BR');
+                    const fmtDecBr = (v, d = 1) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
                     const mediaOperacaoPonderada = (data.mediaTotal !== undefined && data.mediaTotal !== null && !isNaN(parseFloat(data.mediaTotal))) ? parseFloat(data.mediaTotal).toFixed(2) : '0.00';
                     const mediaColabSimples = (data.rankOperadores && data.rankOperadores.length > 0) ? (data.rankOperadores.reduce((a, b) => a + parseFloat(b.media), 0) / data.rankOperadores.length).toFixed(2) : '0.00';
 
@@ -44877,15 +44993,15 @@ storage: {
                         ${renderAlertaSutilInativos('Visão Executiva')}
                         <!-- DASHBOARD CARDS MESTRES -->
                         <div class="hideable-box relative grid grid-cols-2 md:grid-cols-5 gap-4 md:gap-6 mb-8">
-                            ${btnHideCode}${renderDashCard('totalLinhas', 'fa-headphones text-blue-500', 'Total Analisado', `${data.totalLinhas} <span class="text-xs font-medium text-slate-400 ml-1">Ligs.</span>`, `Universo de ${totalPerguntasGlobais} perguntas validadas.`, 'bg-blue-500', data.comments?.totalLinhas)}
+                            ${btnHideCode}${renderDashCard('totalLinhas', 'fa-headphones text-blue-500', 'Total Analisado', `${fmtIntBr(data.totalLinhas)} <span class="text-xs font-medium text-slate-400 ml-1">Ligs.</span>`, `Universo de ${fmtIntBr(totalPerguntasGlobais)} perguntas validadas.`, 'bg-blue-500', data.comments?.totalLinhas)}
                             
-                            ${renderDashCard('conformidadePct', 'fa-shield-halved text-emerald-500', 'Conformidade Absoluta', `${data.conformidadePct}%`, 'Ligs em que o operador gabaritou com nota máxima (100).', 'bg-emerald-500', data.comments?.conformidadePct)}
+                            ${renderDashCard('conformidadePct', 'fa-shield-halved text-emerald-500', 'Conformidade Absoluta', `${fmtDecBr(data.conformidadePct, 1)}%`, 'Ligs em que o operador gabaritou com nota máxima (100).', 'bg-emerald-500', data.comments?.conformidadePct)}
 
-                            ${renderDashCard('mediaTotal', 'fa-chart-pie text-green-500', 'Média da Operação', `${mediaOperacaoPonderada}`, `Ponderada (${data.totalLinhas} ligs) · Média por colab: ${mediaColabSimples}`, 'bg-green-500', data.comments?.mediaTotal)}
+                            ${renderDashCard('mediaTotal', 'fa-chart-pie text-green-500', 'Média da Operação', `${fmtDecBr(mediaOperacaoPonderada, 2)}`, `Ponderada (${fmtIntBr(data.totalLinhas)} ligs) · Média por colab: ${fmtDecBr(mediaColabSimples, 2)}`, 'bg-green-500', data.comments?.mediaTotal)}
 
-                            ${renderDashCard('desviosTotais', 'fa-layer-group text-orange-500', 'Desvios Totais', `${totalFalhasNormais}`, `Representa <strong class="text-orange-500">${pctErrosComuns}%</strong> dos erros na amostragem geral.`, 'bg-orange-500', data.comments?.desviosTotais)}
+                            ${renderDashCard('desviosTotais', 'fa-layer-group text-orange-500', 'Desvios Totais', `${fmtIntBr(totalFalhasNormais)}`, `Representa <strong class="text-orange-500">${fmtDecBr(pctErrosComuns, 1)}%</strong> dos erros na amostragem geral.`, 'bg-orange-500', data.comments?.desviosTotais)}
 
-                            ${renderDashCard('falhasCriticas', 'fa-circle-exclamation text-red-500', 'Falhas Críticas', `${totalFalhasCriticas}`, `Representa <strong class="text-red-500">${pctErrosCriticos}%</strong> dos erros na amostragem geral.`, 'bg-red-500', data.comments?.falhasCriticas)}
+                            ${renderDashCard('falhasCriticas', 'fa-circle-exclamation text-red-500', 'Falhas Críticas', `${fmtIntBr(totalFalhasCriticas)}`, `Representa <strong class="text-red-500">${fmtDecBr(pctErrosCriticos, 1)}%</strong> dos erros na amostragem geral.`, 'bg-red-500', data.comments?.falhasCriticas)}
                         </div>
                     `);
 
@@ -45004,14 +45120,41 @@ storage: {
                             ${renderChapterTitle('Evolução Histórica', 'Análise gráfica da curva de melhoria contínua e identificação dos destaques de alta ou queda.', 'fa-arrow-trend-up', 'indigo')}
                             ${renderAlertaSutilInativos('Evolução Histórica')}
                             <div class="glass-card p-6 md:p-8 rounded-3xl mb-8 relative border-t-4 border-t-indigo-500 shadow-sm animate-fade-in">
-                                <div class="flex flex-wrap justify-between items-center gap-4 mb-6">
+                                <div class="flex flex-wrap justify-between items-center gap-4 mb-5">
                                     <div>
-                                        <h3 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2"><i class="fa-solid fa-chart-area text-indigo-500"></i> Curva de Evolução Temporal (${modoEvolAtivo === 'ciclo' ? `Ciclos Semanais: ${evolLabels[0] || ''} a ${evolLabels[evolLabels.length - 1] || ''}` : `Mensal: ${evolLabels[0] || ''} a ${evolLabels[evolLabels.length - 1] || ''}`}) · Média Ponderada: <span class="text-indigo-600 dark:text-indigo-400 font-extrabold">${mediaOperacaoPonderada}%</span></h3>
+                                        <h3 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2"><i class="fa-solid fa-chart-area text-indigo-500"></i> Curva de Evolução Temporal (${modoEvolAtivo === 'ciclo' ? `Ciclos Semanais: ${evolLabels[0] || ''} a ${evolLabels[evolLabels.length - 1] || ''}` : `Mensal: ${evolLabels[0] || ''} a ${evolLabels[evolLabels.length - 1] || ''}`}) · Média Ponderada: <span class="text-indigo-600 dark:text-indigo-400 font-extrabold">${fmtDecBr(mediaOperacaoPonderada, 2)}</span></h3>
                                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Acompanhe a linha histórica de nota média e a volatilidade operacional entre os ciclos/períodos avaliados.</p>
                                     </div>
-                                    <div class="flex flex-wrap items-center gap-2 ${this.analiseEditMode ? 'hidden' : ''}">
-                                        ${temEvolucaoCiclo ? `<button onclick="app.ui.setEvolutivoModo('ciclo')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${modoEvolAtivo === 'ciclo' ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}"><i class="fa-solid fa-calendar-week mr-1"></i> Por Ciclo (${evolCicloLabelsSafe[0]} a ${evolCicloLabelsSafe[evolCicloLabelsSafe.length - 1]})</button>` : ''}
-                                        ${temEvolucaoMes ? `<button onclick="app.ui.setEvolutivoModo('mes')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${modoEvolAtivo === 'mes' ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}"><i class="fa-solid fa-calendar-days mr-1"></i> Por Mês (${evolMesLabelsSafe.length} meses)</button>` : ''}
+                                    <div class="flex flex-col sm:items-end gap-2 ${this.analiseEditMode ? 'hidden' : ''}">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            ${temEvolucaoCiclo ? `<button onclick="app.ui.setEvolutivoModo('ciclo')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${modoEvolAtivo === 'ciclo' ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}"><i class="fa-solid fa-calendar-week mr-1"></i> Por Ciclo (${evolCicloLabelsSafe[0]} a ${evolCicloLabelsSafe[evolCicloLabelsSafe.length - 1]})</button>` : ''}
+                                            ${temEvolucaoMes ? `<button onclick="app.ui.setEvolutivoModo('mes')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${modoEvolAtivo === 'mes' ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}"><i class="fa-solid fa-calendar-days mr-1"></i> Por Mês (${evolMesLabelsSafe.length} meses)</button>` : ''}
+                                        </div>
+                                        ${(data.mesesDisponiveis && data.mesesDisponiveis.length > 1) ? (() => {
+                                            const todosMeses = data.mesesDisponiveis;
+                                            const fAtivo = Array.isArray(app.ui.evolutivoFiltroMes) ? app.ui.evolutivoFiltroMes : [];
+                                            const pres = [0, 2, 3, 4, 6].filter(n => n === 0 || n < todosMeses.length);
+                                            const matchesPreset = (n) => {
+                                                if (n === 0) return fAtivo.length === 0 || fAtivo.length === todosMeses.length;
+                                                const slice = todosMeses.slice(-n);
+                                                return fAtivo.length === slice.length && slice.every((m, idx) => fAtivo[idx] === m);
+                                            };
+                                            return `
+                                                <div class="flex flex-wrap items-center gap-1.5 bg-slate-100/90 dark:bg-slate-800/80 px-2.5 py-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
+                                                    <span class="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-0.5">Comparar:</span>
+                                                    ${pres.map(n => {
+                                                        const activeP = matchesPreset(n);
+                                                        const lblP = n === 0 ? `Todos (${todosMeses.length})` : `Últ. ${n}M`;
+                                                        return `<button type="button" onclick="app.ui.setEvolutivoUltimosMeses(${n})" class="px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${activeP ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-2xs' : 'text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}">${lblP}</button>`;
+                                                    }).join('')}
+                                                    <span class="w-px h-3.5 bg-slate-300 dark:bg-slate-600 mx-0.5"></span>
+                                                    ${todosMeses.map(m => {
+                                                        const sel = fAtivo.includes(m);
+                                                        return `<button type="button" onclick="app.ui.toggleEvolutivoFiltroMes('${m}')" class="px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${sel ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-white dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400'}">${app.ui.formatMonthLabel(m).substring(0, 3)}</button>`;
+                                                    }).join('')}
+                                                </div>
+                                            `;
+                                        })() : ''}
                                     </div>
                                 </div>
                                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -45495,19 +45638,20 @@ storage: {
                                     <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                                         <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
                                             <div class="text-[10px] font-bold uppercase text-slate-400">Nota Média</div>
-                                            <div class="text-xl font-black ${corAccent} tabular-nums mt-0.5">${mod.mediaNota}%</div>
+                                            <div class="text-xl font-black ${corAccent} tabular-nums mt-0.5">${fmtDecBr(mod.mediaNota, 1)}</div>
                                         </div>
                                         <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
                                             <div class="text-[10px] font-bold uppercase text-slate-400">Conformidade 100%</div>
-                                            <div class="text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">${mod.conformidadePct}%</div>
+                                            <div class="text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">${fmtDecBr(mod.conformidadePct, 1)}%</div>
                                         </div>
                                         <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
                                             <div class="text-[10px] font-bold uppercase text-slate-400">Taxa Críticas</div>
-                                            <div class="text-xl font-black text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">${mod.taxaCriticaPct}%</div>
+                                            <div class="text-xl font-black text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">${fmtDecBr(mod.taxaCriticaPct, 1)}%</div>
                                         </div>
                                         <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
-                                            <div class="text-[10px] font-bold uppercase text-slate-400">Desvios / Av.</div>
-                                            <div class="text-base font-black text-slate-700 dark:text-slate-200 tabular-nums mt-0.5">${mod.mediaDesviosComuns}</div>
+                                            <div class="text-[10px] font-bold uppercase text-slate-400">Taxa Desvios Comuns</div>
+                                            <div class="text-base font-black text-amber-600 dark:text-amber-400 tabular-nums mt-0.5">${fmtDecBr(mod.taxaDesviosPct, 1)}%</div>
+                                            <div class="text-[10px] text-slate-400 font-medium tabular-nums">em ${fmtIntBr(mod.comumAvalCount)} de ${fmtIntBr(mod.totalAvals)} av. (${fmtIntBr(mod.totalComuns)})</div>
                                         </div>
                                         ${hasTma ? `
                                         <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
@@ -45522,17 +45666,35 @@ storage: {
                                         ${mod.taxaFeedbackPct !== null ? `
                                         <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
                                             <div class="text-[10px] font-bold uppercase text-slate-400">Aderência FB</div>
-                                            <div class="text-base font-black text-slate-700 dark:text-slate-200 tabular-nums mt-0.5">${mod.taxaFeedbackPct}%</div>
+                                            <div class="text-base font-black text-slate-700 dark:text-slate-200 tabular-nums mt-0.5">${fmtDecBr(mod.taxaFeedbackPct, 1)}%</div>
                                         </div>` : ''}
                                     </div>
-                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                        <div class="rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-900/40 p-3">
-                                            <div class="text-[10px] font-black uppercase text-rose-600 dark:text-rose-400 mb-1.5">Top Falhas Críticas</div>
-                                            ${mod.topCriticos.length > 0 ? mod.topCriticos.map(item => `<div class="text-[11px] text-slate-700 dark:text-slate-300 truncate" title="${escLoc(item.q)}"><strong class="text-rose-600 dark:text-rose-400 tabular-nums mr-1">${item.qtd}x</strong>${escLoc(item.q)}</div>`).join('') : '<div class="text-[11px] text-slate-400 italic">Sem falhas críticas</div>'}
+                                    <div class="space-y-3">
+                                        <div class="rounded-2xl bg-white dark:bg-slate-900/85 border border-rose-200/80 dark:border-rose-900/50 p-3.5 shadow-xs">
+                                            <div class="text-[10px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 mb-2 flex items-center gap-1.5">
+                                                <i class="fa-solid fa-circle-exclamation"></i> Top Falhas Críticas
+                                            </div>
+                                            <div class="space-y-2">
+                                                ${mod.topCriticos.length > 0 ? mod.topCriticos.map((item, idx) => `
+                                                    <div onclick="app.ui.showOperatorsModal('${encodeURIComponent(item.q)}', 'critica')" class="flex justify-between items-start gap-3 text-xs bg-rose-50/60 dark:bg-rose-950/25 px-3 py-2.5 rounded-xl border border-rose-100 dark:border-rose-900/40 cursor-pointer hover:border-rose-400 transition-all group">
+                                                        <span class="font-bold text-slate-700 dark:text-slate-200 whitespace-normal leading-snug group-hover:text-rose-600 dark:group-hover:text-rose-400 transition-colors">${idx + 1}. ${escLoc(item.q)}</span>
+                                                        <span class="font-black text-rose-600 bg-rose-100 dark:bg-rose-900/40 px-2 py-0.5 rounded-md shrink-0 tabular-nums">${item.qtd}x</span>
+                                                    </div>
+                                                `).join('') : '<div class="text-xs text-slate-400 italic py-2">Sem falhas críticas registradas.</div>'}
+                                            </div>
                                         </div>
-                                        <div class="rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 p-3">
-                                            <div class="text-[11px] sm:text-[10px] font-black uppercase text-amber-700 dark:text-amber-400 mb-1.5">Top Desvios Comuns</div>
-                                            ${mod.topDesvios.length > 0 ? mod.topDesvios.map(item => `<div class="text-[11px] text-slate-700 dark:text-slate-300 truncate" title="${escLoc(item.q)}"><strong class="text-amber-600 dark:text-amber-400 tabular-nums mr-1">${item.qtd}x</strong>${escLoc(item.q)}</div>`).join('') : '<div class="text-[11px] text-slate-400 italic">Sem desvios comuns</div>'}
+                                        <div class="rounded-2xl bg-white dark:bg-slate-900/85 border border-amber-200/80 dark:border-amber-900/50 p-3.5 shadow-xs">
+                                            <div class="text-[10px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-2 flex items-center gap-1.5">
+                                                <i class="fa-solid fa-triangle-exclamation"></i> Top Desvios Comuns
+                                            </div>
+                                            <div class="space-y-2">
+                                                ${mod.topDesvios.length > 0 ? mod.topDesvios.map((item, idx) => `
+                                                    <div onclick="app.ui.showOperatorsModal('${encodeURIComponent(item.q)}', 'comum')" class="flex justify-between items-start gap-3 text-xs bg-amber-50/60 dark:bg-amber-950/25 px-3 py-2.5 rounded-xl border border-amber-100 dark:border-amber-900/40 cursor-pointer hover:border-amber-400 transition-all group">
+                                                        <span class="font-bold text-slate-700 dark:text-slate-200 whitespace-normal leading-snug group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">${idx + 1}. ${escLoc(item.q)}</span>
+                                                        <span class="font-black text-amber-700 bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 rounded-md shrink-0 tabular-nums">${item.qtd}x</span>
+                                                    </div>
+                                                `).join('') : '<div class="text-xs text-slate-400 italic py-2">Sem desvios comuns registrados.</div>'}
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -45544,23 +45706,6 @@ storage: {
                                 <div class="hideable-box relative mb-8 animate-fade-in">
                                     ${btnHideCode}
                                     <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 md:p-6 shadow-sm space-y-5">
-                                        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-                                            <div>
-                                                <h3 class="text-sm md:text-base font-black text-slate-800 dark:text-white">Desempenho Cruzado por Modalidade</h3>
-                                                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${sinteseExecutiva}</p>
-                                            </div>
-                                            <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                                                ${(ho.qtdOps > 0 && pr.qtdOps > 0) ? `
-                                                <span class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 tabular-nums">
-                                                    Delta Nota (HO vs Pres.): ${fmtSigned(deltaNota, ' p.p.')}
-                                                </span>` : ''}
-                                                ${naoMapeados.length > 0 ? `
-                                                <button type="button" onclick="app.ui.openLocalTrabalhoModal('Não Mapeado')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 transition cursor-pointer tabular-nums">
-                                                    ${naoMapeados.length} sem vínculo
-                                                </button>` : ''}
-                                            </div>
-                                        </div>
-
                                         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
                                             ${renderModalidadeCard(ho, 'bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-400', 'fa-house-laptop', 'text-sky-600 dark:text-sky-400')}
                                             ${renderModalidadeCard(pr, 'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400', 'fa-building', 'text-indigo-600 dark:text-indigo-400')}
@@ -45568,7 +45713,7 @@ storage: {
 
                                         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
                                             <div class="rounded-2xl bg-slate-50/60 dark:bg-slate-800/35 border border-slate-200/70 dark:border-slate-700/70 p-4">
-                                                <div class="text-[11px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 mb-3">Comparativo Qualidade &amp; Risco Crítico (%)</div>
+                                                <div class="text-[11px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 mb-3">Comparativo Qualidade &amp; Risco Crítico</div>
                                                 <div class="relative w-full h-60"><canvas id="chart-local-comparativo"></canvas></div>
                                             </div>
                                             <div class="rounded-2xl bg-slate-50/60 dark:bg-slate-800/35 border border-slate-200/70 dark:border-slate-700/70 p-4">
@@ -45576,6 +45721,12 @@ storage: {
                                                 <div class="relative w-full h-60"><canvas id="chart-local-quadrantes"></canvas></div>
                                             </div>
                                         </div>
+                                        ${naoMapeados.length > 0 ? `
+                                        <div class="flex justify-end pt-1">
+                                            <button type="button" onclick="app.ui.openLocalTrabalhoModal('Não Mapeado')" class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold transition cursor-pointer tabular-nums">
+                                                ${naoMapeados.length} colaborador(es) sem vínculo na Base Local
+                                            </button>
+                                        </div>` : ''}
                                     </div>
                                 </div>
                             `);
@@ -53130,10 +53281,11 @@ storage: {
                                 const headerPairs = headers.map(k => ({ raw: k, norm: normHeaderStr(k) }));
                                 const findColKey = (keywords, exclude = []) => {
                                     for (const kw of keywords) {
-                                        const exact = headerPairs.find(hp => !exclude.some(ex => hp.norm.includes(ex)) && (hp.norm === kw || hp.norm.startsWith(kw)));
+                                        const exact = headerPairs.find(hp => !exclude.some(ex => hp.norm.includes(ex)) && (hp.norm === kw || (kw.length > 2 && hp.norm.startsWith(kw))));
                                         if (exact) return exact.raw;
                                     }
                                     for (const kw of keywords) {
+                                        if (kw.length <= 2) continue;
                                         const part = headerPairs.find(hp => !exclude.some(ex => hp.norm.includes(ex)) && hp.norm.includes(kw));
                                         if (part) return part.raw;
                                     }
@@ -56382,8 +56534,9 @@ storage: {
                             if (!passaFiltrosBasicos) return;
                             if (opsPermitidosQuadrante && !opsPermitidosQuadrante.has(opNomeDetalhe)) return;
 
-                            // Evolução por Ciclo/Semana (S23 a S44) dentro do recorte filtrado
-                            if (typeof nota === 'number' && !isNaN(nota) && weekStr) {
+                            // Evolução por Ciclo/Semana (S23 a S44) dentro do recorte filtrado (e filtro exclusivo do card de evolução)
+                            const filtroMesEvolArr = Array.isArray(app.ui.evolutivoFiltroMes) ? app.ui.evolutivoFiltroMes : [];
+                            if (typeof nota === 'number' && !isNaN(nota) && weekStr && (filtroMesEvolArr.length === 0 || (mesRef && filtroMesEvolArr.includes(mesRef)))) {
                                 if (!data.ciclosEvolutivo[weekStr]) data.ciclosEvolutivo[weekStr] = { soma: 0, count: 0, totalLinhas: 0 };
                                 data.ciclosEvolutivo[weekStr].soma += nota;
                                 data.ciclosEvolutivo[weekStr].count++;
