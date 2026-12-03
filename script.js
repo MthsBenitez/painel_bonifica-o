@@ -1308,6 +1308,7 @@ storage: {
                         'qualidade_treinamento': ['apresentacoes'],
                         'bi_banco_horas': ['biBancoHoras'],
                         'pdca_teste': ['apresentacoes', 'actions', 'diarioBordo'],
+                        'chamados_glpi': ['chamados_glpi'],
                         'mint_zen_teste': ['apresentacoes', 'actions', 'diarioBordo', 'monitorias'],
                         'treinamentos': ['softlingo', 'softlingo_temas', 'csatNpsProvas', 'fcrProvas'],
                         'pesquisa_treinamento': ['turmas_treinamento', 'csatNpsProvas'],
@@ -2850,7 +2851,7 @@ storage: {
                 if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste') {
                     return this.isAdmin || tipo === 'Dev';
                 }
-                if (tabId === 'pdca_teste' || tabId === 'demandas_gestores') {
+                if (tabId === 'pdca_teste' || tabId === 'demandas_gestores' || tabId === 'chamados_glpi') {
                     return this.isAdmin || ['Dev', 'Gestor', 'Gerente'].includes(String(tipo || '').trim());
                 }
                 if (tabId === 'faltas_integracao') {
@@ -3410,6 +3411,51 @@ storage: {
 
                     storeIdx.results[rawQuery] = found || null;
                     return storeIdx.results[rawQuery];
+                },
+
+                normalizarAssuntoContato(raw, consolidate = true) {
+                    const fixed = app.utils.fixEncoding(String(raw || '')).replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+                    if (!fixed) return { rawLabel: 'SEM ASSUNTO MAPEADO', canonicalLabel: 'Sem Assunto Mapeado', isSemAssunto: true };
+
+                    const rawClean = fixed.toUpperCase();
+                    if (!consolidate) return { rawLabel: rawClean, canonicalLabel: rawClean, isSemAssunto: false };
+
+                    const semAcento = rawClean
+                        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                        .replace(/[_/\\]+/g, ' ')
+                        .replace(/\s*-\s*/g, ' - ')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+
+                    // Remove sufixos operacionais comuns que pulverizam filas irmas (ex: COMERCIAL_C)
+                    const base = semAcento.replace(/\s+(C|RURAL)$/g, '').trim();
+
+                    let canonical = base;
+                    if (/^EMERG/.test(base)) {
+                        canonical = 'EMERGENCIA';
+                    } else if (base.includes('TROCA') && base.includes('TIT')) {
+                        canonical = 'TROCA DE TITULARIDADE';
+                    } else if (/^MICRO\s*GERA|^GERACAO\s+DISTRIB/.test(base)) {
+                        canonical = 'GERACAO DISTRIBUIDA / MICROGERACAO';
+                    } else if (/^ATUALIZ.*CADASTR/.test(base) || base === 'ATUALIZACAO DE CADASTRO') {
+                        canonical = 'ATUALIZACAO CADASTRAL';
+                    } else if (/^COMERCIAL\b/.test(base)) {
+                        canonical = 'COMERCIAL';
+                    } else if (/^DEBITO/.test(base)) {
+                        canonical = 'DEBITO';
+                    } else if (/^RELIGA/.test(base)) {
+                        canonical = 'RELIGACAO';
+                    } else if (/^LIGACAO\s+NOVA/.test(base)) {
+                        canonical = 'LIGACAO NOVA';
+                    } else if (/^DESLIGAMENTO/.test(base)) {
+                        canonical = 'DESLIGAMENTO';
+                    } else if (/^FATURA\b|^2A?\s*VIA\s*(DE\s*)?FATURA/.test(base)) {
+                        canonical = 'FATURA';
+                    } else if (/^PARCELAMENTO/.test(base)) {
+                        canonical = 'PARCELAMENTO';
+                    }
+
+                    return { rawLabel: rawClean, canonicalLabel: canonical, isSemAssunto: false };
                 },
 
                 normalizarLocalTrabalho(val) {
@@ -5480,6 +5526,23 @@ storage: {
                     }
                 },
 
+                _getActionDateIso(act) {
+                    const raw = String(act?.dataAcao || act?.data || '').trim();
+                    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+                    const mBr = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+                    if (mBr) return `${mBr[3]}-${mBr[2]}-${mBr[1]}`;
+                    const ts = Number(act?.timestamp || 0);
+                    if (ts > 0) {
+                        try {
+                            const d = new Date(ts);
+                            if (!isNaN(d.getTime())) {
+                                return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                            }
+                        } catch (e) {}
+                    }
+                    return '';
+                },
+
                 _getActionsForExport(singleActId = null) {
                     if (singleActId) {
                         const single = app.actionsList ? app.actionsList[singleActId] : null;
@@ -5497,7 +5560,13 @@ storage: {
                     if (list.length === 0 && monthActs.length > 0) {
                         list = monthActs.slice();
                     }
-                    list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+                    // Ordenação cronológica crescente: da primeira ação do mês até a última
+                    list.sort((a, b) => {
+                        const da = this._getActionDateIso(a) || '9999-99-99';
+                        const db = this._getActionDateIso(b) || '9999-99-99';
+                        if (da !== db) return da.localeCompare(db);
+                        return Number(a.timestamp || 0) - Number(b.timestamp || 0);
+                    });
                     const parts = [];
                     if (app.ui?.actionFilterOp) parts.push(app.ui.actionFilterOp);
                     if (app.ui?.actionFilterUser) parts.push(app.ui.actionFilterUser);
@@ -5567,16 +5636,259 @@ storage: {
                     });
                 },
 
-                exportActionsPDF(singleActId = null) {
-                    if (!window.jspdf || !window.jspdf.jsPDF) {
-                        return app.ui.showAlert("Aviso", "Aguarde o carregamento do gerador de PDF...", "error");
+                _drawActionsCalendarSection(doc, list, curY, opts = {}) {
+                    const pageHeight = doc.internal.pageSize.getHeight();
+                    const marginX = opts.marginX || 14;
+                    const contentWidth = opts.contentWidth || 269;
+                    const fitTxt = opts.fitTxt || ((t) => String(t || ''));
+
+                    let monthKey = /^\d{4}-\d{2}$/.test(String(app.currentMonth || '').trim())
+                        ? String(app.currentMonth).trim()
+                        : '';
+                    if (!monthKey && list.length > 0) {
+                        const firstIso = this._getActionDateIso(list[0]);
+                        if (/^\d{4}-\d{2}/.test(firstIso)) monthKey = firstIso.slice(0, 7);
                     }
-                    const { list, isSingle, scopeLabel } = this._getActionsForExport(singleActId);
-                    if (!list || list.length === 0) {
-                        return app.ui.showAlert("Sem Ações", "Não há ações lançadas neste filtro para gerar o PDF.", "info");
+                    if (!monthKey) {
+                        const now = new Date();
+                        monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
                     }
 
+                    const year = parseInt(monthKey.slice(0, 4), 10);
+                    const monthIdx = parseInt(monthKey.slice(5, 7), 10) - 1;
+                    const firstDow = new Date(year, monthIdx, 1).getDay();
+                    const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+                    const weeks = Math.ceil((firstDow + daysInMonth) / 7);
+
+                    const byDay = {};
+                    let activeDays = 0;
+                    list.forEach(a => {
+                        const iso = this._getActionDateIso(a);
+                        if (!iso || iso.slice(0, 7) !== monthKey) return;
+                        const d = parseInt(iso.slice(8, 10), 10);
+                        if (!d || d < 1 || d > daysInMonth) return;
+                        if (!byDay[d]) {
+                            byDay[d] = { total: 0, ops: {} };
+                            activeDays++;
+                        }
+                        const op = String(a.codigoOpe || 'Sem Op.').trim() || 'Sem Op.';
+                        byDay[d].total += 1;
+                        byDay[d].ops[op] = (byDay[d].ops[op] || 0) + 1;
+                    });
+
+                    const titleH = 6.5;
+                    const dowH = 5.5;
+                    const rowH = weeks <= 5 ? 21.5 : 19.5;
+                    const totalCalH = titleH + dowH + (weeks * rowH);
+                    if (curY + totalCalH > pageHeight - 12) {
+                        doc.addPage();
+                        curY = 14;
+                    }
+
+                    const mesLabel = opts.mesLabel || monthKey;
+                    // Faixa de título do calendário
+                    doc.setFillColor(30, 41, 59);
+                    doc.rect(marginX, curY, contentWidth, titleH, 'F');
+                    doc.setFont("helvetica", "bold");
+                    doc.setFontSize(7.8);
+                    doc.setTextColor(255, 255, 255);
+                    doc.text(fitTxt(`CALENDÁRIO DE AÇÕES EXECUTADAS — ${String(mesLabel).toUpperCase()}  |  OPERAÇÕES E QUANTIDADE POR DIA`, contentWidth - 75), marginX + 4, curY + 4.4);
+                    doc.setFont("helvetica", "normal");
+                    doc.setFontSize(7);
+                    doc.setTextColor(167, 243, 208);
+                    doc.text(`${activeDays} dia(s) com ação  •  ${list.length} ação(ões)`, marginX + contentWidth - 4, curY + 4.4, { align: 'right' });
+                    curY += titleH;
+
+                    // Cabeçalho dias da semana
+                    const colW = contentWidth / 7;
+                    const dows = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
+                    dows.forEach((dw, cIdx) => {
+                        const x = marginX + (cIdx * colW);
+                        doc.setFillColor(241, 245, 249);
+                        doc.setDrawColor(203, 213, 225);
+                        doc.setLineWidth(0.2);
+                        doc.rect(x, curY, colW, dowH, 'FD');
+                        doc.setFont("helvetica", "bold");
+                        doc.setFontSize(6.8);
+                        doc.setTextColor(51, 65, 85);
+                        doc.text(dw, x + (colW / 2), curY + 3.8, { align: 'center' });
+                    });
+                    curY += dowH;
+
+                    // Grade dos dias
+                    const lineStep = 3.2;
+                    const maxLinesPerCell = Math.max(2, Math.floor((rowH - 7.5) / lineStep));
+                    for (let w = 0; w < weeks; w++) {
+                        for (let c = 0; c < 7; c++) {
+                            const cellIdx = (w * 7) + c;
+                            const dayNum = cellIdx - firstDow + 1;
+                            const x = marginX + (c * colW);
+                            const y = curY + (w * rowH);
+
+                            if (dayNum < 1 || dayNum > daysInMonth) {
+                                doc.setFillColor(248, 250, 252);
+                                doc.setDrawColor(226, 232, 240);
+                                doc.setLineWidth(0.2);
+                                doc.rect(x, y, colW, rowH, 'FD');
+                                continue;
+                            }
+
+                            const info = byDay[dayNum];
+                            const hasActs = Boolean(info && info.total > 0);
+                            if (hasActs) {
+                                doc.setFillColor(240, 253, 244);
+                                doc.setDrawColor(134, 239, 172);
+                            } else {
+                                doc.setFillColor(255, 255, 255);
+                                doc.setDrawColor(226, 232, 240);
+                            }
+                            doc.setLineWidth(0.22);
+                            doc.rect(x, y, colW, rowH, 'FD');
+
+                            // Número do dia
+                            doc.setFont("helvetica", "bold");
+                            doc.setFontSize(7.5);
+                            doc.setTextColor(hasActs ? 15 : 148, hasActs ? 23 : 163, hasActs ? 42 : 184);
+                            doc.text(String(dayNum).padStart(2, '0'), x + 2, y + 4.3);
+
+                            if (hasActs) {
+                                // Badge total do dia
+                                const totLabel = `${info.total} ${info.total === 1 ? 'ação' : 'ações'}`;
+                                const pillW = Math.min(colW - 10, doc.getTextWidth(totLabel) + 4);
+                                doc.setFillColor(16, 185, 129);
+                                doc.roundedRect(x + colW - pillW - 1.6, y + 1.4, pillW, 3.8, 0.9, 0.9, 'F');
+                                doc.setFont("helvetica", "bold");
+                                doc.setFontSize(5.8);
+                                doc.setTextColor(255, 255, 255);
+                                doc.text(totLabel, x + colW - 1.6 - (pillW / 2), y + 4.0, { align: 'center' });
+
+                                // Lista de operações e quantidade no dia
+                                const opsArr = Object.entries(info.ops).sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'pt-BR'));
+                                const overflow = opsArr.length > maxLinesPerCell;
+                                const showCount = overflow ? Math.max(1, maxLinesPerCell - 1) : opsArr.length;
+                                let opY = y + 8.0;
+                                for (let k = 0; k < showCount; k++) {
+                                    const [opName, cnt] = opsArr[k];
+                                    doc.setFont("helvetica", "normal");
+                                    doc.setFontSize(5.9);
+                                    doc.setTextColor(30, 41, 59);
+                                    doc.text(fitTxt(opName, colW - 9), x + 2, opY);
+                                    doc.setFont("helvetica", "bold");
+                                    doc.setTextColor(4, 120, 87);
+                                    doc.text(String(cnt), x + colW - 2, opY, { align: 'right' });
+                                    opY += lineStep;
+                                }
+                                if (overflow) {
+                                    const restOps = opsArr.slice(showCount);
+                                    const restSum = restOps.reduce((acc, it) => acc + it[1], 0);
+                                    doc.setFont("helvetica", "italic");
+                                    doc.setFontSize(5.6);
+                                    doc.setTextColor(71, 85, 105);
+                                    doc.text(fitTxt(`+${restOps.length} op. (${restSum})`, colW - 4), x + 2, opY);
+                                }
+                            }
+                        }
+                    }
+
+                    return curY + (weeks * rowH) + 6;
+                },
+
+                async _buildZipBlob(files = []) {
+                    if (window.JSZip) {
+                        const zip = new window.JSZip();
+                        files.forEach(f => {
+                            if (f && f.name && f.bytes) zip.file(f.name, f.bytes);
+                        });
+                        return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+                    }
+                    // Fallback Store-ZIP padrão PKZIP sem dependências externas
+                    const crcTable = new Uint32Array(256);
+                    for (let n = 0; n < 256; n++) {
+                        let c = n;
+                        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+                        crcTable[n] = c >>> 0;
+                    }
+                    const calcCrc32 = (u8) => {
+                        let crc = 0xffffffff;
+                        for (let i = 0; i < u8.length; i++) crc = crcTable[(crc ^ u8[i]) & 0xff] ^ (crc >>> 8);
+                        return (crc ^ 0xffffffff) >>> 0;
+                    };
+                    const enc = new TextEncoder();
+                    const parts = [];
+                    const central = [];
+                    let offset = 0;
+                    const now = new Date();
+                    const dosTime = ((now.getHours() & 31) << 11) | ((now.getMinutes() & 63) << 5) | ((now.getSeconds() >> 1) & 31);
+                    const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 127) << 9) | (((now.getMonth() + 1) & 15) << 5) | (now.getDate() & 31);
+
+                    files.forEach(f => {
+                        if (!f || !f.name || !f.bytes) return;
+                        const data = f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(f.bytes);
+                        const nameBytes = enc.encode(f.name);
+                        const crc = calcCrc32(data);
+                        const lh = new Uint8Array(30 + nameBytes.length);
+                        const lv = new DataView(lh.buffer);
+                        lv.setUint32(0, 0x04034b50, true);
+                        lv.setUint16(4, 20, true);
+                        lv.setUint16(6, 0x0800, true);
+                        lv.setUint16(8, 0, true);
+                        lv.setUint16(10, dosTime, true);
+                        lv.setUint16(12, dosDate, true);
+                        lv.setUint32(14, crc, true);
+                        lv.setUint32(18, data.length, true);
+                        lv.setUint32(22, data.length, true);
+                        lv.setUint16(26, nameBytes.length, true);
+                        lv.setUint16(28, 0, true);
+                        lh.set(nameBytes, 30);
+
+                        const ch = new Uint8Array(46 + nameBytes.length);
+                        const cv = new DataView(ch.buffer);
+                        cv.setUint32(0, 0x02014b50, true);
+                        cv.setUint16(4, 20, true);
+                        cv.setUint16(6, 20, true);
+                        cv.setUint16(8, 0x0800, true);
+                        cv.setUint16(10, 0, true);
+                        cv.setUint16(12, dosTime, true);
+                        cv.setUint16(14, dosDate, true);
+                        cv.setUint32(16, crc, true);
+                        cv.setUint32(20, data.length, true);
+                        cv.setUint32(24, data.length, true);
+                        cv.setUint16(28, nameBytes.length, true);
+                        cv.setUint16(30, 0, true);
+                        cv.setUint16(32, 0, true);
+                        cv.setUint16(34, 0, true);
+                        cv.setUint16(36, 0, true);
+                        cv.setUint32(38, 0, true);
+                        cv.setUint32(42, offset, true);
+                        ch.set(nameBytes, 46);
+
+                        parts.push(lh, data);
+                        central.push(ch);
+                        offset += lh.length + data.length;
+                    });
+
+                    const cdOffset = offset;
+                    let cdSize = 0;
+                    central.forEach(c => { parts.push(c); cdSize += c.length; });
+                    const eocd = new Uint8Array(22);
+                    const ev = new DataView(eocd.buffer);
+                    ev.setUint32(0, 0x06054b50, true);
+                    ev.setUint16(4, 0, true);
+                    ev.setUint16(6, 0, true);
+                    ev.setUint16(8, central.length, true);
+                    ev.setUint16(10, central.length, true);
+                    ev.setUint32(12, cdSize, true);
+                    ev.setUint32(16, cdOffset, true);
+                    ev.setUint16(20, 0, true);
+                    parts.push(eocd);
+
+                    return new Blob(parts, { type: 'application/zip' });
+                },
+
+                _buildActionsPDFDoc(list, opts = {}) {
                     const { jsPDF } = window.jspdf;
+                    const isSingle = Boolean(opts.isSingle);
+                    const scopeLabel = opts.scopeLabel || 'Todas as Operações';
                     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
                     const pageWidth = doc.internal.pageSize.getWidth(); // 297
                     const pageHeight = doc.internal.pageSize.getHeight(); // 210
@@ -5590,6 +5902,14 @@ storage: {
                         return out + '...';
                     };
 
+                    // Garante ordenação cronológica da primeira ação do mês até a última
+                    const orderedList = list.slice().sort((a, b) => {
+                        const da = this._getActionDateIso(a) || '9999-99-99';
+                        const db = this._getActionDateIso(b) || '9999-99-99';
+                        if (da !== db) return da.localeCompare(db);
+                        return Number(a.timestamp || 0) - Number(b.timestamp || 0);
+                    });
+
                     const mesLabel = app.ui?.formatMonthLabel ? app.ui.formatMonthLabel(app.currentMonth) : app.currentMonth;
                     const statusInfo = {
                         aprovado: { label: 'APROVADA', bg: [220, 252, 231], txt: [22, 101, 52] },
@@ -5597,7 +5917,7 @@ storage: {
                         reprovado: { label: 'DEVOLVIDA', bg: [255, 228, 230], txt: [190, 24, 93] }
                     };
 
-                    // Cabeçalho Executivo Slate 900 + Accent Indigo/Emerald
+                    // Cabeçalho Executivo Slate 900 + Accent Emerald
                     doc.setFillColor(15, 23, 42);
                     doc.rect(marginX, 10, contentWidth, 21, 'F');
                     doc.setFillColor(16, 185, 129);
@@ -5622,10 +5942,10 @@ storage: {
                     doc.setTextColor(148, 163, 184);
                     doc.text(fitTxt(`Escopo: ${scopeLabel}  •  Emissão: ${new Date().toLocaleDateString('pt-BR')}`, 110), rightX, 25.8, { align: 'right' });
 
-                    const totalOps = list.reduce((acc, a) => acc + (parseInt(a.operadores, 10) || 0), 0);
-                    const aprovCount = list.filter(a => a.status === 'aprovado').length;
-                    const pctAprov = list.length > 0 ? Math.round((aprovCount / list.length) * 100) : 0;
-                    const opsUnicas = [...new Set(list.map(a => String(a.codigoOpe || '').trim()).filter(Boolean))];
+                    const totalOps = orderedList.reduce((acc, a) => acc + (parseInt(a.operadores, 10) || 0), 0);
+                    const aprovCount = orderedList.filter(a => a.status === 'aprovado').length;
+                    const pctAprov = orderedList.length > 0 ? Math.round((aprovCount / orderedList.length) * 100) : 0;
+                    const opsUnicas = [...new Set(orderedList.map(a => String(a.codigoOpe || '').trim()).filter(Boolean))];
 
                     let curY = 36;
                     const kW = (contentWidth - 9) / 4;
@@ -5647,15 +5967,24 @@ storage: {
                         doc.text(fitTxt(String(sub), kW - 8), x + 4, curY + 14.5);
                     };
 
-                    drawKpi(marginX, "AÇÕES REGISTRADAS", `${list.length} ação(ões)`, isSingle ? (list[0].dataAcao || '-') : `Filtro: ${scopeLabel}`, [248, 250, 252], [226, 232, 240], [71, 85, 105]);
+                    drawKpi(marginX, "AÇÕES REGISTRADAS", `${orderedList.length} ação(ões)`, isSingle ? (orderedList[0].dataAcao || '-') : `Filtro: ${scopeLabel}`, [248, 250, 252], [226, 232, 240], [71, 85, 105]);
                     drawKpi(marginX + kW + 3, "APROVADAS / VALIDADAS", `${aprovCount} (${pctAprov}%)`, "Auditoria concluída", [240, 253, 244], [187, 247, 208], [22, 101, 52]);
                     drawKpi(marginX + (kW + 3) * 2, "OPERADORES ATINGIDOS", `${totalOps} colaborador${totalOps === 1 ? '' : 'es'}`, "Alcance operacional", [239, 246, 255], [191, 219, 254], [29, 78, 216]);
                     drawKpi(marginX + (kW + 3) * 3, "OPERAÇÕES ATENDIDAS", `${opsUnicas.length} operação(ões)`, opsUnicas.slice(0, 3).join(', ') || '-', [245, 243, 255], [221, 214, 254], [109, 40, 217]);
                     curY += 21;
 
-                    // Tabela Sintética no topo quando houver múltiplas ações
-                    if (!isSingle && list.length > 1) {
-                        const rowsSint = list.map((a, idx) => [
+                    // Calendário Mensal com ações executadas, operações e quantidade por dia
+                    if (!isSingle && opts.includeCalendar !== false) {
+                        curY = this._drawActionsCalendarSection(doc, orderedList, curY, { marginX, contentWidth, fitTxt, mesLabel });
+                    }
+
+                    // Tabela Sintética ordenada cronologicamente
+                    if (!isSingle && orderedList.length > 0) {
+                        if (curY + 26 > pageHeight - 16) {
+                            doc.addPage();
+                            curY = 14;
+                        }
+                        const rowsSint = orderedList.map((a, idx) => [
                             String(idx + 1),
                             a.dataAcao ? String(a.dataAcao).split('-').reverse().join('/') : '-',
                             a.codigoOpe || '-',
@@ -5688,8 +6017,8 @@ storage: {
                         curY = doc.lastAutoTable.finalY + 7;
                     }
 
-                    // Fichas Detalhadas + Evidências Fotográficas
-                    list.forEach((act, idx) => {
+                    // Fichas Detalhadas + Evidências Fotográficas (TODAS as fotos de TODAS as ações)
+                    orderedList.forEach((act, idx) => {
                         const st = statusInfo[act.status] || { label: 'REGISTRADA', bg: [241, 245, 249], txt: [51, 65, 85] };
                         const dtBr = act.dataAcao ? String(act.dataAcao).split('-').reverse().join('/') : '-';
                         const descClean = this._htmlToCleanText(act.acaoRealizada) || 'Sem descrição detalhada.';
@@ -5697,14 +6026,14 @@ storage: {
                         doc.setFontSize(8);
                         const descLines = doc.splitTextToSize(descClean, contentWidth - 10);
                         const rawPhotos = (act.photos || (act.photo ? [act.photo] : [])).filter(p => typeof p === 'string' && p.startsWith('data:image/'));
-                        const showPhotos = rawPhotos.slice(0, 2);
+                        const showPhotos = rawPhotos;
 
                         const cardHeaderH = 18;
                         const textBlockH = Math.max(12, descLines.length * 4 + 6);
-                        const photoBlockH = showPhotos.length > 0 ? 44 : 0;
-                        const totalBoxH = cardHeaderH + textBlockH + photoBlockH + 4;
+                        const firstPhotoRowH = showPhotos.length > 0 ? 48 : 0;
+                        const totalHeaderPlusDesc = cardHeaderH + textBlockH;
 
-                        if (curY + Math.min(totalBoxH, 72) > pageHeight - 15) {
+                        if (curY + Math.min(totalHeaderPlusDesc + firstPhotoRowH, 76) > pageHeight - 15) {
                             doc.addPage();
                             curY = 14;
                         }
@@ -5737,7 +6066,7 @@ storage: {
                         doc.setFont("helvetica", "normal");
                         doc.setFontSize(7.2);
                         doc.setTextColor(71, 85, 105);
-                        const metaStr = `Operação: ${act.codigoOpe || '-'}   •   Data: ${dtBr}   •   Monitor(a): ${act.nome || '-'}   •   Gestor: ${act.gestor || '-'}   •   Ofensor: ${act.ofensor || '-'}   •   Alcance: ${act.operadores || 0} op.${act.brindes && String(act.brindes) !== '0' ? `   •   Brindes: ${act.brindes}` : ''}`;
+                        const metaStr = `Operação: ${act.codigoOpe || '-'}   •   Data: ${dtBr}   •   Monitor(a): ${act.nome || '-'}   •   Gestor: ${act.gestor || '-'}   •   Ofensor: ${act.ofensor || '-'}   •   Alcance: ${act.operadores || 0} op.${act.brindes && String(act.brindes) !== '0' ? `   •   Brindes: ${act.brindes}` : ''}${showPhotos.length > 0 ? `   •   Fotos: ${showPhotos.length}` : ''}`;
                         doc.text(fitTxt(metaStr, contentWidth - 10), marginX + 5, curY + 14.5);
 
                         // Divisória interna
@@ -5759,37 +6088,56 @@ storage: {
                         });
                         curY = ty + 4;
 
-                        // Evidências Fotográficas (se houver imagens)
+                        // Todas as Evidências Fotográficas (em linhas de 2 fotos por fileira, paginando automaticamente)
                         if (showPhotos.length > 0) {
-                            if (curY + 46 > pageHeight - 15) {
-                                doc.addPage();
-                                curY = 14;
-                            }
                             const pw = (contentWidth - 6) / 2;
                             const ph = 42;
-                            showPhotos.forEach((imgStr, pIdx) => {
-                                const px = marginX + pIdx * (pw + 6);
-                                doc.setFillColor(248, 250, 252);
-                                doc.setDrawColor(226, 232, 240);
-                                doc.roundedRect(px, curY, pw, ph, 1.5, 1.5, 'FD');
-                                try {
-                                    const boxW = pw - 4;
-                                    const boxH = ph - 4;
-                                    let dW = boxW, dH = boxH;
-                                    let fmt = imgStr.indexOf('image/png') !== -1 || imgStr.indexOf('image/PNG') !== -1 ? 'PNG' : (imgStr.indexOf('image/webp') !== -1 ? 'WEBP' : 'JPEG');
+                            for (let rowStart = 0; rowStart < showPhotos.length; rowStart += 2) {
+                                if (curY + ph + 4 > pageHeight - 14) {
+                                    doc.addPage();
+                                    curY = 14;
+                                }
+                                if (rowStart === 0) {
+                                    doc.setFont("helvetica", "bold");
+                                    doc.setFontSize(7);
+                                    doc.setTextColor(71, 85, 105);
+                                    doc.text(`Evidências Fotográficas (${showPhotos.length} foto${showPhotos.length === 1 ? '' : 's'}) — Ação ${idx + 1}`, marginX, curY + 2);
+                                    curY += 4;
+                                }
+                                const pair = showPhotos.slice(rowStart, rowStart + 2);
+                                pair.forEach((imgStr, pairOffset) => {
+                                    const pIdx = rowStart + pairOffset;
+                                    const px = marginX + pairOffset * (pw + 6);
+                                    doc.setFillColor(248, 250, 252);
+                                    doc.setDrawColor(226, 232, 240);
+                                    doc.roundedRect(px, curY, pw, ph, 1.5, 1.5, 'FD');
                                     try {
-                                        const props = doc.getImageProperties(imgStr);
-                                        if (props?.width && props?.height) {
-                                            const sc = Math.min(boxW / props.width, boxH / props.height);
-                                            dW = props.width * sc;
-                                            dH = props.height * sc;
-                                        }
-                                        if (props?.fileType) fmt = props.fileType;
-                                    } catch (eProp) {}
-                                    doc.addImage(imgStr, fmt, px + 2 + ((boxW - dW) / 2), curY + 2 + ((boxH - dH) / 2), dW, dH);
-                                } catch (eImg) {}
-                            });
-                            curY += ph + 6;
+                                        const boxW = pw - 4;
+                                        const boxH = ph - 4;
+                                        let dW = boxW, dH = boxH;
+                                        let fmt = imgStr.indexOf('image/png') !== -1 || imgStr.indexOf('image/PNG') !== -1 ? 'PNG' : (imgStr.indexOf('image/webp') !== -1 ? 'WEBP' : 'JPEG');
+                                        try {
+                                            const props = doc.getImageProperties(imgStr);
+                                            if (props?.width && props?.height) {
+                                                const sc = Math.min(boxW / props.width, boxH / props.height);
+                                                dW = props.width * sc;
+                                                dH = props.height * sc;
+                                            }
+                                            if (props?.fileType) fmt = props.fileType;
+                                        } catch (eProp) {}
+                                        doc.addImage(imgStr, fmt, px + 2 + ((boxW - dW) / 2), curY + 2 + ((boxH - dH) / 2), dW, dH);
+                                    } catch (eImg) {}
+                                    // Numeração discreta da foto
+                                    doc.setFillColor(15, 23, 42);
+                                    doc.roundedRect(px + 2.5, curY + 2.5, 12, 4, 0.8, 0.8, 'F');
+                                    doc.setFont("helvetica", "bold");
+                                    doc.setFontSize(5.8);
+                                    doc.setTextColor(255, 255, 255);
+                                    doc.text(`${pIdx + 1}/${showPhotos.length}`, px + 8.5, curY + 5.2, { align: 'center' });
+                                });
+                                curY += ph + 3.5;
+                            }
+                            curY += 2.5;
                         } else {
                             curY += 3;
                         }
@@ -5805,14 +6153,87 @@ storage: {
                         doc.setFont("helvetica", "normal");
                         doc.setFontSize(7);
                         doc.setTextColor(148, 163, 184);
-                        doc.text(`Softmarketing Soluções em Comunicação  •  Relatório Executivo de Ações  •  Emitido em ${new Date().toLocaleString('pt-BR')}`, marginX, pageHeight - 4.5);
+                        doc.text(`Softmarketing Soluções em Comunicação  •  Relatório Executivo de Ações (${scopeLabel})  •  Emitido em ${new Date().toLocaleString('pt-BR')}`, marginX, pageHeight - 4.5);
                         doc.text(`Página ${p} de ${totalPages}`, marginX + contentWidth, pageHeight - 4.5, { align: 'right' });
                     }
 
+                    return doc;
+                },
+
+                exportActionsPDF(singleActId = null) {
+                    if (!window.jspdf || !window.jspdf.jsPDF) {
+                        return app.ui.showAlert("Aviso", "Aguarde o carregamento do gerador de PDF...", "error");
+                    }
+                    const { list, isSingle, scopeLabel } = this._getActionsForExport(singleActId);
+                    if (!list || list.length === 0) {
+                        return app.ui.showAlert("Sem Ações", "Não há ações lançadas neste filtro para gerar o PDF.", "info");
+                    }
+
+                    const doc = this._buildActionsPDFDoc(list, { isSingle, scopeLabel });
                     const safeSlug = isSingle ? String(list[0].codigoOpe || 'Acao').replace(/[^a-zA-Z0-9]/g, '_') : String(app.currentMonth || 'mes');
                     const filename = isSingle ? `Acao_Presencial_${safeSlug}.pdf` : `Relatorio_Acoes_${safeSlug}.pdf`;
                     doc.save(filename);
                     app.ui.showAlert("PDF de Ações Gerado!", `O relatório "${filename}" foi baixado com sucesso.`, "success");
+                },
+
+                async exportActionsZipByOperation() {
+                    if (!window.jspdf || !window.jspdf.jsPDF) {
+                        return app.ui.showAlert("Aviso", "Aguarde o carregamento do gerador de PDF...", "error");
+                    }
+                    const { list } = this._getActionsForExport(null);
+                    if (!list || list.length === 0) {
+                        return app.ui.showAlert("Sem Ações", "Não há ações lançadas neste filtro para gerar o ZIP.", "info");
+                    }
+
+                    const groupsMap = new Map();
+                    list.forEach(act => {
+                        const rawOp = String(act.codigoOpe || 'Sem Operação').trim() || 'Sem Operação';
+                        const normKey = rawOp.toUpperCase();
+                        if (!groupsMap.has(normKey)) {
+                            groupsMap.set(normKey, { label: rawOp, items: [] });
+                        }
+                        groupsMap.get(normKey).items.push(act);
+                    });
+
+                    const groups = Array.from(groupsMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+                    const mesSlug = String(app.currentMonth || 'mes').replace(/[^a-zA-Z0-9_-]/g, '_');
+                    const usedNames = new Set();
+                    const pdfFiles = [];
+
+                    groups.forEach(grp => {
+                        const doc = this._buildActionsPDFDoc(grp.items, { isSingle: false, scopeLabel: grp.label });
+                        const bytes = new Uint8Array(doc.output('arraybuffer'));
+                        let baseName = String(grp.label || 'Operacao')
+                            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                            .replace(/[^a-zA-Z0-9_-]+/g, '_')
+                            .replace(/^_+|_+$/g, '') || 'Operacao';
+                        let fileName = `Relatorio_Acoes_${baseName}_${mesSlug}.pdf`;
+                        let suffix = 2;
+                        while (usedNames.has(fileName.toLowerCase())) {
+                            fileName = `Relatorio_Acoes_${baseName}_${suffix++}_${mesSlug}.pdf`;
+                        }
+                        usedNames.add(fileName.toLowerCase());
+                        pdfFiles.push({ name: fileName, bytes });
+                    });
+
+                    try {
+                        const zipBlob = await this._buildZipBlob(pdfFiles);
+                        const zipFilename = `Relatorio_Acoes_Por_Operacao_${mesSlug}.zip`;
+                        const url = URL.createObjectURL(zipBlob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = zipFilename;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 2500);
+                        app.ui.showAlert("ZIP Gerado!", `Arquivo "${zipFilename}" baixado com ${pdfFiles.length} PDF(s) (1 por operação).`, "success");
+                        return { zipFilename, files: pdfFiles.map(f => f.name) };
+                    } catch (err) {
+                        console.error('Erro ao gerar ZIP de ações:', err);
+                        app.ui.showAlert("Erro", "Não foi possível compactar os PDFs em ZIP.", "error");
+                        return null;
+                    }
                 }
             },
 
@@ -18533,7 +18954,7 @@ storage: {
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
                     { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'dashboard_adm', label:'Visão Executiva'}, {id:'analitico_visao_geral', label:'Visão Geral (Setores)'}, {id:'hierarquia', label:'Equipe, Hierarquia & Span'}, {id:'span_operacoes', label:'Span & Cobertura'}, {id:'implantacao_ia', label:'Implantação IA (Harmony)'}, {id:'meu_painel', label:'Visão Individual'}, {id:'dashboard_estudos', label:'Dash. de Laudos'}] },
                     { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
-                    { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
+                    { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Guias', icon: 'fa-book-open', items: [{id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Calc. Produtividade'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
                 ],
 
@@ -18552,7 +18973,7 @@ storage: {
                         'Jovem Aprendiz': [...new Set([...defaultUserIds, ...treinoDefaults, 'hierarquia', 'gestao_equipe', 'span_operacoes', 'implantacao_ia', 'cadastros', 'import_monitorias', 'apresentacao_dental_uni'])],
                         'R&S': ['faltas_integracao'],
                         'Dev': allIds,
-                        'Gestor': [...new Set([...defaultUserIds, 'home', 'produtividade_gtd', 'qualidade_treinamento', 'diario_bordo', 'faltas_integracao', 'pdca_teste', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'implantacao_ia', 'dashboard_estudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'gestao_atas', 'caca_palavras', 'palavras_cruzadas', 'apresentacao_dental_uni'])],
+                        'Gestor': [...new Set([...defaultUserIds, 'home', 'produtividade_gtd', 'qualidade_treinamento', 'diario_bordo', 'faltas_integracao', 'pdca_teste', 'chamados_glpi', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'implantacao_ia', 'dashboard_estudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'gestao_atas', 'caca_palavras', 'palavras_cruzadas', 'apresentacao_dental_uni'])],
                         'Gerente': allIds.filter(id => id !== 'harmony')
                     };
 
@@ -18593,14 +19014,15 @@ storage: {
                             if (!base.includes('mint_zen_teste')) base.push('mint_zen_teste');
                         }
                         if (g === 'R&S') {
-                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'pdca_teste' && id !== 'demandas_gestores');
+                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores');
                             if (!base.includes('faltas_integracao')) base.push('faltas_integracao');
                         } else if (!['Gestor', 'Gerente', 'Dev'].includes(g)) {
-                            base = base.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'demandas_gestores');
+                            base = base.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores');
                         } else {
                             base = base.filter(id => id !== 'demandas_gestores');
                             if (!base.includes('faltas_integracao')) base.push('faltas_integracao');
                             if (!base.includes('pdca_teste')) base.push('pdca_teste');
+                            if (!base.includes('chamados_glpi')) base.push('chamados_glpi');
                             if (!base.includes('pesquisas_anatel')) base.push('pesquisas_anatel');
                         }
                         result[g] = [...new Set(base)];
@@ -18680,7 +19102,7 @@ storage: {
                     }
 
                     if (['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo)) {
-                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'dashboard_estudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'dashboard_estudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         if (tipo !== 'Dev') {
                             savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
                         } else {
@@ -18689,10 +19111,11 @@ storage: {
                         }
                         savedTabs = savedTabs.filter(id => id !== 'demandas_gestores');
                         if (!['Gestor', 'Gerente', 'Dev'].includes(tipo)) {
-                            savedTabs = savedTabs.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste');
+                            savedTabs = savedTabs.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'chamados_glpi');
                         } else {
                             if (!savedTabs.includes('faltas_integracao')) savedTabs.push('faltas_integracao');
                             if (!savedTabs.includes('pdca_teste')) savedTabs.push('pdca_teste');
+                            if (!savedTabs.includes('chamados_glpi')) savedTabs.push('chamados_glpi');
                             if (!savedTabs.includes('dashboard_adm')) savedTabs.push('dashboard_adm');
                             if (!savedTabs.includes('cadastros')) savedTabs.push('cadastros');
                             if (!savedTabs.includes('calendario')) savedTabs.push('calendario');
@@ -18702,18 +19125,18 @@ storage: {
                             const merged = [...new Set([...savedTabs, ...presetTabs])].filter(id => id !== 'demandas_gestores');
                             if (tipo === 'Dev') return merged;
                             if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
-                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'mint_zen_teste');
+                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'mint_zen_teste');
                         }
                         if (['Gestor', 'Gerente', 'Dev', 'Jovem Aprendiz'].includes(tipo) && !savedTabs.includes('hierarquia')) savedTabs.push('hierarquia');
                         return [...new Set(savedTabs)];
                     }
                     if (tipo === 'R&S') {
-                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'demandas_gestores' && id !== 'mint_zen_teste');
+                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'mint_zen_teste');
                         if (!savedTabs.includes('faltas_integracao')) savedTabs.push('faltas_integracao');
                         return [...new Set(savedTabs)];
                     }
-                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao');
-                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao'))];
+                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao');
+                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao'))];
                 },
 
                 alterarGrupoAcessoRapido(matricula, novoGrupo) {
@@ -20165,16 +20588,99 @@ storage: {
                         });
                     }, 'notas');
 
-                    // 6) Motivos de contato (volume por assunto, em % do total)
+                    // 6) Motivos de contato: Top 12 Volume (%) + Top 10 Risco Crítico (%)
                     safe(() => {
                         if (!data.assuntosDistribuicao || Object.keys(data.assuntosDistribuicao).length === 0) return;
-                        const arr = Object.entries(data.assuntosDistribuicao).map(([n, i]) => ({ nome: n, count: i.count })).sort((a, b) => b.count - a.count);
-                        const soma = arr.reduce((a, x) => a + x.count, 0) || 1;
+                        const allAssuntos = Object.entries(data.assuntosDistribuicao).map(([n, info]) => {
+                            const cnt = Number(info.count || 0);
+                            const media = cnt > 0 ? (Number(info.somaNotas || 0) / cnt) : 0;
+                            const taxaCrit = cnt > 0 ? ((Number(info.critAvalCount || 0) / cnt) * 100) : 0;
+                            const scoreRisco = (100 - media) * Math.log1p(cnt) + taxaCrit * 1.5;
+                            return { nome: n, count: cnt, media, taxaCrit, scoreRisco };
+                        });
+                        const ocultarCauda = app.ui?.analiseAssuntoOcultarCauda !== false;
+                        const elegiveisChart = ocultarCauda
+                            ? allAssuntos.filter(a => a.count >= 5 || a.nome === 'Sem Assunto Mapeado')
+                            : allAssuntos;
+                        const baseGraf = (elegiveisChart.length > 0 ? elegiveisChart : allAssuntos);
+                        const somaBase = allAssuntos.reduce((acc, x) => acc + x.count, 0) || 1;
+                        const topVol = [...baseGraf].sort((a, b) => b.count - a.count).slice(0, 12);
+
                         mk('chartMotivos', 'chart-motivos-canvas', {
                             type: 'bar',
-                            data: { labels: arr.map(a => a.nome.length > 20 ? a.nome.substring(0, 20) + '...' : a.nome), datasets: [{ data: arr.map(a => parseFloat(((a.count / soma) * 100).toFixed(1))), backgroundColor: '#ec4899', borderRadius: 6 }] },
-                            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { ...tt, callbacks: { label: x => ' ' + x.parsed.y + '% das avaliações' } } }, scales: { y: { min: 0, ticks: { color: textColor, callback: pctTick }, grid: { color: gridColor } }, x: { grid: { display: false }, ticks: { color: textColor, font: { size: 10 } } } } }
+                            data: {
+                                labels: topVol.map(a => a.nome.length > 26 ? a.nome.substring(0, 26) + '...' : a.nome),
+                                datasets: [{
+                                    data: topVol.map(a => parseFloat(((a.count / somaBase) * 100).toFixed(1))),
+                                    backgroundColor: '#ec4899',
+                                    borderRadius: 6,
+                                    barThickness: 16
+                                }]
+                            },
+                            options: {
+                                indexAxis: 'y',
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                onClick: (e, els) => { if (els.length) app.ui.openAssuntoDetalheModal(encodeURIComponent(topVol[els[0].index].nome)); },
+                                plugins: {
+                                    legend: { display: false },
+                                    tooltip: {
+                                        ...tt,
+                                        callbacks: {
+                                            title: x => topVol[x[0].dataIndex].nome,
+                                            label: x => {
+                                                const item = topVol[x.dataIndex];
+                                                return ` ${String(x.parsed.x).replace('.', ',')}% (${item.count} av.) · Média: ${item.media.toFixed(2).replace('.', ',')} · Críticas: ${item.taxaCrit.toFixed(1).replace('.', ',')}%`;
+                                            }
+                                        }
+                                    }
+                                },
+                                scales: {
+                                    x: { min: 0, ticks: { color: textColor, callback: pctTick }, grid: { color: gridColor } },
+                                    y: { grid: { display: false }, ticks: { color: textColor, font: { size: 10, weight: 'bold' } } }
+                                }
+                            }
                         });
+
+                        const elRisco = document.getElementById('chart-motivos-risco');
+                        if (elRisco) {
+                            const topRisco = [...baseGraf].sort((a, b) => b.scoreRisco - a.scoreRisco).slice(0, 10);
+                            mk('chartMotivosRisco', 'chart-motivos-risco', {
+                                type: 'bar',
+                                data: {
+                                    labels: topRisco.map(a => a.nome.length > 26 ? a.nome.substring(0, 26) + '...' : a.nome),
+                                    datasets: [{
+                                        data: topRisco.map(a => parseFloat(a.taxaCrit.toFixed(1))),
+                                        backgroundColor: topRisco.map(a => (a.taxaCrit >= 10 || a.media < 80) ? '#ef4444' : (a.media < 90 ? '#f59e0b' : '#10b981')),
+                                        borderRadius: 6,
+                                        barThickness: 16
+                                    }]
+                                },
+                                options: {
+                                    indexAxis: 'y',
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    onClick: (e, els) => { if (els.length) app.ui.openAssuntoDetalheModal(encodeURIComponent(topRisco[els[0].index].nome)); },
+                                    plugins: {
+                                        legend: { display: false },
+                                        tooltip: {
+                                            ...tt,
+                                            callbacks: {
+                                                title: x => topRisco[x[0].dataIndex].nome,
+                                                label: x => {
+                                                    const item = topRisco[x.dataIndex];
+                                                    return ` Taxa Crítica: ${String(x.parsed.x).replace('.', ',')}% · Média: ${item.media.toFixed(2).replace('.', ',')} (${item.count} av.)`;
+                                                }
+                                            }
+                                        }
+                                    },
+                                    scales: {
+                                        x: { min: 0, ticks: { color: textColor, callback: pctTick }, grid: { color: gridColor } },
+                                        y: { grid: { display: false }, ticks: { color: textColor, font: { size: 10, weight: 'bold' } } }
+                                    }
+                                }
+                            });
+                        }
                     }, 'motivos');
 
                     // 7) Dispersão Nota vs. TMA (Scatter Plot dos 4 Quadrantes Operacionais)
@@ -22021,7 +22527,7 @@ storage: {
                         const userAbas = this.getEffectiveUserTabs(app.currentUser);
                         const tipo = app.currentUser.tipoAcesso || 'Qualidade';
                         const isPerfilGestao = ['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo);
-                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'dashboard_estudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'dashboard_estudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         const hasAdminTabs = isPerfilGestao || userAbas.some(id => adminOnlyIds.includes(id));
 
                         if (hasAdminTabs) {
@@ -22320,6 +22826,16 @@ storage: {
                                     app.pdcaTeste.renderView(viewDiv);
                                 }
                             }
+                            else if(tabId === 'chamados_glpi') {
+                                if (!app.hasAdminAccess('chamados_glpi')) {
+                                    viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito a Gestores, Gerência e Dev</h3><p class="text-xs text-slate-500 mt-1">Este controle de chamados GLPI é exclusivo para liderança e desenvolvimento.</p></div>';
+                                } else if (app.chamadosGlpi) {
+                                    app.chamadosGlpi.renderView(viewDiv);
+                                    if (typeof app.chamadosGlpi.ensureLoaded === 'function') {
+                                        app.chamadosGlpi.ensureLoaded(false);
+                                    }
+                                }
+                            }
                             else if(tabId === 'demandas_gestores') {
                                 if (!app.demandasGestao || !app.demandasGestao.canAccess()) {
                                     viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito a Gestores, Gerência e Dev</h3><p class="text-xs text-slate-500 mt-1">Este módulo é integrado ao GTD &amp; Tríade e exclusivo da liderança.</p></div>';
@@ -22486,6 +23002,9 @@ storage: {
                                 </button>
                                 <button onclick="app.actions.exportActionsPDF()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-md transition-all flex items-center gap-2 text-sm whitespace-nowrap" title="Gerar relatório executivo em PDF">
                                     <i class="fa-solid fa-file-pdf"></i> PDF Executivo
+                                </button>
+                                <button onclick="app.actions.exportActionsZipByOperation()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-md transition-all flex items-center gap-2 text-sm whitespace-nowrap" title="Baixar arquivo ZIP com um PDF executivo separado para cada operação">
+                                    <i class="fa-solid fa-file-zipper"></i> PDFs por Operação (ZIP)
                                 </button>
                                 <button onclick="app.actions.exportActionsXLSX()" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-md transition-all flex items-center gap-2 text-sm whitespace-nowrap" title="Baixar planilha completa em Excel">
                                     <i class="fa-solid fa-file-excel"></i> Relatório XLSX
@@ -39301,6 +39820,286 @@ storage: {
                     }
                 },
 
+                analiseAssuntoSort: 'risco',
+                analiseAssuntoConsolidar: true,
+                analiseAssuntoOcultarCauda: true,
+                analiseAssuntoExpandidos: {},
+
+                setAssuntoSort(sortMode) {
+                    this.analiseAssuntoSort = sortMode || 'risco';
+                    this._refreshComMemoriaDeScroll();
+                },
+
+                toggleAssuntoConsolidar() {
+                    this.analiseAssuntoConsolidar = (this.analiseAssuntoConsolidar === false);
+                    app.admin.gerarInteligenciaCSV();
+                    this._refreshComMemoriaDeScroll();
+                },
+
+                toggleAssuntoOcultarCauda() {
+                    this.analiseAssuntoOcultarCauda = (this.analiseAssuntoOcultarCauda === false);
+                    this._refreshComMemoriaDeScroll();
+                },
+
+                toggleAssuntoExpandido(nomeEnc) {
+                    const key = decodeURIComponent(nomeEnc || '');
+                    if (!key) return;
+                    if (!this.analiseAssuntoExpandidos) this.analiseAssuntoExpandidos = {};
+                    this.analiseAssuntoExpandidos[key] = !this.analiseAssuntoExpandidos[key];
+                    this._refreshComMemoriaDeScroll();
+                },
+
+                openAssuntosCaudaModal() {
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    if (!data || !data.assuntosDistribuicao) return;
+                    const esc = this._escapeAnaliseModalHtml ? this._escapeAnaliseModalHtml : (v => String(v ?? ''));
+                    const total = Math.max(1, Number(data.totalLinhas || 0));
+                    const cauda = Object.entries(data.assuntosDistribuicao)
+                        .map(([nome, info]) => ({ nome, ...info }))
+                        .filter(a => a.count < 5 && a.nome !== 'Sem Assunto Mapeado')
+                        .sort((a, b) => b.count - a.count || (a.somaNotas / a.count) - (b.somaNotas / b.count));
+
+                    const rows = cauda.map(a => {
+                        const med = a.count > 0 ? (a.somaNotas / a.count) : 0;
+                        const taxaCrit = a.count > 0 ? ((Number(a.critAvalCount || 0) / a.count) * 100) : 0;
+                        const pctVol = (a.count / total) * 100;
+                        const medCor = med < 80 ? 'text-rose-600' : (med < 90 ? 'text-amber-600' : 'text-emerald-600');
+                        return `
+                            <tr onclick="app.ui.openAssuntoDetalheModal('${encodeURIComponent(a.nome)}')" class="hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors">
+                                <td class="py-2.5 px-3 text-xs font-bold text-slate-800 dark:text-white">${esc(a.nome)}</td>
+                                <td class="py-2.5 px-3 text-xs text-center tabular-nums text-slate-600 dark:text-slate-300">${a.count} (${pctVol.toFixed(1).replace('.', ',')}%)</td>
+                                <td class="py-2.5 px-3 text-xs text-center font-black tabular-nums ${medCor}">${med.toFixed(2).replace('.', ',')}</td>
+                                <td class="py-2.5 px-3 text-xs text-center font-bold tabular-nums text-rose-600">${taxaCrit.toFixed(1).replace('.', ',')}%</td>
+                            </tr>
+                        `;
+                    }).join('');
+
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-tags text-pink-500 mr-2"></i> Etiquetas de Baixo Volume (&lt; 5 avaliações)`;
+                    document.getElementById('modal-content').innerHTML = `
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">Temas agrupados para evitar distorção visual nos cards principais. Clique em qualquer linha para abrir o Raio-X completo.</p>
+                        <div class="overflow-x-auto max-h-[55vh] overflow-y-auto custom-scrollbar rounded-2xl border border-slate-200 dark:border-slate-700">
+                            <table class="w-full text-left border-collapse">
+                                <thead class="bg-slate-100 dark:bg-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 sticky top-0">
+                                    <tr>
+                                        <th class="py-2.5 px-3">Assunto</th>
+                                        <th class="py-2.5 px-3 text-center">Avaliações</th>
+                                        <th class="py-2.5 px-3 text-center">Média</th>
+                                        <th class="py-2.5 px-3 text-center">Taxa Críticas</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 dark:divide-slate-800">${rows || '<tr><td colspan="4" class="p-4 text-center text-xs text-slate-400 italic">Nenhum assunto abaixo de 5 avaliações.</td></tr>'}</tbody>
+                            </table>
+                        </div>
+                    `;
+                    document.getElementById('modal-actions').innerHTML = `<button onclick="if(app.admin && app.admin._restoreGlobalModalSize) app.admin._restoreGlobalModalSize(); document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2 bg-slate-800 hover:bg-black text-white rounded-xl font-bold text-xs cursor-pointer">Fechar</button>`;
+                    const modalBox = document.querySelector('#global-modal > div');
+                    if (modalBox) {
+                        modalBox.classList.remove('max-w-sm', 'max-w-lg', 'max-w-5xl');
+                        modalBox.classList.add('max-w-3xl');
+                    }
+                    document.getElementById('global-modal').classList.remove('hidden');
+                },
+
+                openAssuntoDetalheModal(nomeEncoded) {
+                    const nome = decodeURIComponent(nomeEncoded || '');
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    const info = data?.assuntosDistribuicao?.[nome];
+                    if (!info) return;
+
+                    const esc = this._escapeAnaliseModalHtml ? this._escapeAnaliseModalHtml : (v => String(v ?? ''));
+                    const fmtInt = v => Math.round(Number(v) || 0).toLocaleString('pt-BR');
+                    const fmtDec = (v, d = 1) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+                    const cnt = Math.max(1, Number(info.count || 0));
+                    const media = Number(info.somaNotas || 0) / cnt;
+                    const confPct = (Number(info.notas100 || 0) / cnt) * 100;
+                    const critPct = (Number(info.critAvalCount || 0) / cnt) * 100;
+                    const desvPct = (Number(info.comumAvalCount || 0) / cnt) * 100;
+
+                    // Série temporal (ciclos se >= 2, senão meses)
+                    const ciclosOrd = Object.keys(info.historicoCiclos || {}).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+                    const mesesOrd = Object.keys(info.historicoMeses || {}).sort();
+                    const usarCiclos = ciclosOrd.length >= 2;
+                    const serieLabels = usarCiclos ? ciclosOrd.map(w => 'S' + w) : mesesOrd.map(m => app.ui.formatMonthLabel(m).substring(0, 3));
+                    const serieMedias = usarCiclos
+                        ? ciclosOrd.map(w => { const o = info.historicoCiclos[w]; return o.count > 0 ? parseFloat((o.soma / o.count).toFixed(1)) : 0; })
+                        : mesesOrd.map(m => { const o = info.historicoMeses[m]; return o.count > 0 ? parseFloat((o.soma / o.count).toFixed(1)) : 0; });
+                    const serieQtds = usarCiclos
+                        ? ciclosOrd.map(w => info.historicoCiclos[w].count)
+                        : mesesOrd.map(m => info.historicoMeses[m].count);
+
+                    const subTagsArr = Object.entries(info.subTags || {}).sort((a, b) => b[1] - a[1]);
+                    const matEntries = Object.entries(info.maturidadeMap || {}).filter(([, m]) => m.count > 0);
+                    const localEntries = Object.entries(info.localMap || {}).filter(([, l]) => l.count > 0);
+                    const opsArr = Object.entries(info.operadoresMap || {})
+                        .map(([opNome, st]) => ({ nome: opNome, count: st.count, media: st.count > 0 ? (st.soma / st.count) : 0, critAvals: st.critAvals || 0 }))
+                        .sort((a, b) => a.media - b.media || b.critAvals - a.critAvals);
+
+                    const criticasAll = Object.entries(info.falhasCriticasList || {}).sort((a, b) => b[1] - a[1]);
+                    const comunsAll = Object.entries(info.falhasComunsList || {}).sort((a, b) => b[1] - a[1]);
+
+                    const canvasId = 'assunto-evol-canvas-' + Date.now();
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-tags text-pink-500 mr-2"></i> Raio-X do Assunto: ${esc(nome)}`;
+                    document.getElementById('modal-content').innerHTML = `
+                        <div class="space-y-4 max-h-[68vh] overflow-y-auto custom-scrollbar pr-1">
+                            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                                <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                                    <div class="text-[10px] font-bold uppercase text-slate-400">Avaliações</div>
+                                    <div class="text-lg font-black text-slate-800 dark:text-white tabular-nums">${fmtInt(cnt)}</div>
+                                </div>
+                                <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                                    <div class="text-[10px] font-bold uppercase text-slate-400">Média Nota</div>
+                                    <div class="text-lg font-black ${media < 80 ? 'text-rose-600' : (media < 90 ? 'text-amber-600' : 'text-emerald-600')} tabular-nums">${fmtDec(media, 2)}</div>
+                                </div>
+                                <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                                    <div class="text-[10px] font-bold uppercase text-slate-400">Conformidade 100%</div>
+                                    <div class="text-lg font-black text-emerald-600 tabular-nums">${fmtDec(confPct, 1)}%</div>
+                                </div>
+                                <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                                    <div class="text-[10px] font-bold uppercase text-slate-400">Taxa Críticas</div>
+                                    <div class="text-lg font-black text-rose-600 tabular-nums">${fmtDec(critPct, 1)}%</div>
+                                </div>
+                                <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                                    <div class="text-[10px] font-bold uppercase text-slate-400">Taxa Desvios</div>
+                                    <div class="text-lg font-black text-amber-600 tabular-nums">${fmtDec(desvPct, 1)}%</div>
+                                </div>
+                            </div>
+
+                            ${subTagsArr.length > 1 ? `
+                            <div class="p-3 rounded-2xl bg-pink-50/60 dark:bg-pink-950/20 border border-pink-200/70 dark:border-pink-800/40">
+                                <div class="text-[10px] font-black uppercase tracking-wider text-pink-600 dark:text-pink-400 mb-1.5">Nomenclaturas Originais Consolidadas (${subTagsArr.length})</div>
+                                <div class="flex flex-wrap gap-1.5">
+                                    ${subTagsArr.map(([tag, q]) => `<span class="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-pink-200/80 dark:border-pink-800/50 text-[10px] font-bold text-slate-700 dark:text-slate-200">${esc(tag)} <span class="text-pink-600">(${q})</span></span>`).join('')}
+                                </div>
+                            </div>` : ''}
+
+                            ${serieLabels.length > 1 ? `
+                            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+                                <div class="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2">Evolução Temporal da Média neste Assunto (${usarCiclos ? 'Por Ciclo' : 'Por Mês'})</div>
+                                <div class="w-full h-44 relative"><canvas id="${canvasId}"></canvas></div>
+                            </div>` : ''}
+
+                            ${(matEntries.length > 0 || localEntries.length > 0) ? `
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                ${matEntries.length > 0 ? `
+                                <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+                                    <div class="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2">Maturidade neste Assunto</div>
+                                    <div class="space-y-1.5">
+                                        ${matEntries.map(([mNome, st]) => {
+                                            const mMed = st.soma / st.count;
+                                            const mCrit = (st.critAvals / st.count) * 100;
+                                            return `<div class="flex items-center justify-between text-xs bg-white dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-200/70 dark:border-slate-700">
+                                                <span class="font-bold text-slate-700 dark:text-slate-200">${esc(mNome)} <span class="text-[10px] text-slate-400">(${st.count} av.)</span></span>
+                                                <span class="tabular-nums font-black ${mMed < 80 ? 'text-rose-600' : 'text-slate-700 dark:text-slate-200'}">${fmtDec(mMed, 1)} <span class="text-[10px] text-rose-500 font-bold ml-1">(${fmtDec(mCrit, 0)}% crit.)</span></span>
+                                            </div>`;
+                                        }).join('')}
+                                    </div>
+                                </div>` : ''}
+                                ${localEntries.length > 0 ? `
+                                <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+                                    <div class="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2">Modalidade (HO vs. Presencial) neste Assunto</div>
+                                    <div class="space-y-1.5">
+                                        ${localEntries.map(([lNome, st]) => {
+                                            const lMed = st.soma / st.count;
+                                            const lCrit = (st.critAvals / st.count) * 100;
+                                            return `<div class="flex items-center justify-between text-xs bg-white dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-200/70 dark:border-slate-700">
+                                                <span class="font-bold text-slate-700 dark:text-slate-200">${esc(lNome)} <span class="text-[10px] text-slate-400">(${st.count} av.)</span></span>
+                                                <span class="tabular-nums font-black ${lMed < 80 ? 'text-rose-600' : 'text-slate-700 dark:text-slate-200'}">${fmtDec(lMed, 1)} <span class="text-[10px] text-rose-500 font-bold ml-1">(${fmtDec(lCrit, 0)}% crit.)</span></span>
+                                            </div>`;
+                                        }).join('')}
+                                    </div>
+                                </div>` : ''}
+                            </div>` : ''}
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div class="p-3.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-900/40">
+                                    <div class="text-[10px] font-black uppercase text-rose-600 mb-2">Todas as Falhas Críticas neste Assunto (${criticasAll.length})</div>
+                                    <div class="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                                        ${criticasAll.length > 0 ? criticasAll.map(([q, qtd]) => `
+                                            <div onclick="app.ui.showOperatorsModal('${encodeURIComponent(q)}', 'critica')" class="flex justify-between items-start gap-2 text-xs bg-white dark:bg-slate-900 px-2.5 py-2 rounded-xl border border-rose-100 dark:border-rose-900/40 cursor-pointer hover:border-rose-400">
+                                                <span class="font-semibold text-slate-700 dark:text-slate-200 whitespace-normal leading-snug">${esc(q)}</span>
+                                                <span class="font-black text-rose-600 shrink-0 tabular-nums">${qtd}x (${((qtd / cnt) * 100).toFixed(0)}%)</span>
+                                            </div>
+                                        `).join('') : '<div class="text-xs text-slate-400 italic">Nenhuma falha crítica registrada.</div>'}
+                                    </div>
+                                </div>
+                                <div class="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40">
+                                    <div class="text-[10px] font-black uppercase text-amber-700 mb-2">Todos os Desvios Comuns neste Assunto (${comunsAll.length})</div>
+                                    <div class="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                                        ${comunsAll.length > 0 ? comunsAll.map(([q, qtd]) => `
+                                            <div onclick="app.ui.showOperatorsModal('${encodeURIComponent(q)}', 'comum')" class="flex justify-between items-start gap-2 text-xs bg-white dark:bg-slate-900 px-2.5 py-2 rounded-xl border border-amber-100 dark:border-amber-900/40 cursor-pointer hover:border-amber-400">
+                                                <span class="font-semibold text-slate-700 dark:text-slate-200 whitespace-normal leading-snug">${esc(q)}</span>
+                                                <span class="font-black text-amber-700 shrink-0 tabular-nums">${qtd}x (${((qtd / cnt) * 100).toFixed(0)}%)</span>
+                                            </div>
+                                        `).join('') : '<div class="text-xs text-slate-400 italic">Nenhum desvio comum registrado.</div>'}
+                                    </div>
+                                </div>
+                            </div>
+
+                            ${opsArr.length > 0 ? `
+                            <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+                                <div class="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2">Auditoria de Operadores neste Assunto (${opsArr.length}) &bull; clique para ver fichas</div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto custom-scrollbar pr-1">
+                                    ${opsArr.map(op => `
+                                        <div onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}')" class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-blue-500 transition">
+                                            <span class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">${esc(op.nome)} <span class="text-[10px] text-slate-400">(${op.count} av.)</span></span>
+                                            <span class="text-xs font-black tabular-nums shrink-0 ${op.media < 80 ? 'text-rose-600' : (op.media < 90 ? 'text-amber-600' : 'text-emerald-600')}">${fmtDec(op.media, 1)}${op.critAvals > 0 ? ` <span class="text-[10px] text-rose-500">(${op.critAvals} crit.)</span>` : ''}</span>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>` : ''}
+                        </div>
+                    `;
+                    document.getElementById('modal-actions').innerHTML = `<button onclick="if(app.admin && app.admin._restoreGlobalModalSize) app.admin._restoreGlobalModalSize(); document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2.5 bg-slate-800 hover:bg-black text-white rounded-xl font-bold text-xs cursor-pointer">Fechar</button>`;
+                    const modalBox = document.querySelector('#global-modal > div');
+                    if (modalBox) {
+                        modalBox.classList.remove('max-w-sm', 'max-w-lg', 'max-w-2xl', 'max-w-3xl');
+                        modalBox.classList.add('max-w-4xl');
+                    }
+                    document.getElementById('global-modal').classList.remove('hidden');
+
+                    if (serieLabels.length > 1) {
+                        setTimeout(() => {
+                            const ctx = document.getElementById(canvasId);
+                            if (!ctx) return;
+                            if (window.chartAssuntoEvol) window.chartAssuntoEvol.destroy();
+                            window.chartAssuntoEvol = new Chart(ctx, {
+                                type: 'line',
+                                data: {
+                                    labels: serieLabels,
+                                    datasets: [{
+                                        label: 'Média do Assunto',
+                                        data: serieMedias,
+                                        borderColor: '#ec4899',
+                                        backgroundColor: 'rgba(236, 72, 153, 0.14)',
+                                        fill: true,
+                                        borderWidth: 3,
+                                        pointRadius: 4,
+                                        tension: 0.3
+                                    }]
+                                },
+                                options: {
+                                    animation: false,
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    plugins: {
+                                        legend: { display: false },
+                                        tooltip: {
+                                            callbacks: {
+                                                label: (c) => ` Média: ${String(c.parsed.y).replace('.', ',')} (${serieQtds[c.dataIndex]} aval.)`
+                                            }
+                                        }
+                                    },
+                                    scales: {
+                                        y: { min: 0, max: 100 },
+                                        x: { grid: { display: false } }
+                                    }
+                                }
+                            });
+                        }, 180);
+                    }
+                },
+
                 toggleAssuntoFiltro(assunto) {
                     if (!this.analiseFiltroAssunto) this.analiseFiltroAssunto = [];
                     if (this.analiseFiltroAssunto.includes(assunto)) {
@@ -45740,59 +46539,213 @@ storage: {
                         }
                     }
                     
-                    // --- NOVO CAPÍTULO: MOTIVOS DE CONTATO (ASSUNTOS) ---
+                    // --- CAPÍTULO 7 RENOVADO: MOTIVOS DE CONTATO (ASSUNTOS COM TAXAS, PRIORIZAÇÃO & DRILL-DOWN) ---
                     if (data.assuntosDistribuicao && Object.keys(data.assuntosDistribuicao).length > 0) {
-                        const assuntosArray = Object.entries(data.assuntosDistribuicao)
-                            .map(([nome, info]) => ({ nome, ...info }))
-                            .sort((a, b) => b.count - a.count); // Maior pro menor
+                        const escAss = app.ui._escapeAnaliseModalHtml ? app.ui._escapeAnaliseModalHtml : (v => String(v ?? ''));
+                        const sortModo = app.ui.analiseAssuntoSort || 'risco';
+                        const consolidarAtivo = app.ui.analiseAssuntoConsolidar !== false;
+                        const ocultarCauda = app.ui.analiseAssuntoOcultarCauda !== false;
+                        const totalUniversoAss = Math.max(1, Number(data.totalLinhas || 0));
 
-                        const cardsHtml = assuntosArray.map(assunto => {
-                            const mediaAssunto = assunto.count > 0 ? (assunto.somaNotas / assunto.count).toFixed(2) : '0.00';
-                            const pctAssunto = data.totalLinhas > 0 ? ((assunto.count / data.totalLinhas) * 100).toFixed(1) : 0;
-                            const corMedia = parseFloat(mediaAssunto) < 85 ? 'text-red-500' : 'text-green-500';
+                        const assuntosEnriquecidos = Object.entries(data.assuntosDistribuicao).map(([nome, info]) => {
+                            const cnt = Math.max(1, Number(info.count || 0));
+                            const media = Number(info.somaNotas || 0) / cnt;
+                            const pctVol = (cnt / totalUniversoAss) * 100;
+                            const confPct = (Number(info.notas100 || 0) / cnt) * 100;
+                            const taxaCrit = (Number(info.critAvalCount || 0) / cnt) * 100;
+                            const taxaDesv = (Number(info.comumAvalCount || 0) / cnt) * 100;
+                            const scoreRisco = (100 - media) * Math.log1p(cnt) + taxaCrit * 1.5;
 
-                            const topDesvios = Object.entries(assunto.falhasComunsList || {}).sort((a,b)=>b[1]-a[1]).slice(0,2);
-                            const topCriticas = Object.entries(assunto.falhasCriticasList || {}).sort((a,b)=>b[1]-a[1]).slice(0,2);
+                            // Tendência recente (último ciclo/mês vs anterior)
+                            const ciclosA = Object.keys(info.historicoCiclos || {}).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+                            const mesesA = Object.keys(info.historicoMeses || {}).sort();
+                            let tendenciaObj = null;
+                            const keysSer = ciclosA.length >= 2 ? ciclosA : mesesA;
+                            const dictSer = ciclosA.length >= 2 ? info.historicoCiclos : info.historicoMeses;
+                            if (keysSer.length >= 2) {
+                                const kPrev = keysSer[keysSer.length - 2];
+                                const kLast = keysSer[keysSer.length - 1];
+                                const mPrev = dictSer[kPrev].count > 0 ? (dictSer[kPrev].soma / dictSer[kPrev].count) : 0;
+                                const mLast = dictSer[kLast].count > 0 ? (dictSer[kLast].soma / dictSer[kLast].count) : 0;
+                                const lblLast = ciclosA.length >= 2 ? ('S' + kLast) : app.ui.formatMonthLabel(kLast).substring(0, 3);
+                                tendenciaObj = { lblLast, mLast, diff: mLast - mPrev };
+                            }
+
+                            const subTags = Object.entries(info.subTags || {}).sort((a, b) => b[1] - a[1]);
+                            const matTop = Object.entries(info.maturidadeMap || {})
+                                .map(([mNome, st]) => ({ nome: mNome, count: st.count, media: st.soma / st.count, critPct: (st.critAvals / st.count) * 100 }))
+                                .sort((a, b) => a.media - b.media || b.critPct - a.critPct)[0] || null;
+                            const localHo = info.localMap && info.localMap['Home Office'] ? info.localMap['Home Office'] : null;
+                            const localPr = info.localMap && info.localMap['Presencial'] ? info.localMap['Presencial'] : null;
+
+                            return {
+                                nome,
+                                ...info,
+                                media,
+                                pctVol,
+                                confPct,
+                                taxaCrit,
+                                taxaDesv,
+                                scoreRisco,
+                                tendenciaObj,
+                                subTags,
+                                matTop,
+                                localHo,
+                                localPr,
+                                allComuns: Object.entries(info.falhasComunsList || {}).sort((a, b) => b[1] - a[1]),
+                                allCriticas: Object.entries(info.falhasCriticasList || {}).sort((a, b) => b[1] - a[1])
+                            };
+                        });
+
+                        const caudaAssuntos = assuntosEnriquecidos.filter(a => a.count < 5 && a.nome !== 'Sem Assunto Mapeado');
+                        const caudaTotalLigs = caudaAssuntos.reduce((acc, a) => acc + a.count, 0);
+                        const assuntosFiltrados = (ocultarCauda && caudaAssuntos.length > 0 && assuntosEnriquecidos.length > caudaAssuntos.length)
+                            ? assuntosEnriquecidos.filter(a => a.count >= 5 || a.nome === 'Sem Assunto Mapeado')
+                            : assuntosEnriquecidos;
+
+                        assuntosFiltrados.sort((a, b) => {
+                            if (sortModo === 'volume') return b.count - a.count;
+                            if (sortModo === 'critica') return b.taxaCrit - a.taxaCrit || b.count - a.count;
+                            if (sortModo === 'pior_nota') return a.media - b.media || b.count - a.count;
+                            return b.scoreRisco - a.scoreRisco;
+                        });
+
+                        const cardsHtml = assuntosFiltrados.map(assunto => {
+                            const isCriticoTema = assunto.taxaCrit >= 10 || assunto.media < 80;
+                            const isAtencaoTema = !isCriticoTema && (assunto.taxaCrit >= 4 || assunto.media < 90);
+                            const riscoBadge = isCriticoTema
+                                ? '<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60">Crítico</span>'
+                                : (isAtencaoTema
+                                    ? '<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">Atenção</span>'
+                                    : '<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">Estável</span>');
+                            const borderTopCls = isCriticoTema ? 'border-t-4 border-t-rose-500' : (isAtencaoTema ? 'border-t-4 border-t-amber-400' : 'border-t-4 border-t-emerald-400');
+                            const corMedia = assunto.media < 80 ? 'text-rose-600 dark:text-rose-400' : (assunto.media < 90 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400');
+
+                            const isExp = Boolean(app.ui.analiseAssuntoExpandidos && app.ui.analiseAssuntoExpandidos[assunto.nome]);
+                            const visDesvios = isExp ? assunto.allComuns : assunto.allComuns.slice(0, 3);
+                            const visCriticas = isExp ? assunto.allCriticas : assunto.allCriticas.slice(0, 3);
+                            const totalOcultosCard = Math.max(0, assunto.allComuns.length - 3) + Math.max(0, assunto.allCriticas.length - 3);
+
+                            const tendBadgeHtml = assunto.tendenciaObj ? (() => {
+                                const d = assunto.tendenciaObj.diff;
+                                const clr = d <= -3 ? 'text-rose-600 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/50' : (d >= 3 ? 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/50' : 'text-slate-500 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700');
+                                const sinal = d > 0 ? '+' : '';
+                                return `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold border tabular-nums ${clr}" title="Comparação do último período (${escAss(assunto.tendenciaObj.lblLast)}) com o anterior">${escAss(assunto.tendenciaObj.lblLast)}: ${fmtDecBr(assunto.tendenciaObj.mLast, 1)} (${sinal}${fmtDecBr(d, 1)})</span>`;
+                            })() : '';
 
                             return `
-                                <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-shadow flex flex-col relative overflow-hidden group">
-                                    <div class="absolute -right-4 -top-4 w-16 h-16 bg-pink-500/10 rounded-full blur-xl pointer-events-none transition-transform group-hover:scale-125"></div>
-                                    
-                                    <div class="flex justify-between items-start mb-3 border-b border-slate-100 dark:border-slate-700/50 pb-3 relative z-10">
-                                        <div>
-                                            <h4 class="font-extrabold text-slate-800 dark:text-white text-base leading-tight mb-1 pr-2" title="${assunto.nome}">${assunto.nome}</h4>
-                                            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-widest bg-slate-50 dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">${assunto.count} Avaliações (${pctAssunto}%)</span>
+                                <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 ${borderTopCls} shadow-sm hover:shadow-md transition-shadow flex flex-col gap-3 relative overflow-hidden">
+                                    <div class="flex justify-between items-start gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-700/60">
+                                        <div class="min-w-0 flex-1">
+                                            <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                                                <h4 class="font-black text-slate-800 dark:text-white text-sm leading-snug" title="${escAss(assunto.nome)}">${escAss(assunto.nome)}</h4>
+                                                ${riscoBadge}
+                                            </div>
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <span class="text-[10px] font-bold text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 tabular-nums">${fmtIntBr(assunto.count)} av. (${fmtDecBr(assunto.pctVol, 1)}%)</span>
+                                                ${tendBadgeHtml}
+                                            </div>
+                                            ${assunto.subTags.length > 1 ? `<div class="text-[10px] text-slate-400 mt-1 truncate" title="${escAss(assunto.subTags.map(([t, q]) => `${t} (${q})`).join(' · '))}">Consolida ${assunto.subTags.length} etiquetas: ${escAss(assunto.subTags.slice(0, 3).map(([t, q]) => `${t} (${q})`).join(', '))}${assunto.subTags.length > 3 ? '...' : ''}</div>` : ''}
                                         </div>
                                         <div class="text-right shrink-0">
-                                            <div class="text-[9px] uppercase font-bold text-slate-400 mb-0.5">Média Nota</div>
-                                            <div class="font-black text-xl ${corMedia}">${mediaAssunto}</div>
+                                            <div class="text-[9px] uppercase font-bold text-slate-400">Média Nota</div>
+                                            <div class="font-black text-2xl tabular-nums ${corMedia}">${fmtDecBr(assunto.media, 2)}</div>
                                         </div>
                                     </div>
 
-                                    <div class="flex-1 flex flex-col gap-2 relative z-10">
-                                        <div class="bg-orange-50 dark:bg-orange-900/10 p-2.5 rounded-lg border border-orange-100 dark:border-orange-800/30 flex-1">
-                                            <div class="text-[9px] font-black uppercase text-orange-600 mb-1.5"><i class="fa-solid fa-layer-group"></i> Desvios Frequentes</div>
-                                            ${topDesvios.length > 0 ? topDesvios.map(d => `<div class="text-[10px] text-slate-700 dark:text-slate-300 truncate"><span class="text-orange-500 font-bold mr-1">${d[1]}x</span>${d[0]}</div>`).join('') : '<div class="text-[10px] text-slate-500 italic">Sem desvios normais.</div>'}
+                                    <!-- 3 Taxas Proporcionais -->
+                                    <div class="grid grid-cols-3 gap-2 text-center">
+                                        <div class="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70 py-1.5 px-2">
+                                            <div class="text-[9px] font-bold uppercase text-slate-400">Nota 100</div>
+                                            <div class="text-xs font-black text-emerald-600 dark:text-emerald-400 tabular-nums">${fmtDecBr(assunto.confPct, 1)}%</div>
                                         </div>
-                                        <div class="bg-red-50 dark:bg-red-900/10 p-2.5 rounded-lg border border-red-100 dark:border-red-800/30 flex-1">
-                                            <div class="text-[9px] font-black uppercase text-red-600 mb-1.5"><i class="fa-solid fa-circle-exclamation"></i> Falhas Críticas</div>
-                                            ${topCriticas.length > 0 ? topCriticas.map(c => `<div class="text-[10px] text-slate-700 dark:text-slate-300 truncate"><span class="text-red-500 font-bold mr-1">${c[1]}x</span>${c[0]}</div>`).join('') : '<div class="text-[10px] text-slate-500 italic">Sem falhas críticas. Parabéns!</div>'}
+                                        <div class="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70 py-1.5 px-2">
+                                            <div class="text-[9px] font-bold uppercase text-slate-400">Críticas</div>
+                                            <div class="text-xs font-black text-rose-600 dark:text-rose-400 tabular-nums">${fmtDecBr(assunto.taxaCrit, 1)}% <span class="text-[9px] font-semibold opacity-75">(${assunto.critAvalCount || 0})</span></div>
                                         </div>
+                                        <div class="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70 py-1.5 px-2">
+                                            <div class="text-[9px] font-bold uppercase text-slate-400">Desvios</div>
+                                            <div class="text-xs font-black text-amber-600 dark:text-amber-400 tabular-nums">${fmtDecBr(assunto.taxaDesv, 1)}%</div>
+                                        </div>
+                                    </div>
+
+                                    ${(assunto.matTop || assunto.localHo || assunto.localPr) ? `
+                                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                                        ${assunto.matTop ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700">Pior Mat.: <strong class="text-slate-700 dark:text-slate-200">${escAss(assunto.matTop.nome)}</strong> (${fmtDecBr(assunto.matTop.media, 1)})</span>` : ''}
+                                        ${(assunto.localHo || assunto.localPr) ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 tabular-nums">${assunto.localHo ? `HO: <strong>${fmtDecBr(assunto.localHo.soma / assunto.localHo.count, 1)}</strong>` : ''}${assunto.localHo && assunto.localPr ? ' · ' : ''}${assunto.localPr ? `Pres.: <strong>${fmtDecBr(assunto.localPr.soma / assunto.localPr.count, 1)}</strong>` : ''}</span>` : ''}
+                                    </div>` : ''}
+
+                                    <!-- Falhas sem truncamento -->
+                                    <div class="flex-1 flex flex-col gap-2">
+                                        <div class="bg-red-50/70 dark:bg-red-900/10 p-3 rounded-xl border border-red-100 dark:border-red-800/30">
+                                            <div class="text-[9px] font-black uppercase text-red-600 mb-1.5 flex items-center justify-between">
+                                                <span><i class="fa-solid fa-circle-exclamation mr-1"></i> Falhas Críticas (${assunto.allCriticas.length})</span>
+                                            </div>
+                                            ${visCriticas.length > 0 ? `<div class="space-y-1.5">${visCriticas.map(c => `<div onclick="app.ui.showOperatorsModal('${encodeURIComponent(c[0])}', 'critica')" class="text-[11px] text-slate-700 dark:text-slate-200 flex items-start justify-between gap-2 cursor-pointer hover:text-red-600 transition-colors leading-snug"><span class="whitespace-normal flex-1">${escAss(c[0])}</span><span class="text-red-600 font-black shrink-0 tabular-nums">${c[1]}x (${((c[1] / assunto.count) * 100).toFixed(0)}%)</span></div>`).join('')}</div>` : '<div class="text-[10px] text-slate-500 italic">Sem falhas críticas registradas.</div>'}
+                                        </div>
+                                        <div class="bg-orange-50/70 dark:bg-orange-900/10 p-3 rounded-xl border border-orange-100 dark:border-orange-800/30">
+                                            <div class="text-[9px] font-black uppercase text-orange-600 mb-1.5 flex items-center justify-between">
+                                                <span><i class="fa-solid fa-layer-group mr-1"></i> Desvios Técnicos &amp; Comuns (${assunto.allComuns.length})</span>
+                                            </div>
+                                            ${visDesvios.length > 0 ? `<div class="space-y-1.5">${visDesvios.map(d => `<div onclick="app.ui.showOperatorsModal('${encodeURIComponent(d[0])}', 'comum')" class="text-[11px] text-slate-700 dark:text-slate-200 flex items-start justify-between gap-2 cursor-pointer hover:text-orange-600 transition-colors leading-snug"><span class="whitespace-normal flex-1">${escAss(d[0])}</span><span class="text-orange-600 font-black shrink-0 tabular-nums">${d[1]}x (${((d[1] / assunto.count) * 100).toFixed(0)}%)</span></div>`).join('')}</div>` : '<div class="text-[10px] text-slate-500 italic">Sem desvios comuns.</div>'}
+                                        </div>
+                                    </div>
+
+                                    <div class="pt-2 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-2">
+                                        ${totalOcultosCard > 0 ? `
+                                        <button type="button" onclick="app.ui.toggleAssuntoExpandido('${encodeURIComponent(assunto.nome)}')" class="text-[11px] font-bold text-orange-600 hover:underline cursor-pointer">
+                                            ${isExp ? 'Recolher desvios' : `Expandir +${totalOcultosCard} desvios`}
+                                        </button>` : '<span></span>'}
+                                        <button type="button" onclick="app.ui.openAssuntoDetalheModal('${encodeURIComponent(assunto.nome)}')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-black dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-[11px] font-bold transition-colors cursor-pointer inline-flex items-center gap-1.5">
+                                            <i class="fa-solid fa-magnifying-glass-chart text-[10px]"></i> Raio-X Completo
+                                        </button>
                                     </div>
                                 </div>
                             `;
                         }).join('');
 
                         html += wrapCapitulo('motivosdecontato', `
-                            ${renderChapterTitle('Motivos de Contato', 'Análise detalhada por assunto ou tema abordado nas monitorias, listando ofensores e médias por tipo de ligação.', 'fa-tags', 'pink')}
-                            <div class="hideable-box relative mb-8 animate-fade-in glass-card p-6 md:p-8 rounded-3xl border-t-4 border-t-pink-500 shadow-sm bg-white dark:bg-slate-800">
+                            ${renderChapterTitle('Motivos de Contato', 'Priorização por impacto e criticidade, evolução temporal e cruzamento com maturidade e modalidade por assunto.', 'fa-tags', 'pink')}
+                            <div class="hideable-box relative mb-6 animate-fade-in glass-card p-5 md:p-7 rounded-3xl border-t-4 border-t-pink-500 shadow-sm bg-white dark:bg-slate-800 space-y-5">
                                 ${btnHideCode}
-                                <h3 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-widest mb-4 flex items-center gap-2">
-                                    <i class="fa-solid fa-chart-column text-pink-500"></i> Volume por Assunto
-                                </h3>
-                                <div class="w-full h-64 relative"><canvas id="chart-motivos-canvas"></canvas></div>
+                                <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-700/70 ${this.analiseEditMode ? 'hidden' : ''}">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">Ordenar por:</span>
+                                        ${[
+                                            { id: 'risco', lbl: 'Prioridade (Risco x Vol.)' },
+                                            { id: 'critica', lbl: 'Maior % Crítica' },
+                                            { id: 'pior_nota', lbl: 'Pior Nota' },
+                                            { id: 'volume', lbl: 'Maior Volume' }
+                                        ].map(sOpt => `<button type="button" onclick="app.ui.setAssuntoSort('${sOpt.id}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${sortModo === sOpt.id ? 'bg-pink-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}">${sOpt.lbl}</button>`).join('')}
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <button type="button" onclick="app.ui.toggleAssuntoConsolidar()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${consolidarAtivo ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent' : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}" title="Agrupa nomenclaturas semelhantes da tabulação (ex.: EMERGENCIA*, COMERCIAL_C, MICROGERACAO)">
+                                            ${consolidarAtivo ? 'Semelhantes Agrupados' : 'Etiquetas Brutas'}
+                                        </button>
+                                        ${caudaAssuntos.length > 0 ? `
+                                        <button type="button" onclick="app.ui.toggleAssuntoOcultarCauda()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${ocultarCauda ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent' : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}">
+                                            ${ocultarCauda ? `Ocultando &lt; 5 av. (${caudaAssuntos.length})` : `Mostrando Todos (${assuntosEnriquecidos.length})`}
+                                        </button>
+                                        ${ocultarCauda ? `<button type="button" onclick="app.ui.openAssuntosCaudaModal()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-pink-50 dark:bg-pink-950/40 text-pink-700 dark:text-pink-300 border border-pink-200 dark:border-pink-800/60 hover:bg-pink-100 transition cursor-pointer">Ver ${caudaAssuntos.length} menores (${caudaTotalLigs} ligs)</button>` : ''}
+                                        ` : ''}
+                                    </div>
+                                </div>
+                                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                    <div>
+                                        <h3 class="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-widest mb-3 flex items-center gap-2">
+                                            <i class="fa-solid fa-chart-column text-pink-500"></i> Top 12 Volume por Assunto (%)
+                                        </h3>
+                                        <div class="w-full h-72 relative"><canvas id="chart-motivos-canvas"></canvas></div>
+                                    </div>
+                                    <div>
+                                        <h3 class="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-widest mb-3 flex items-center gap-2">
+                                            <i class="fa-solid fa-triangle-exclamation text-rose-500"></i> Top 10 Detratores (% Críticas)
+                                        </h3>
+                                        <div class="w-full h-72 relative"><canvas id="chart-motivos-risco"></canvas></div>
+                                    </div>
+                                </div>
                             </div>
-                            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 mb-8 hideable-box relative animate-fade-in">
+                            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 mb-8 hideable-box relative animate-fade-in">
                                 ${cardsHtml}
                             </div>
                         `);
@@ -56475,6 +57428,8 @@ storage: {
                         const filtrosMaturidade = app.ui.analiseFiltroMaturidade || [];
                         const filtrosAssunto = app.ui.analiseFiltroAssunto || [];
                         const cargoFiltro = app.ui.analiseFiltroCargo || '';
+                        const consolidarAssuntos = app.ui.analiseAssuntoConsolidar !== false;
+                        const temColAssuntoRel = Boolean(colAssunto) || rows.some(r => String(r['ASSUNTO'] || r['assunto'] || '').trim() !== '');
 
                         rows.forEach(row => {
                             let opNomeDetalhe = app.utils.fixEncoding(String(row[colNome] || 'Não Identificado')).trim();
@@ -56494,16 +57449,21 @@ storage: {
                             }
 
                             let weekStr = dtMeta ? dtMeta.weekStr : null;
-                            let nivelMatStr = filtrosMaturidade.length > 0 ? getNivelMaturidadeOp(opNomeDetalhe, matConfigFallback) : "Não Mapeado";
-                            let assuntoBruto = String(row['ASSUNTO'] || row['assunto'] || '').trim();
+                            let nivelMatStr = (filtrosMaturidade.length > 0 || (temColAssuntoRel && rhBaseDisponivel)) ? getNivelMaturidadeOp(opNomeDetalhe, matConfigFallback) : "Não Mapeado";
+                            const rawAssuntoCell = colAssunto ? row[colAssunto] : (row['ASSUNTO'] || row['assunto'] || '');
+                            const assuntoNorm = (app.utils && typeof app.utils.normalizarAssuntoContato === 'function')
+                                ? app.utils.normalizarAssuntoContato(rawAssuntoCell, consolidarAssuntos)
+                                : { rawLabel: String(rawAssuntoCell || '').trim() || 'SEM ASSUNTO MAPEADO', canonicalLabel: String(rawAssuntoCell || '').trim() || 'Sem Assunto Mapeado', isSemAssunto: !String(rawAssuntoCell || '').trim() };
+                            let assuntoBruto = temColAssuntoRel ? assuntoNorm.canonicalLabel : '';
                             const opAtivoRH = isOpAtivoRH(opNomeDetalhe);
+                            const opLocalStr = (oldLocalSnapshot && Object.keys(oldLocalSnapshot).length > 0) ? getLocalFiltroOp(opNomeDetalhe) : null;
                             const passaFiltrosBasicos =
                                 !(filtrosMes.length > 0 && filtrosMes[0] !== "" && !filtrosMes.includes(mesRef)) &&
                                 !(filtrosCiclo.length > 0 && weekStr && !filtrosCiclo.includes(weekStr)) &&
                                 !(filtrosMaturidade.length > 0 && !filtrosMaturidade.includes(nivelMatStr)) &&
-                                !(filtrosLocal.length > 0 && !filtrosLocal.includes(getLocalFiltroOp(opNomeDetalhe))) &&
+                                !(filtrosLocal.length > 0 && !filtrosLocal.includes(opLocalStr || 'Não Mapeado')) &&
                                 !(cargoFiltro && getCargoAvaliadorRow(row, colMonitor) !== cargoFiltro) &&
-                                !(filtrosAssunto.length > 0 && assuntoBruto && !filtrosAssunto.includes(assuntoBruto)) &&
+                                !(filtrosAssunto.length > 0 && assuntoBruto && !filtrosAssunto.includes(assuntoBruto) && !filtrosAssunto.includes(assuntoNorm.rawLabel)) &&
                                 !(monitorFiltro && monitor !== monitorFiltro);
 
                             if (!opAtivoRH && passaFiltrosBasicos) {
@@ -56547,13 +57507,56 @@ storage: {
                                 data.operadoresCicloEvolutivo[op][weekStr].count++;
                             }
 
+                            let assuntoEntry = null;
                             if (assuntoBruto) {
                                 assuntosDisp.add(assuntoBruto);
                                 if (!data.assuntosDistribuicao[assuntoBruto]) {
-                                    data.assuntosDistribuicao[assuntoBruto] = { count: 0, somaNotas: 0, falhasComunsList: {}, falhasCriticasList: {} };
+                                    data.assuntosDistribuicao[assuntoBruto] = {
+                                        count: 0,
+                                        somaNotas: 0,
+                                        notas100: 0,
+                                        critAvalCount: 0,
+                                        comumAvalCount: 0,
+                                        totalCriticos: 0,
+                                        totalComuns: 0,
+                                        falhasComunsList: {},
+                                        falhasCriticasList: {},
+                                        subTags: {},
+                                        historicoMeses: {},
+                                        historicoCiclos: {},
+                                        operadoresMap: {},
+                                        maturidadeMap: {},
+                                        localMap: {}
+                                    };
                                 }
-                                data.assuntosDistribuicao[assuntoBruto].count++;
-                                data.assuntosDistribuicao[assuntoBruto].somaNotas += nota;
+                                assuntoEntry = data.assuntosDistribuicao[assuntoBruto];
+                                assuntoEntry.count++;
+                                assuntoEntry.somaNotas += nota;
+                                if (nota >= 100) assuntoEntry.notas100++;
+                                assuntoEntry.subTags[assuntoNorm.rawLabel] = (assuntoEntry.subTags[assuntoNorm.rawLabel] || 0) + 1;
+                                if (mesRef) {
+                                    if (!assuntoEntry.historicoMeses[mesRef]) assuntoEntry.historicoMeses[mesRef] = { count: 0, soma: 0, critAvals: 0 };
+                                    assuntoEntry.historicoMeses[mesRef].count++;
+                                    assuntoEntry.historicoMeses[mesRef].soma += nota;
+                                }
+                                if (weekStr) {
+                                    if (!assuntoEntry.historicoCiclos[weekStr]) assuntoEntry.historicoCiclos[weekStr] = { count: 0, soma: 0, critAvals: 0 };
+                                    assuntoEntry.historicoCiclos[weekStr].count++;
+                                    assuntoEntry.historicoCiclos[weekStr].soma += nota;
+                                }
+                                if (!assuntoEntry.operadoresMap[op]) assuntoEntry.operadoresMap[op] = { count: 0, soma: 0, critAvals: 0, comAvals: 0 };
+                                assuntoEntry.operadoresMap[op].count++;
+                                assuntoEntry.operadoresMap[op].soma += nota;
+                                if (rhBaseDisponivel && nivelMatStr !== 'Não Mapeado') {
+                                    if (!assuntoEntry.maturidadeMap[nivelMatStr]) assuntoEntry.maturidadeMap[nivelMatStr] = { count: 0, soma: 0, critAvals: 0 };
+                                    assuntoEntry.maturidadeMap[nivelMatStr].count++;
+                                    assuntoEntry.maturidadeMap[nivelMatStr].soma += nota;
+                                }
+                                if (opLocalStr && opLocalStr !== 'Não Mapeado') {
+                                    if (!assuntoEntry.localMap[opLocalStr]) assuntoEntry.localMap[opLocalStr] = { count: 0, soma: 0, critAvals: 0 };
+                                    assuntoEntry.localMap[opLocalStr].count++;
+                                    assuntoEntry.localMap[opLocalStr].soma += nota;
+                                }
                             }
                             
                             let dataFmt = dtMeta ? dtMeta.dataFmt : String(dataRaw || 'S/D');
@@ -56609,6 +57612,8 @@ storage: {
                             });
 
                             let acertouTudo = true;
+                            let rowTeveComumAssunto = false;
+                            let rowTeveCritAssunto = false;
 
                             for (let ci = 0; ci < colunasComunsMeta.length; ci++) {
                                 const cm = colunasComunsMeta[ci];
@@ -56616,6 +57621,7 @@ storage: {
                                 const isNao = valStr === 'NÃO' || valStr === 'NAO' || valStr === 'N';
                                 if (isNao) {
                                     acertouTudo = false;
+                                    rowTeveComumAssunto = true;
                                     const cleanGap = cm.cleanQ;
                                     if (!data.falhasComuns[cleanGap]) data.falhasComuns[cleanGap] = { count: 0, operadores: {}, historicoMeses: {} };
                                     data.falhasComuns[cleanGap].count += 1;
@@ -56624,8 +57630,9 @@ storage: {
                                         data.falhasComuns[cleanGap].historicoMeses[mesRef] = (data.falhasComuns[cleanGap].historicoMeses[mesRef] || 0) + 1;
                                         if (data.mesesEvolutivo[mesRef]) data.mesesEvolutivo[mesRef].falhasNormais++;
                                     }
-                                    if (assuntoBruto) {
-                                        data.assuntosDistribuicao[assuntoBruto].falhasComunsList[cleanGap] = (data.assuntosDistribuicao[assuntoBruto].falhasComunsList[cleanGap] || 0) + 1;
+                                    if (assuntoEntry) {
+                                        assuntoEntry.totalComuns++;
+                                        assuntoEntry.falhasComunsList[cleanGap] = (assuntoEntry.falhasComunsList[cleanGap] || 0) + 1;
                                     }
                                 }
                             }
@@ -56636,6 +57643,7 @@ storage: {
                                 const isSim = valStr === 'SIM' || valStr === 'S';
                                 if (isSim) { 
                                     acertouTudo = false;
+                                    rowTeveCritAssunto = true;
                                     const cleanGap = cm.cleanQ;
                                     if (!data.falhasCriticas[cleanGap]) data.falhasCriticas[cleanGap] = { count: 0, operadores: {}, historicoMeses: {} };
                                     data.falhasCriticas[cleanGap].count += 1;
@@ -56644,9 +57652,25 @@ storage: {
                                         data.falhasCriticas[cleanGap].historicoMeses[mesRef] = (data.falhasCriticas[cleanGap].historicoMeses[mesRef] || 0) + 1;
                                         if (data.mesesEvolutivo[mesRef]) data.mesesEvolutivo[mesRef].falhasCriticas++;
                                     }
-                                    if (assuntoBruto) {
-                                        data.assuntosDistribuicao[assuntoBruto].falhasCriticasList[cleanGap] = (data.assuntosDistribuicao[assuntoBruto].falhasCriticasList[cleanGap] || 0) + 1;
+                                    if (assuntoEntry) {
+                                        assuntoEntry.totalCriticos++;
+                                        assuntoEntry.falhasCriticasList[cleanGap] = (assuntoEntry.falhasCriticasList[cleanGap] || 0) + 1;
                                     }
+                                }
+                            }
+
+                            if (assuntoEntry) {
+                                if (rowTeveComumAssunto) {
+                                    assuntoEntry.comumAvalCount++;
+                                    if (assuntoEntry.operadoresMap[op]) assuntoEntry.operadoresMap[op].comAvals++;
+                                }
+                                if (rowTeveCritAssunto) {
+                                    assuntoEntry.critAvalCount++;
+                                    if (assuntoEntry.operadoresMap[op]) assuntoEntry.operadoresMap[op].critAvals++;
+                                    if (mesRef && assuntoEntry.historicoMeses[mesRef]) assuntoEntry.historicoMeses[mesRef].critAvals++;
+                                    if (weekStr && assuntoEntry.historicoCiclos[weekStr]) assuntoEntry.historicoCiclos[weekStr].critAvals++;
+                                    if (rhBaseDisponivel && nivelMatStr !== 'Não Mapeado' && assuntoEntry.maturidadeMap[nivelMatStr]) assuntoEntry.maturidadeMap[nivelMatStr].critAvals++;
+                                    if (opLocalStr && opLocalStr !== 'Não Mapeado' && assuntoEntry.localMap[opLocalStr]) assuntoEntry.localMap[opLocalStr].critAvals++;
                                 }
                             }
 
@@ -78945,6 +79969,7 @@ app.mintZenTeste = {
             'teste_duolingo': 'languages',
             'bi_banco_horas': 'clock-4',
             'pdca_teste': 'refresh-cw',
+            'chamados_glpi': 'ticket',
             'mint_zen_teste': 'sparkles',
             'caca_palavras': 'grid-3x3',
             'palavras_cruzadas': 'puzzle',
@@ -81458,5 +82483,934 @@ app.demandasGestao = {
         this._deleteDemandItem(id).then(() => {
             this._refreshActiveViews();
         });
+    }
+};
+
+// =========================================================================
+// MÓDULO: CONTROLE DE CHAMADOS GLPI (GESTOR, GERENTE E DEV)
+// =========================================================================
+app.chamadosGlpi = {
+    STORAGE_KEY: 'soft_chamados_glpi_backup_v1',
+    FIREBASE_NODE: 'sistema_bonificacao/chamados_glpi',
+    tickets: {},
+    _loadedCloud: false,
+    _loadingCloud: false,
+    _lastCloudFetchTs: 0,
+    _lastSyncLabel: '',
+    _modalId: 'chamados-glpi-modal',
+    _ui: {
+        statusFilter: 'abertos',
+        categoriaFilter: 'TODAS',
+        prioridadeFilter: 'TODAS',
+        search: '',
+        sortBy: 'recentes'
+    },
+
+    STATUS_META: {
+        pendente: {
+            id: 'pendente',
+            label: 'Pendente',
+            shortLabel: 'Pendente',
+            icon: 'fa-clock',
+            dot: 'bg-amber-500',
+            badge: 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+        },
+        em_atendimento: {
+            id: 'em_atendimento',
+            label: 'Em Atendimento',
+            shortLabel: 'Atendimento',
+            icon: 'fa-spinner',
+            dot: 'bg-blue-500',
+            badge: 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+        },
+        aguardando: {
+            id: 'aguardando',
+            label: 'Aguardando Retorno',
+            shortLabel: 'Aguardando',
+            icon: 'fa-hourglass-half',
+            dot: 'bg-violet-500',
+            badge: 'bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800'
+        },
+        resolvido: {
+            id: 'resolvido',
+            label: 'Resolvido',
+            shortLabel: 'Resolvido',
+            icon: 'fa-circle-check',
+            dot: 'bg-emerald-500',
+            badge: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+        },
+        cancelado: {
+            id: 'cancelado',
+            label: 'Cancelado',
+            shortLabel: 'Cancelado',
+            icon: 'fa-ban',
+            dot: 'bg-slate-400',
+            badge: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+        }
+    },
+
+    PRIO_META: {
+        critica: { id: 'critica', label: 'Crítica', weight: 0, dot: 'bg-rose-500', badge: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800' },
+        alta: { id: 'alta', label: 'Alta', weight: 1, dot: 'bg-amber-500', badge: 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800' },
+        media: { id: 'media', label: 'Média', weight: 2, dot: 'bg-sky-500', badge: 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800' },
+        baixa: { id: 'baixa', label: 'Baixa', weight: 3, dot: 'bg-slate-400', badge: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700' }
+    },
+
+    CATEGORIAS: [
+        'Sistema / TI',
+        'Acessos / Senha',
+        'Telefonia / Discador',
+        'Infraestrutura / Rede',
+        'Equipamentos / Hardware',
+        'Facilities / Predial',
+        'Operacional',
+        'Outros'
+    ],
+
+    canAccess() {
+        if (app.isAdmin) return true;
+        if (!app.currentUser || app.isGuest) return false;
+        const tipo = String(app.currentUser.tipoAcesso || '').trim();
+        return ['Gestor', 'Gerente', 'Dev'].includes(tipo);
+    },
+
+    _esc(v) {
+        return (app.utils && typeof app.utils.escapeHtml === 'function')
+            ? app.utils.escapeHtml(v)
+            : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    },
+
+    _getMe() {
+        if (app.isAdmin && !app.currentUser) {
+            return { matricula: 'ADMIN', nome: 'GESTÃO MASTER', tipoAcesso: 'Dev' };
+        }
+        const u = app.currentUser || {};
+        const normMat = (app.storage && typeof app.storage._normalizeMat === 'function')
+            ? app.storage._normalizeMat(u.matricula || 'ADMIN')
+            : String(u.matricula || 'ADMIN').trim().toUpperCase();
+        return {
+            matricula: normMat,
+            nome: String(u.nome || u.matricula || 'Liderança').trim(),
+            tipoAcesso: String(u.tipoAcesso || 'Gestor').trim()
+        };
+    },
+
+    _cleanNumero(raw) {
+        return String(raw || '').trim().replace(/^#+/, '').slice(0, 40);
+    },
+
+    sanitizeExternalUrl(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return '';
+        if (/^(javascript|data|vbscript|file):/i.test(s)) return null;
+        const withScheme = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+        try {
+            const parsed = new URL(withScheme);
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+            if (!parsed.hostname || parsed.hostname.includes(' ')) return null;
+            return parsed.toString();
+        } catch (e) {
+            return null;
+        }
+    },
+
+    _normalizeTicket(raw) {
+        const t = (raw && typeof raw === 'object') ? { ...raw } : {};
+        if (!t.id) t.id = 'glpi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        t.numero = this._cleanNumero(t.numero || '');
+        const cleanUrl = this.sanitizeExternalUrl(t.url || '');
+        t.url = (cleanUrl && typeof cleanUrl === 'string') ? cleanUrl : '';
+        t.titulo = String(t.titulo || '').trim();
+        t.descricao = String(t.descricao || '').trim();
+        t.categoria = String(t.categoria || 'Sistema / TI').trim() || 'Sistema / TI';
+        t.prioridade = this.PRIO_META[t.prioridade] ? t.prioridade : 'media';
+        t.status = this.STATUS_META[t.status] ? t.status : 'pendente';
+        t.solicitante = String(t.solicitante || '').trim();
+        t.setor = String(t.setor || '').trim();
+        t.criadorMat = String(t.criadorMat || '').trim().toUpperCase();
+        t.criadorNome = String(t.criadorNome || 'Liderança').trim();
+        t.criadorRole = String(t.criadorRole || '').trim();
+        t.atualizadoPor = String(t.atualizadoPor || t.criadorNome || '').trim();
+        t.criadoEm = Number(t.criadoEm || Date.now());
+        t.atualizadoEm = Number(t.atualizadoEm || t.criadoEm);
+        t.resolvidoEm = t.status === 'resolvido' ? Number(t.resolvidoEm || t.atualizadoEm) : (t.resolvidoEm ? Number(t.resolvidoEm) : null);
+        return t;
+    },
+
+    _loadLocal() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(this.STORAGE_KEY) || 'null');
+            if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                Object.keys(raw).forEach(k => {
+                    const item = raw[k];
+                    if (!item || typeof item !== 'object') return;
+                    const norm = this._normalizeTicket({ ...item, id: item.id || k });
+                    const cur = this.tickets[norm.id];
+                    if (!cur || Number(norm.atualizadoEm || 0) >= Number(cur.atualizadoEm || 0)) {
+                        this.tickets[norm.id] = norm;
+                    }
+                });
+            }
+        } catch (e) {}
+    },
+
+    _saveLocal() {
+        try {
+            localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.tickets || {}));
+        } catch (e) {}
+    },
+
+    _notify(msg, type = 'info', ms = 2600) {
+        if (app.ui && typeof app.ui.showNotification === 'function') {
+            app.ui.showNotification(msg, type, ms);
+        } else if (app.ui && typeof app.ui.showToast === 'function') {
+            app.ui.showToast(msg, type);
+        }
+    },
+
+    _updateSyncUi(customTxt = null) {
+        const el = document.getElementById('glpi-sync-status');
+        if (el) {
+            el.textContent = customTxt || (this._lastSyncLabel ? `Nuvem: ${this._lastSyncLabel}` : 'Sincronizado localmente');
+        }
+    },
+
+    async ensureLoaded(force = false) {
+        if (!this.canAccess()) return false;
+        this._loadLocal();
+        const stale = (Date.now() - Number(this._lastCloudFetchTs || 0)) > 20000;
+        if (this._loadedCloud && !force && !stale) return true;
+        if (window.__TEST_MODE__ || !app.storage || typeof app.storage._fetchFirebaseNodeFast !== 'function') {
+            this._loadedCloud = true;
+            this._updateSyncUi();
+            return false;
+        }
+        if (this._loadingCloud) return false;
+        this._loadingCloud = true;
+        this._updateSyncUi('Sincronizando...');
+        try {
+            const res = await app.storage._fetchFirebaseNodeFast(this.FIREBASE_NODE, 350, 12000);
+            if (res && res.ok) {
+                if (res.val && typeof res.val === 'object') {
+                    const nextMap = {};
+                    Object.entries(res.val).forEach(([k, v]) => {
+                        if (!v || typeof v !== 'object') return;
+                        const norm = this._normalizeTicket({ ...v, id: v.id || k });
+                        nextMap[norm.id] = norm;
+                    });
+                    Object.values(this.tickets || {}).forEach(localT => {
+                        if (!localT || !localT.id) return;
+                        const remT = nextMap[localT.id];
+                        if (remT && Number(localT.atualizadoEm || 0) > Number(remT.atualizadoEm || 0)) {
+                            nextMap[localT.id] = localT;
+                        }
+                    });
+                    this.tickets = nextMap;
+                    this._saveLocal();
+                }
+                this._loadedCloud = true;
+                this._lastSyncLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                if (app.currentTab === 'chamados_glpi') {
+                    this.renderView();
+                }
+                return true;
+            }
+            this._lastSyncLabel = 'Offline (cópia local)';
+            return false;
+        } catch (e) {
+            console.warn('[Chamados GLPI] Fallback local:', e);
+            this._lastSyncLabel = 'Offline (cópia local)';
+            return false;
+        } finally {
+            this._loadingCloud = false;
+            this._lastCloudFetchTs = Date.now();
+            this._updateSyncUi();
+        }
+    },
+
+    _saveTicketItem(rawItem) {
+        const me = this._getMe();
+        const clean = this._normalizeTicket({
+            ...rawItem,
+            atualizadoPor: me.nome,
+            atualizadoEm: Date.now()
+        });
+        this.tickets[clean.id] = clean;
+        this._saveLocal();
+
+        if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__ || !app.storage || typeof app.storage._writeFirebaseNodeFast !== 'function') {
+            return Promise.resolve(clean);
+        }
+        const safePayload = typeof app.storage.sanitizeFirebaseObject === 'function'
+            ? app.storage.sanitizeFirebaseObject(clean)
+            : clean;
+        return app.storage._writeFirebaseNodeFast(`${this.FIREBASE_NODE}/${clean.id}`, safePayload, 'PUT', 15000)
+            .then(() => {
+                this._lastSyncLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                this._updateSyncUi();
+                return clean;
+            })
+            .catch(err => {
+                console.warn('[Chamados GLPI] Falha ao gravar na nuvem:', err);
+                this._notify('Salvo localmente (falha ao sincronizar com a nuvem).', 'warning', 3600);
+                return clean;
+            });
+    },
+
+    _deleteTicketItem(id) {
+        if (!id || !this.tickets[id]) return Promise.resolve();
+        delete this.tickets[id];
+        this._saveLocal();
+
+        if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__ || !app.storage || typeof app.storage._writeFirebaseNodeFast !== 'function') {
+            return Promise.resolve();
+        }
+        return app.storage._writeFirebaseNodeFast(`${this.FIREBASE_NODE}/${id}`, null, 'DELETE', 12000)
+            .then(() => {
+                this._lastSyncLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                this._updateSyncUi();
+            })
+            .catch(err => {
+                console.warn('[Chamados GLPI] Falha ao excluir na nuvem:', err);
+                this._notify('Removido localmente (erro ao excluir na nuvem).', 'warning', 3200);
+            });
+    },
+
+    _getStats() {
+        const all = Object.values(this.tickets || {}).filter(Boolean);
+        const total = all.length;
+        const pendente = all.filter(t => t.status === 'pendente').length;
+        const emAtendimento = all.filter(t => t.status === 'em_atendimento').length;
+        const aguardando = all.filter(t => t.status === 'aguardando').length;
+        const resolvido = all.filter(t => t.status === 'resolvido').length;
+        const cancelado = all.filter(t => t.status === 'cancelado').length;
+        const abertos = pendente + emAtendimento + aguardando;
+        const taxaResolucao = total > 0 ? ((resolvido / total) * 100).toFixed(1).replace('.', ',') : '0,0';
+        return { total, pendente, emAtendimento, aguardando, resolvido, cancelado, abertos, taxaResolucao };
+    },
+
+    _getFilteredTickets() {
+        const st = this._ui;
+        const q = String(st.search || '').trim().toLowerCase();
+        const statusOrder = { pendente: 0, em_atendimento: 1, aguardando: 2, resolvido: 3, cancelado: 4 };
+
+        return Object.values(this.tickets || {}).filter(t => {
+            if (!t) return false;
+            if (st.statusFilter === 'abertos') {
+                if (t.status === 'resolvido' || t.status === 'cancelado') return false;
+            } else if (st.statusFilter !== 'todos' && t.status !== st.statusFilter) {
+                return false;
+            }
+            if (st.categoriaFilter !== 'TODAS' && t.categoria !== st.categoriaFilter) return false;
+            if (st.prioridadeFilter !== 'TODAS' && t.prioridade !== st.prioridadeFilter) return false;
+            if (q) {
+                const hay = `${t.numero} #${t.numero} ${t.titulo} ${t.descricao} ${t.solicitante} ${t.setor} ${t.categoria} ${t.criadorNome} ${t.url}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        }).sort((a, b) => {
+            if (st.sortBy === 'antigos') {
+                return Number(a.criadoEm || 0) - Number(b.criadoEm || 0);
+            }
+            if (st.sortBy === 'numero') {
+                const na = parseInt(a.numero, 10);
+                const nb = parseInt(b.numero, 10);
+                if (!isNaN(na) && !isNaN(nb) && na !== nb) return nb - na;
+                return String(b.numero || '').localeCompare(String(a.numero || ''), 'pt-BR');
+            }
+            if (st.sortBy === 'prioridade') {
+                const pa = this.PRIO_META[a.prioridade]?.weight ?? 9;
+                const pb = this.PRIO_META[b.prioridade]?.weight ?? 9;
+                if (pa !== pb) return pa - pb;
+                const sa = statusOrder[a.status] ?? 9;
+                const sb = statusOrder[b.status] ?? 9;
+                if (sa !== sb) return sa - sb;
+                return Number(b.atualizadoEm || 0) - Number(a.atualizadoEm || 0);
+            }
+            // 'recentes': abertos primeiro por atualização/criação mais recente
+            const aClosed = (a.status === 'resolvido' || a.status === 'cancelado') ? 1 : 0;
+            const bClosed = (b.status === 'resolvido' || b.status === 'cancelado') ? 1 : 0;
+            if (st.statusFilter === 'todos' && aClosed !== bClosed) return aClosed - bClosed;
+            return Number(b.atualizadoEm || b.criadoEm || 0) - Number(a.atualizadoEm || a.criadoEm || 0);
+        });
+    },
+
+    _formatDatePt(ts) {
+        if (!ts) return '—';
+        try {
+            return new Date(Number(ts)).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+        } catch (e) {
+            return '—';
+        }
+    },
+
+    _formatElapsed(ts) {
+        if (!ts) return '';
+        const diffMs = Math.max(0, Date.now() - Number(ts));
+        const mins = Math.floor(diffMs / 60000);
+        if (mins < 60) return `há ${Math.max(1, mins)} min`;
+        const hrs = Math.floor(mins / 60);
+        if (hrs < 24) return `há ${hrs}h`;
+        const days = Math.floor(hrs / 24);
+        return `há ${days}d`;
+    },
+
+    setFilter(patch, partialOnly = false) {
+        if (!this.canAccess()) return;
+        Object.assign(this._ui, patch || {});
+        if (partialOnly) {
+            this._refreshDynamicSections();
+        } else {
+            this.renderView();
+        }
+    },
+
+    _refreshDynamicSections() {
+        const kpiWrap = document.getElementById('glpi-kpis-wrap');
+        if (kpiWrap) kpiWrap.innerHTML = this._buildKpisHtml();
+        const statusWrap = document.getElementById('glpi-status-pills-wrap');
+        if (statusWrap) statusWrap.innerHTML = this._buildStatusPillsHtml();
+        const listWrap = document.getElementById('glpi-list-wrap');
+        if (listWrap) listWrap.innerHTML = this._buildTicketsListHtml();
+    },
+
+    copyNumero(id) {
+        const t = this.tickets[id];
+        if (!t || !t.numero) return;
+        const txt = String(t.numero);
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(txt).then(() => {
+                this._notify(`Chamado #${txt} copiado.`, 'success', 1800);
+            }).catch(() => {
+                this._notify(`Chamado #${txt}`, 'info', 1800);
+            });
+        } else {
+            this._notify(`Chamado #${txt}`, 'info', 1800);
+        }
+    },
+
+    updateStatusQuick(id, nextStatus) {
+        if (!this.canAccess()) return;
+        const t = this.tickets[id];
+        if (!t || !this.STATUS_META[nextStatus] || t.status === nextStatus) return;
+        const nextPayload = {
+            ...t,
+            status: nextStatus,
+            resolvidoEm: nextStatus === 'resolvido' ? Date.now() : (nextStatus === 'cancelado' ? t.resolvidoEm : null)
+        };
+        this._saveTicketItem(nextPayload).then(() => {
+            this._refreshDynamicSections();
+            const label = this.STATUS_META[nextStatus].label;
+            this._notify(`Status do chamado #${t.numero || 'GLPI'} alterado para ${label}.`, 'success', 2000);
+        });
+    },
+
+    _closeModal() {
+        const m = document.getElementById(this._modalId);
+        if (m) m.remove();
+    },
+
+    _createModalShell(innerHtml, maxWidth = 'max-w-2xl') {
+        this._closeModal();
+        const wrap = document.createElement('div');
+        wrap.id = this._modalId;
+        wrap.className = 'fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in';
+        wrap.onclick = (e) => { if (e.target === wrap) this._closeModal(); };
+        wrap.innerHTML = `<div class="w-full ${maxWidth} bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">${innerHtml}</div>`;
+        document.body.appendChild(wrap);
+        return wrap;
+    },
+
+    async pasteUrlIntoForm() {
+        const inp = document.getElementById('glpi-f-url');
+        if (!inp) return;
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+                const txt = await navigator.clipboard.readText();
+                if (txt && txt.trim()) {
+                    inp.value = txt.trim();
+                    this._refreshModalUrlState();
+                    this._notify('Link colado da área de transferência.', 'success', 1600);
+                    return;
+                }
+            }
+        } catch (e) {}
+        inp.focus();
+        this._notify('Use Ctrl+V no campo para colar o link do GLPI.', 'info', 2200);
+    },
+
+    _refreshModalUrlState() {
+        const inp = document.getElementById('glpi-f-url');
+        const previewBtn = document.getElementById('glpi-f-url-preview');
+        const hintEl = document.getElementById('glpi-f-url-hint');
+        if (!inp) return;
+        const raw = String(inp.value || '').trim();
+        const sanitized = this.sanitizeExternalUrl(raw);
+        if (previewBtn) {
+            if (sanitized) {
+                previewBtn.href = sanitized;
+                previewBtn.classList.remove('opacity-40', 'pointer-events-none');
+                previewBtn.setAttribute('aria-disabled', 'false');
+            } else {
+                previewBtn.removeAttribute('href');
+                previewBtn.classList.add('opacity-40', 'pointer-events-none');
+                previewBtn.setAttribute('aria-disabled', 'true');
+            }
+        }
+        if (hintEl) {
+            if (!raw) {
+                hintEl.textContent = 'Cole a URL completa do chamado no GLPI para redirecionamento direto.';
+                hintEl.className = 'text-[11px] text-slate-400 mt-1';
+            } else if (sanitized === null) {
+                hintEl.textContent = 'URL inválida ou insegura. Informe um link HTTP ou HTTPS válido.';
+                hintEl.className = 'text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-1';
+            } else {
+                hintEl.textContent = `Redirecionamento pronto: ${sanitized}`;
+                hintEl.className = 'text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-1 truncate';
+            }
+        }
+    },
+
+    openFormModal(editId = null, focusField = null) {
+        if (!this.canAccess()) return;
+        this._loadLocal();
+        const esc = (v) => this._esc(v);
+        const existing = editId ? this.tickets[editId] : null;
+        const me = this._getMe();
+
+        const numero = existing ? existing.numero : '';
+        const url = existing ? existing.url : '';
+        const titulo = existing ? existing.titulo : '';
+        const descricao = existing ? existing.descricao : '';
+        const categoria = existing ? existing.categoria : this.CATEGORIAS[0];
+        const prioridade = existing ? existing.prioridade : 'media';
+        const status = existing ? existing.status : 'pendente';
+        const solicitante = existing ? existing.solicitante : me.nome;
+        const setor = existing ? existing.setor : '';
+
+        this._createModalShell(`
+            <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-800/50">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+                        <i class="fa-solid fa-ticket text-sm"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-base font-black text-slate-800 dark:text-white">${existing ? 'Editar Chamado GLPI' : 'Registrar Chamado GLPI'}</h3>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Vincule número, link de redirecionamento direto e status atualizado.</p>
+                    </div>
+                </div>
+                <button type="button" onclick="app.chamadosGlpi._closeModal()" class="w-8 h-8 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-white flex items-center justify-center cursor-pointer" title="Fechar">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <form id="glpi-ticket-form" onsubmit="event.preventDefault(); app.chamadosGlpi.submitForm('${esc(existing ? existing.id : '')}');" class="p-6 overflow-y-auto space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Nº do Chamado GLPI *</label>
+                        <input id="glpi-f-numero" type="text" required value="${esc(numero)}" placeholder="Ex: 241085" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold tabular-nums text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Status *</label>
+                        <select id="glpi-f-status" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40">
+                            ${Object.values(this.STATUS_META).map(s => `<option value="${s.id}" ${status === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Prioridade</label>
+                        <select id="glpi-f-prioridade" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40">
+                            ${Object.values(this.PRIO_META).map(p => `<option value="${p.id}" ${prioridade === p.id ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Link do Chamado GLPI (URL para redirecionamento)</label>
+                    <div class="flex items-stretch gap-2">
+                        <div class="relative flex-1">
+                            <i class="fa-solid fa-link absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                            <input id="glpi-f-url" type="text" value="${esc(url)}" oninput="app.chamadosGlpi._refreshModalUrlState()" placeholder="https://glpi.suaempresa.com.br/front/ticket.form.php?id=241085" class="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                        </div>
+                        <button type="button" onclick="app.chamadosGlpi.pasteUrlIntoForm()" class="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer inline-flex items-center gap-1.5" title="Colar link da área de transferência">
+                            <i class="fa-regular fa-paste"></i><span>Colar</span>
+                        </button>
+                        <a id="glpi-f-url-preview" target="_blank" rel="noopener noreferrer" ${url ? `href="${esc(url)}"` : ''} aria-disabled="${url ? 'false' : 'true'}" class="px-3.5 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition inline-flex items-center gap-1.5 ${url ? '' : 'opacity-40 pointer-events-none'}" title="Abrir link em nova aba">
+                            <i class="fa-solid fa-arrow-up-right-from-square"></i><span>Abrir</span>
+                        </a>
+                    </div>
+                    <p id="glpi-f-url-hint" class="text-[11px] text-slate-400 mt-1"></p>
+                </div>
+
+                <div>
+                    <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Título / Assunto do Chamado *</label>
+                    <input id="glpi-f-titulo" type="text" required value="${esc(titulo)}" placeholder="Ex: Liberação de acesso ao discador / Ajuste de fila" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Categoria</label>
+                        <select id="glpi-f-categoria" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40">
+                            ${this.CATEGORIAS.map(c => `<option value="${esc(c)}" ${categoria === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Setor / Operação</label>
+                        <input id="glpi-f-setor" type="text" value="${esc(setor)}" placeholder="Ex: Enel, Qualidade, TI" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Solicitante / Responsável</label>
+                        <input id="glpi-f-solicitante" type="text" value="${esc(solicitante)}" placeholder="Nome do solicitante" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Observações / Tratativa</label>
+                    <textarea id="glpi-f-descricao" rows="3" placeholder="Detalhes da solicitação, retorno do atendimento técnico ou pendências..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40">${esc(descricao)}</textarea>
+                </div>
+
+                <div class="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <div>
+                        ${existing ? `<button type="button" onclick="app.chamadosGlpi.confirmDelete('${esc(existing.id)}')" class="px-3.5 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-600 dark:text-rose-300 hover:bg-rose-100 cursor-pointer inline-flex items-center gap-1.5"><i class="fa-regular fa-trash-can"></i><span>Excluir</span></button>` : ''}
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="app.chamadosGlpi._closeModal()" class="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">Cancelar</button>
+                        <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm cursor-pointer inline-flex items-center gap-1.5">
+                            <i class="fa-solid fa-check"></i><span>${existing ? 'Salvar Alterações' : 'Registrar Chamado'}</span>
+                        </button>
+                    </div>
+                </div>
+            </form>
+        `, 'max-w-2xl');
+
+        this._refreshModalUrlState();
+        setTimeout(() => {
+            const targetId = focusField === 'url' ? 'glpi-f-url' : (existing ? 'glpi-f-titulo' : 'glpi-f-numero');
+            const el = document.getElementById(targetId);
+            if (el) el.focus();
+        }, 40);
+    },
+
+    submitForm(editId = '') {
+        if (!this.canAccess()) return;
+        const numero = this._cleanNumero(document.getElementById('glpi-f-numero')?.value || '');
+        const rawUrl = String(document.getElementById('glpi-f-url')?.value || '').trim();
+        const titulo = String(document.getElementById('glpi-f-titulo')?.value || '').trim();
+        const status = String(document.getElementById('glpi-f-status')?.value || 'pendente');
+        const prioridade = String(document.getElementById('glpi-f-prioridade')?.value || 'media');
+        const categoria = String(document.getElementById('glpi-f-categoria')?.value || 'Sistema / TI');
+        const setor = String(document.getElementById('glpi-f-setor')?.value || '').trim();
+        const solicitante = String(document.getElementById('glpi-f-solicitante')?.value || '').trim();
+        const descricao = String(document.getElementById('glpi-f-descricao')?.value || '').trim();
+
+        if (!numero) {
+            this._notify('Informe o número do chamado GLPI.', 'warning', 2500);
+            document.getElementById('glpi-f-numero')?.focus();
+            return;
+        }
+        if (!titulo) {
+            this._notify('Informe o título/assunto do chamado.', 'warning', 2500);
+            document.getElementById('glpi-f-titulo')?.focus();
+            return;
+        }
+
+        const sanitizedUrl = this.sanitizeExternalUrl(rawUrl);
+        if (rawUrl && sanitizedUrl === null) {
+            this._notify('O link informado não é uma URL HTTP/HTTPS válida.', 'error', 3000);
+            document.getElementById('glpi-f-url')?.focus();
+            return;
+        }
+
+        const existing = editId ? this.tickets[editId] : null;
+        const me = this._getMe();
+        const payload = existing ? {
+            ...existing,
+            numero,
+            url: sanitizedUrl || '',
+            titulo,
+            descricao,
+            categoria,
+            prioridade,
+            status,
+            setor,
+            solicitante,
+            resolvidoEm: status === 'resolvido' ? (existing.resolvidoEm || Date.now()) : null
+        } : {
+            id: 'glpi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            numero,
+            url: sanitizedUrl || '',
+            titulo,
+            descricao,
+            categoria,
+            prioridade,
+            status,
+            setor,
+            solicitante: solicitante || me.nome,
+            criadorMat: me.matricula,
+            criadorNome: me.nome,
+            criadorRole: me.tipoAcesso,
+            criadoEm: Date.now(),
+            resolvidoEm: status === 'resolvido' ? Date.now() : null
+        };
+
+        this._closeModal();
+        this._saveTicketItem(payload).then(() => {
+            if (app.currentTab === 'chamados_glpi') {
+                this.renderView();
+            }
+            this._notify(existing ? `Chamado #${numero} atualizado.` : `Chamado #${numero} registrado.`, 'success', 2200);
+        });
+    },
+
+    confirmDelete(id) {
+        if (!this.canAccess()) return;
+        const t = this.tickets[id];
+        if (!t) return;
+        const esc = (v) => this._esc(v);
+        this._createModalShell(`
+            <div class="p-6 text-center space-y-4">
+                <div class="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto">
+                    <i class="fa-regular fa-trash-can text-lg"></i>
+                </div>
+                <div>
+                    <h3 class="text-base font-black text-slate-800 dark:text-white">Excluir chamado #${esc(t.numero || 'GLPI')}?</h3>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${esc(t.titulo || 'Este registro será removido permanentemente do controle.')}</p>
+                </div>
+                <div class="flex items-center justify-center gap-2 pt-2">
+                    <button type="button" onclick="app.chamadosGlpi._closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">Cancelar</button>
+                    <button type="button" onclick="app.chamadosGlpi.deleteTicket('${esc(t.id)}')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer">Confirmar Exclusão</button>
+                </div>
+            </div>
+        `, 'max-w-md');
+    },
+
+    deleteTicket(id) {
+        if (!this.canAccess()) return;
+        this._closeModal();
+        this._deleteTicketItem(id).then(() => {
+            if (app.currentTab === 'chamados_glpi') {
+                this.renderView();
+            }
+            this._notify('Chamado removido do controle.', 'info', 2000);
+        });
+    },
+
+    _buildKpisHtml() {
+        const stats = this._getStats();
+        const cur = this._ui.statusFilter;
+        const cards = [
+            { id: 'todos', label: 'Total Registrado', val: stats.total, sub: `${stats.abertos} em aberto`, tone: 'slate', icon: 'fa-layer-group' },
+            { id: 'pendente', label: 'Pendentes', val: stats.pendente, sub: 'Aguardando início', tone: 'amber', icon: 'fa-clock' },
+            { id: 'em_atendimento', label: 'Em Atendimento', val: stats.emAtendimento, sub: 'Em tratativa técnica', tone: 'blue', icon: 'fa-gears' },
+            { id: 'aguardando', label: 'Aguardando Retorno', val: stats.aguardando, sub: 'Terceiro / Validação', tone: 'violet', icon: 'fa-hourglass-half' },
+            { id: 'resolvido', label: 'Resolvidos', val: stats.resolvido, sub: `${stats.taxaResolucao}% de resolução`, tone: 'emerald', icon: 'fa-circle-check' }
+        ];
+        const toneMap = {
+            slate: 'border-slate-200/80 dark:border-slate-700/80 text-slate-800 dark:text-white',
+            amber: 'border-amber-200/80 dark:border-amber-800/60 text-amber-700 dark:text-amber-300',
+            blue: 'border-blue-200/80 dark:border-blue-800/60 text-blue-700 dark:text-blue-300',
+            violet: 'border-violet-200/80 dark:border-violet-800/60 text-violet-700 dark:text-violet-300',
+            emerald: 'border-emerald-200/80 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
+        };
+        return `<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            ${cards.map(c => {
+                const active = cur === c.id ? 'ring-2 ring-indigo-500/40 bg-white dark:bg-slate-800/90 shadow-md' : 'bg-white/85 dark:bg-slate-900/75 hover:bg-white dark:hover:bg-slate-800/80';
+                return `<button type="button" onclick="app.chamadosGlpi.setFilter({statusFilter:'${c.id}'}, true)" class="text-left rounded-2xl p-4 border ${toneMap[c.tone]} ${active} backdrop-blur-md transition cursor-pointer">
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                        <span class="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-400">${c.label}</span>
+                        <i class="fa-solid ${c.icon} text-xs opacity-70"></i>
+                    </div>
+                    <div class="text-2xl font-black tabular-nums leading-tight">${c.val}</div>
+                    <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1">${c.sub}</div>
+                </button>`;
+            }).join('')}
+        </div>`;
+    },
+
+    _buildStatusPillsHtml() {
+        const stats = this._getStats();
+        const cur = this._ui.statusFilter;
+        const pills = [
+            { id: 'abertos', label: `Em Aberto (${stats.abertos})` },
+            { id: 'todos', label: `Todos (${stats.total})` },
+            { id: 'pendente', label: `Pendente (${stats.pendente})` },
+            { id: 'em_atendimento', label: `Em Atendimento (${stats.emAtendimento})` },
+            { id: 'aguardando', label: `Aguardando (${stats.aguardando})` },
+            { id: 'resolvido', label: `Resolvido (${stats.resolvido})` },
+            { id: 'cancelado', label: `Cancelado (${stats.cancelado})` }
+        ];
+        return pills.map(p => {
+            const isActive = cur === p.id;
+            const cls = isActive
+                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                : 'bg-white dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800';
+            return `<button type="button" onclick="app.chamadosGlpi.setFilter({statusFilter:'${p.id}'}, true)" class="px-3 py-1.5 rounded-xl border text-xs font-bold tabular-nums transition cursor-pointer ${cls}">${this._esc(p.label)}</button>`;
+        }).join('');
+    },
+
+    _buildTicketsListHtml() {
+        const list = this._getFilteredTickets();
+        const totalAll = Object.keys(this.tickets || {}).length;
+        const esc = (v) => this._esc(v);
+
+        if (totalAll === 0) {
+            return `<div class="rounded-3xl bg-white/85 dark:bg-slate-900/75 border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center">
+                <div class="w-14 h-14 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto mb-3">
+                    <i class="fa-solid fa-ticket text-xl"></i>
+                </div>
+                <h3 class="text-base font-black text-slate-800 dark:text-white">Nenhum chamado GLPI registrado</h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">Cadastre o número do chamado, cole o link direto do GLPI para redirecionamento em 1 clique e acompanhe o status de resolução com a liderança e Dev.</p>
+                <button type="button" onclick="app.chamadosGlpi.openFormModal()" class="mt-4 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm cursor-pointer inline-flex items-center gap-2">
+                    <i class="fa-solid fa-plus"></i><span>Novo Chamado GLPI</span>
+                </button>
+            </div>`;
+        }
+
+        if (list.length === 0) {
+            return `<div class="rounded-2xl bg-white/85 dark:bg-slate-900/75 border border-slate-200 dark:border-slate-800 p-8 text-center">
+                <p class="text-sm font-bold text-slate-600 dark:text-slate-300">Nenhum chamado encontrado com os filtros atuais.</p>
+                <button type="button" onclick="app.chamadosGlpi.setFilter({statusFilter:'todos', categoriaFilter:'TODAS', prioridadeFilter:'TODAS', search:''})" class="mt-3 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">Limpar filtros</button>
+            </div>`;
+        }
+
+        return `<div class="space-y-3">
+            ${list.map(t => {
+                const st = this.STATUS_META[t.status] || this.STATUS_META.pendente;
+                const pr = this.PRIO_META[t.prioridade] || this.PRIO_META.media;
+                const isClosed = t.status === 'resolvido' || t.status === 'cancelado';
+                const hasUrl = Boolean(t.url);
+                return `<div class="rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm hover:shadow-md transition ${isClosed ? 'opacity-90' : ''}">
+                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div class="min-w-0 flex-1 space-y-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" onclick="app.chamadosGlpi.copyNumero('${esc(t.id)}')" class="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-black tabular-nums inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer" title="Copiar número do chamado">
+                                    <span>#${esc(t.numero || '—')}</span>
+                                    <i class="fa-regular fa-copy text-[10px] opacity-75"></i>
+                                </button>
+                                <span class="px-2.5 py-1 rounded-lg border text-[11px] font-extrabold inline-flex items-center gap-1.5 ${st.badge}">
+                                    <span class="w-1.5 h-1.5 rounded-full ${st.dot}"></span>
+                                    <span>${esc(st.label)}</span>
+                                </span>
+                                <span class="px-2 py-0.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 ${pr.badge}">
+                                    <span class="w-1.5 h-1.5 rounded-full ${pr.dot}"></span>
+                                    <span>Prioridade ${esc(pr.label)}</span>
+                                </span>
+                                <span class="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold">${esc(t.categoria)}</span>
+                                ${t.setor ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold">${esc(t.setor)}</span>` : ''}
+                            </div>
+
+                            <div>
+                                <h4 class="text-sm sm:text-base font-black text-slate-800 dark:text-white leading-snug">${esc(t.titulo)}</h4>
+                                ${t.descricao ? `<p class="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">${esc(t.descricao)}</p>` : ''}
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                ${t.solicitante ? `<span><strong class="font-bold text-slate-600 dark:text-slate-300">Solicitante:</strong> ${esc(t.solicitante)}</span>` : ''}
+                                <span class="tabular-nums"><strong class="font-bold text-slate-600 dark:text-slate-300">Aberto em:</strong> ${esc(this._formatDatePt(t.criadoEm))} (${esc(this._formatElapsed(t.criadoEm))})</span>
+                                ${t.status === 'resolvido' && t.resolvidoEm ? `<span class="tabular-nums text-emerald-700 dark:text-emerald-400"><strong class="font-bold">Resolvido em:</strong> ${esc(this._formatDatePt(t.resolvidoEm))}</span>` : ''}
+                                ${t.atualizadoPor ? `<span><strong class="font-bold text-slate-600 dark:text-slate-300">Última atualização:</strong> ${esc(t.atualizadoPor)}</span>` : ''}
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
+                            <select aria-label="Alterar status do chamado #${esc(t.numero)}" onchange="app.chamadosGlpi.updateStatusQuick('${esc(t.id)}', this.value)" class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-extrabold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                ${Object.values(this.STATUS_META).map(s => `<option value="${s.id}" ${t.status === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+                            </select>
+
+                            ${hasUrl
+                                ? `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition inline-flex items-center gap-1.5 whitespace-nowrap" title="${esc(t.url)}">
+                                    <i class="fa-solid fa-arrow-up-right-from-square text-[11px]"></i><span>Abrir GLPI</span>
+                                  </a>`
+                                : `<button type="button" onclick="app.chamadosGlpi.openFormModal('${esc(t.id)}', 'url')" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap" title="Anexar link do chamado GLPI">
+                                    <i class="fa-solid fa-link text-[11px]"></i><span>Colar link</span>
+                                  </button>`
+                            }
+
+                            <button type="button" onclick="app.chamadosGlpi.openFormModal('${esc(t.id)}')" class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 flex items-center justify-center transition cursor-pointer" title="Editar chamado">
+                                <i class="fa-solid fa-pen-to-square text-xs"></i>
+                            </button>
+                            <button type="button" onclick="app.chamadosGlpi.confirmDelete('${esc(t.id)}')" class="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 flex items-center justify-center transition cursor-pointer" title="Excluir chamado">
+                                <i class="fa-regular fa-trash-can text-xs"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>`;
+            }).join('')}
+        </div>`;
+    },
+
+    renderView(containerArg) {
+        const container = containerArg || document.getElementById('view-container-chamados_glpi');
+        if (!container) return;
+        if (!this.canAccess()) {
+            container.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito a Gestores, Gerência e Dev</h3><p class="text-xs text-slate-500 mt-1">Somente liderança e equipe Dev têm permissão nesta aba.</p></div>';
+            return;
+        }
+        this._loadLocal();
+        const esc = (v) => this._esc(v);
+
+        container.innerHTML = `
+            <div class="max-w-[1440px] mx-auto space-y-5">
+                <div class="rounded-3xl bg-white/90 dark:bg-slate-900/85 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm">
+                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div class="flex items-start sm:items-center gap-3.5">
+                            <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white flex items-center justify-center shadow-md shrink-0">
+                                <i class="fa-solid fa-ticket text-lg"></i>
+                            </div>
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <h2 class="text-xl sm:text-2xl font-black text-slate-800 dark:text-white tracking-tight">Controle de Chamados GLPI</h2>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 text-[10px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">Gestor · Gerência · Dev</span>
+                                </div>
+                                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Centralize números de chamados GLPI, links diretos para redirecionamento e status de atendimento.</p>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <span id="glpi-sync-status" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">${esc(this._lastSyncLabel ? `Nuvem: ${this._lastSyncLabel}` : 'Sincronizado localmente')}</span>
+                            <button type="button" onclick="app.chamadosGlpi.ensureLoaded(true)" class="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition cursor-pointer inline-flex items-center gap-1.5" title="Recarregar da nuvem">
+                                <i class="fa-solid fa-arrows-rotate"></i><span>Atualizar</span>
+                            </button>
+                            <button type="button" onclick="app.chamadosGlpi.openFormModal()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer inline-flex items-center gap-2">
+                                <i class="fa-solid fa-plus"></i><span>Novo Chamado</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="glpi-kpis-wrap">${this._buildKpisHtml()}</div>
+
+                <div class="rounded-2xl bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3 shadow-sm">
+                    <div id="glpi-status-pills-wrap" class="flex flex-wrap items-center gap-2">${this._buildStatusPillsHtml()}</div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                        <div class="md:col-span-5 relative">
+                            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                            <input id="glpi-search-input" type="text" value="${esc(this._ui.search)}" oninput="app.chamadosGlpi.setFilter({search: this.value}, true)" placeholder="Buscar por nº do chamado, título, solicitante ou setor..." class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                        </div>
+                        <div class="md:col-span-3">
+                            <select onchange="app.chamadosGlpi.setFilter({categoriaFilter: this.value}, true)" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                <option value="TODAS" ${this._ui.categoriaFilter === 'TODAS' ? 'selected' : ''}>Todas as categorias</option>
+                                ${this.CATEGORIAS.map(c => `<option value="${esc(c)}" ${this._ui.categoriaFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div class="md:col-span-2">
+                            <select onchange="app.chamadosGlpi.setFilter({prioridadeFilter: this.value}, true)" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                <option value="TODAS" ${this._ui.prioridadeFilter === 'TODAS' ? 'selected' : ''}>Todas prioridades</option>
+                                ${Object.values(this.PRIO_META).map(p => `<option value="${p.id}" ${this._ui.prioridadeFilter === p.id ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div class="md:col-span-2">
+                            <select onchange="app.chamadosGlpi.setFilter({sortBy: this.value}, true)" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                <option value="recentes" ${this._ui.sortBy === 'recentes' ? 'selected' : ''}>Mais recentes</option>
+                                <option value="antigos" ${this._ui.sortBy === 'antigos' ? 'selected' : ''}>Mais antigos</option>
+                                <option value="prioridade" ${this._ui.sortBy === 'prioridade' ? 'selected' : ''}>Maior prioridade</option>
+                                <option value="numero" ${this._ui.sortBy === 'numero' ? 'selected' : ''}>Nº do chamado</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="glpi-list-wrap">${this._buildTicketsListHtml()}</div>
+            </div>
+        `;
     }
 };
