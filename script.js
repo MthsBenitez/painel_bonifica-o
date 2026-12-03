@@ -177,7 +177,7 @@ const app = {
             isUserQualidade(u) {
                 if (!u || this.isUserOperador(u)) return false;
                 const tipo = String(u.tipoAcesso || 'Qualidade').trim();
-                return tipo === 'Qualidade' || tipo === 'Jovem Aprendiz';
+                return tipo === 'Qualidade';
             },
             isUserTreinamento(u) {
                 if (!u || this.isUserOperador(u)) return false;
@@ -185,7 +185,31 @@ const app = {
                 return tipo === 'Treinamento' || tipo === 'Jovem Aprendiz';
             },
             getQualidadeUsers() {
-                return (this.users || []).filter(u => this.isUserQualidade(u));
+                const byMat = new Map();
+                const normMat = (m) => (this.storage && typeof this.storage._normalizeMat === 'function')
+                    ? this.storage._normalizeMat(m)
+                    : String(m || '').trim().toUpperCase();
+                (this.users || []).forEach(u => {
+                    if (!this.isUserQualidade(u)) return;
+                    const key = normMat(u.matricula) || String(u.nome || '').trim().toUpperCase();
+                    if (!key) return;
+                    const prev = byMat.get(key);
+                    if (!prev) {
+                        byMat.set(key, u);
+                        return;
+                    }
+                    const curM = this.currentMonth || '';
+                    const uHasCur = (curM && u.results && u.results[curM] && Object.keys(u.results[curM]).length > 0) ? 1 : 0;
+                    const pHasCur = (curM && prev.results && prev.results[curM] && Object.keys(prev.results[curM]).length > 0) ? 1 : 0;
+                    const uResCnt = (u.results && typeof u.results === 'object') ? Object.keys(u.results).length : 0;
+                    const pResCnt = (prev.results && typeof prev.results === 'object') ? Object.keys(prev.results).length : 0;
+                    const uTs = Number(u.roleUpdatedAt || u.pwdUpdatedAt || 0);
+                    const pTs = Number(prev.roleUpdatedAt || prev.pwdUpdatedAt || 0);
+                    if (uHasCur > pHasCur || (uHasCur === pHasCur && uResCnt > pResCnt) || (uHasCur === pHasCur && uResCnt === pResCnt && uTs > pTs)) {
+                        byMat.set(key, u);
+                    }
+                });
+                return Array.from(byMat.values()).sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
             },
 
             getPortalVersion() {
@@ -745,6 +769,16 @@ storage: {
                             }
                             if (typeof app.syncOperacoesFromSetorial === 'function') app.syncOperacoesFromSetorial();
                             if (app.faltasIntegracao && typeof app.faltasIntegracao.updateHeaderPill === 'function') app.faltasIntegracao.updateHeaderPill();
+                            if (app.currentTab === 'dashboard_adm' || !silent) {
+                                Promise.all([
+                                    typeof this.ensureAtasLoaded === 'function' ? this.ensureAtasLoaded(null, { maxAgeMs: 15000 }) : Promise.resolve(),
+                                    typeof this.ensureActionsLoaded === 'function' ? this.ensureActionsLoaded(null, { maxAgeMs: 15000 }) : Promise.resolve()
+                                ]).then(() => {
+                                    if (app.currentTab === 'dashboard_adm' && app.ui && typeof app.ui._refreshDashboardAdmIfChanged === 'function') {
+                                        app.ui._refreshDashboardAdmIfChanged();
+                                    }
+                                }).catch(() => {});
+                            }
                             this._refreshCurrentTabSilentlyAfterBgSync(loaded);
                             if (!silent && app.ui && app.ui.showToast) {
                                 app.ui.showToast("Dados sincronizados com a nuvem!", "success");
@@ -1302,7 +1336,7 @@ storage: {
                         'ranking_monitorias': ['monitorias', 'visaoGeralData'],
                         'import_monitorias': ['monitorias', 'visaoGeralData', 'users'],
                         'cadastros': ['monitorias', 'atas', 'actions', 'users'],
-                        'dashboard_adm': ['visaoGeralData', 'monitorias', 'anatel', 'atas', 'actions'],
+                        'dashboard_adm': ['users', 'config', 'atas', 'actions'],
                         'analitico_visao_geral': ['visaoGeralData', 'monitorias'],
                         'analise_csv_dinamico': ['apresentacoes'],
                         'qualidade_treinamento': ['apresentacoes'],
@@ -1324,7 +1358,11 @@ storage: {
                             const hadTab = this._bgSyncPendingTabs && this._bgSyncPendingTabs.has(activeTab);
                             if (this._bgSyncPendingTabs) this._bgSyncPendingTabs.clear();
                             if (hadTab && app.ui?.renderTab) {
-                                app.ui.renderTab(activeTab, true, { silent: true });
+                                if (activeTab === 'dashboard_adm' && typeof app.ui._refreshDashboardAdmIfChanged === 'function') {
+                                    app.ui._refreshDashboardAdmIfChanged();
+                                } else {
+                                    app.ui.renderTab(activeTab, true, { silent: true });
+                                }
                             }
                         }, 160);
                     }
@@ -1374,12 +1412,12 @@ storage: {
 
                     if (typeof localforage !== 'undefined') {
                         localforage.getItem('soft_actions_hd').then(cachedActs => {
-                            if (cachedActs && typeof cachedActs === 'object') {
+                            if (!app._actionsLoadedFromCloud && cachedActs && typeof cachedActs === 'object') {
                                 app.actionsList = { ...cachedActs, ...(app.actionsList || {}) };
                             }
                         }).catch(() => {});
                         localforage.getItem('soft_atas_hd').then(cachedAtas => {
-                            if (cachedAtas && typeof cachedAtas === 'object') {
+                            if (!app._atasLoadedFromCloud && cachedAtas && typeof cachedAtas === 'object') {
                                 app.atasList = { ...cachedAtas, ...(app.atasList || {}) };
                             }
                         }).catch(() => {});
@@ -1523,7 +1561,7 @@ storage: {
                         if ((app.currentUser || app.isAdmin) && document.getElementById('view-app').classList.contains('hidden') === false) {
                             app.ui.renderNav();
                             app.notifications.updateBadge();
-                            const abasSegurasParaAutoRefresh = ['dashboard_adm', 'meu_painel', 'ranking_monitorias', 'import_monitorias', 'impressoes', 'gestao_impressoes'];
+                            const abasSegurasParaAutoRefresh = ['meu_painel', 'ranking_monitorias', 'import_monitorias', 'impressoes', 'gestao_impressoes'];
                             if (app._phase1Loaded && abasSegurasParaAutoRefresh.includes(app.currentTab)) {
                                 if (this._firebaseRefreshTimer) clearTimeout(this._firebaseRefreshTimer);
                                 this._firebaseRefreshTimer = setTimeout(() => {
@@ -1531,6 +1569,8 @@ storage: {
                                         app.ui.renderTab(app.currentTab, true, { silent: true });
                                     }
                                 }, 350);
+                            } else if (app._phase1Loaded && app.currentTab === 'dashboard_adm' && app.ui && typeof app.ui._refreshDashboardAdmIfChanged === 'function') {
+                                app.ui._refreshDashboardAdmIfChanged();
                             }
                         } else if (savedDate === todayStr && savedMat) {
                             if (savedIsAdmin) {
@@ -2201,8 +2241,13 @@ storage: {
                         refPresenca.set({ matricula: mat, nome: nome, cargo: cargo, ts: Date.now() }).catch(() => {});
                     } catch (e) {}
                 },
-                ensureActionsLoaded(callback) {
-                    if (app._actionsLoadedFromCloud) {
+                ensureActionsLoaded(callback, opts = {}) {
+                    const options = (opts && typeof opts === 'object') ? opts : {};
+                    const force = options === true || Boolean(options.force);
+                    const maxAgeMs = Number(options.maxAgeMs || 0);
+                    const isStale = maxAgeMs > 0 && ((Date.now() - Number(app._actionsLastCloudTs || 0)) > maxAgeMs);
+
+                    if (app._actionsLoadedFromCloud && !force && !isStale) {
                         if (typeof callback === 'function') callback();
                         return Promise.resolve(app.actionsList);
                     }
@@ -2214,31 +2259,33 @@ storage: {
                     }
                     app._actionsLoadingPromise = (async () => {
                         try {
-                            if (typeof localforage !== 'undefined') {
+                            if (!app._actionsLoadedFromCloud && typeof localforage !== 'undefined') {
                                 const cached = await localforage.getItem('soft_actions_hd');
                                 if (cached && typeof cached === 'object' && Object.keys(cached).length > 0) {
                                     app.actionsList = { ...cached, ...(app.actionsList || {}) };
                                 }
                             }
                             const res = await this._fetchFirebaseNodeFast('sistema_bonificacao/actions', 500, 22000);
-                            if (res && res.ok && res.val && typeof res.val === 'object') {
+                            if (res && res.ok) {
+                                const remoteMap = (res.val && typeof res.val === 'object' && !Array.isArray(res.val)) ? res.val : {};
                                 const prevMem = app.actionsList || {};
-                                const merged = { ...prevMem, ...res.val };
-                                // Preserva acoes recem-enviadas nesta sessao caso o GET tenha partido antes do PUT terminar
+                                const merged = { ...remoteMap };
+                                // Preserva apenas acoes recem-enviadas nesta sessao caso o GET tenha partido antes do PUT terminar
                                 if (app._recentSubmittedActionIds && app._recentSubmittedActionIds.size > 0) {
                                     app._recentSubmittedActionIds.forEach(rid => {
-                                        if (prevMem[rid] && (!res.val[rid] || Number(prevMem[rid].timestamp || 0) >= Number(res.val[rid].timestamp || 0))) {
+                                        if (prevMem[rid] && (!remoteMap[rid] || Number(prevMem[rid].timestamp || 0) >= Number(remoteMap[rid].timestamp || 0))) {
                                             merged[rid] = prevMem[rid];
                                         }
                                     });
                                 }
                                 app.actionsList = merged;
+                                app._actionsLoadedFromCloud = true;
+                                app._actionsLastCloudTs = Date.now();
                                 if (typeof localforage !== 'undefined') {
                                     localforage.setItem('soft_actions_hd', app.actionsList).catch(() => {});
                                     localforage.setItem('soft_actions_hd_ts', Date.now()).catch(() => {});
                                 }
                             }
-                            app._actionsLoadedFromCloud = true;
                         } catch (e) {
                             console.warn("Aviso ao carregar ações sob demanda:", e);
                         } finally {
@@ -2251,46 +2298,57 @@ storage: {
                         return app.actionsList;
                     });
                 },
-                ensureAtasLoaded(callback) {
-                    if (app._atasLoadedFromCloud) {
+                ensureAtasLoaded(callback, opts = {}) {
+                    const options = (opts && typeof opts === 'object') ? opts : {};
+                    const force = options === true || Boolean(options.force);
+                    const maxAgeMs = Number(options.maxAgeMs || 0);
+                    const isStale = maxAgeMs > 0 && ((Date.now() - Number(app._atasLastCloudTs || 0)) > maxAgeMs);
+
+                    if (app._atasLoadedFromCloud && !force && !isStale) {
                         if (typeof callback === 'function') callback();
                         return Promise.resolve(app.atasList);
                     }
-                    try {
-                        const localAtas = localStorage.getItem('soft_atas_backup');
-                        if (localAtas) {
-                            const parsed = JSON.parse(localAtas);
-                            if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-                                app.atasList = { ...parsed, ...(app.atasList || {}) };
+                    if (!app._atasLoadedFromCloud) {
+                        try {
+                            const localAtas = localStorage.getItem('soft_atas_backup');
+                            if (localAtas) {
+                                const parsed = JSON.parse(localAtas);
+                                if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+                                    app.atasList = { ...parsed, ...(app.atasList || {}) };
+                                }
                             }
-                        }
-                    } catch(e) {}
+                        } catch(e) {}
+                    }
                     
-                    if (typeof firebase !== 'undefined' && firebase.database) {
-                        if (this._atasLoadingPromise) {
-                            return this._atasLoadingPromise.then(() => {
-                                if (typeof callback === 'function') callback();
-                                return app.atasList || {};
-                            });
-                        }
-                        this._atasLoadingPromise = firebase.database().ref('sistema_bonificacao/atas').once('value').then(snap => {
-                            const val = snap.val();
-                            const remoteMap = {};
-                            if (Array.isArray(val)) {
-                                val.forEach((a, idx) => { if (a) remoteMap[a.id || ('ata_' + idx)] = a; });
-                            } else if (val && typeof val === 'object') {
-                                Object.assign(remoteMap, val);
+                    if (this._atasLoadingPromise) {
+                        return this._atasLoadingPromise.then(() => {
+                            if (typeof callback === 'function') callback();
+                            return app.atasList || {};
+                        });
+                    }
+                    if (typeof this._fetchFirebaseNodeFast === 'function' || (typeof firebase !== 'undefined' && firebase.database)) {
+                        const fetchAtasP = typeof this._fetchFirebaseNodeFast === 'function'
+                            ? this._fetchFirebaseNodeFast('sistema_bonificacao/atas', 450, 20000).then(r => (r && r.ok ? r.val : undefined))
+                            : firebase.database().ref('sistema_bonificacao/atas').once('value').then(snap => snap.val());
+                        this._atasLoadingPromise = fetchAtasP.then(val => {
+                            if (val !== undefined) {
+                                const remoteMap = {};
+                                if (Array.isArray(val)) {
+                                    val.forEach((a, idx) => { if (a) remoteMap[a.id || ('ata_' + idx)] = a; });
+                                } else if (val && typeof val === 'object') {
+                                    Object.assign(remoteMap, val);
+                                }
+                                app.atasList = remoteMap;
+                                try { localStorage.setItem('soft_atas_backup', JSON.stringify(app.atasList)); } catch(e) {}
+                                if (typeof localforage !== 'undefined') localforage.setItem('soft_atas_hd', app.atasList).catch(() => {});
+                                app._atasLoadedFromCloud = true;
+                                app._atasLastCloudTs = Date.now();
                             }
-                            app.atasList = { ...remoteMap, ...(app.atasList || {}) };
-                            try { localStorage.setItem('soft_atas_backup', JSON.stringify(app.atasList)); } catch(e) {}
-                            if (typeof localforage !== 'undefined') localforage.setItem('soft_atas_hd', app.atasList).catch(() => {});
-                            app._atasLoadedFromCloud = true;
                             this._atasLoadingPromise = null;
                             if (typeof callback === 'function') callback();
-                            return app.atasList;
+                            return app.atasList || {};
                         }).catch(err => {
                             console.warn("Falha ao carregar atas sob demanda:", err);
-                            app._atasLoadedFromCloud = true;
                             this._atasLoadingPromise = null;
                             if (typeof callback === 'function') callback();
                             return app.atasList || {};
@@ -2298,6 +2356,7 @@ storage: {
                         return this._atasLoadingPromise;
                     }
                     app._atasLoadedFromCloud = true;
+                    app._atasLastCloudTs = Date.now();
                     if (typeof callback === 'function') callback();
                     return Promise.resolve(app.atasList || {});
                 },
@@ -5209,6 +5268,8 @@ storage: {
                         id: evtEditId || ('act_' + Date.now()),
                         matricula: String(app.currentUser.matricula || '').trim(),
                         nome: app.currentUser.nome || 'Colaborador',
+                        tipoAcesso: String(app.currentUser.tipoAcesso || '').trim(),
+                        subclasse: String(app.currentUser.subclasse || '').trim(),
                         month: targetMonth,
                         dataAcao: dataAcaoVal,
                         codigoOpe: document.getElementById('act-codigo').value,
@@ -5514,7 +5575,7 @@ storage: {
                     const s = String(rawHtml || '')
                         .replace(/<\s*br\s*\/?>/gi, '\n')
                         .replace(/<\/(p|div|h[1-6]|tr)>/gi, '\n')
-                        .replace(/<\s*li[^>]*>/gi, '\n• ')
+                        .replace(/<\s*li[^>]*>/gi, '\n- ')
                         .replace(/<\/li>/gi, '')
                         .replace(/<[^>]+>/g, '');
                     try {
@@ -5524,6 +5585,70 @@ storage: {
                     } catch (e) {
                         return s.replace(/&nbsp;/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
                     }
+                },
+
+                _formatActionObservationForPdf(rawHtml) {
+                    const base = this._htmlToCleanText(rawHtml);
+                    if (!base) return 'Sem descrição detalhada.';
+                    const preNormalized = base
+                        .replace(/\r\n?/g, '\n')
+                        .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
+                        .replace(/\t+/g, ' ');
+                    const outLines = [];
+                    let blankRun = 0;
+                    preNormalized.split('\n').forEach(rawLine => {
+                        let line = rawLine.replace(/[ ]{2,}/g, ' ').trim();
+                        if (!line) {
+                            if (outLines.length > 0 && blankRun === 0) {
+                                outLines.push('');
+                                blankRun = 1;
+                            }
+                            return;
+                        }
+                        // Padroniza marcadores de lista variados (*, •, ▪, ➤, ✔, ✓, –, —, -) em "- " antes de limpar emojis
+                        line = line.replace(/^(?:[•·▪▸►➤✔✓*]|\u2022|-{1,2}|[–—])\s*/u, (m) => (m ? '- ' : ''));
+                        // Remove emojis e glifos não suportados pela fonte Helvetica do jsPDF para evitar caracteres corrompidos
+                        line = line
+                            .replace(/[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF]|\uFE0F/g, '')
+                            .replace(/[ ]{2,}/g, ' ')
+                            .replace(/^-\s+/, '- ')
+                            .trim();
+                        if (!line) return;
+                        blankRun = 0;
+                        outLines.push(line);
+                    });
+                    while (outLines.length > 0 && outLines[outLines.length - 1] === '') outLines.pop();
+                    return outLines.join('\n') || 'Sem descrição detalhada.';
+                },
+
+                _getActionRoleLabel(act) {
+                    if (!act) return 'Monitor(a)';
+                    const normMat = (m) => (app.storage && typeof app.storage._normalizeMat === 'function')
+                        ? app.storage._normalizeMat(m)
+                        : String(m || '').trim().replace(/^0+/, '').toUpperCase();
+                    const matAct = normMat(act.matricula);
+                    const nomeAct = String(act.nome || '').trim().toUpperCase();
+                    let author = null;
+                    if (matAct) {
+                        author = (app.users || []).find(u => u && normMat(u.matricula) === matAct) || null;
+                    }
+                    if (!author && nomeAct) {
+                        author = (app.users || []).find(u => u && String(u.nome || '').trim().toUpperCase() === nomeAct) || null;
+                    }
+                    const tipo = String(act.tipoAcesso || author?.tipoAcesso || '').trim();
+                    const sub = String(act.subclasse || author?.subclasse || '').trim().toLowerCase();
+                    const cargo = String(act.cargo || author?.cargo || '').trim().toLowerCase();
+                    if (tipo === 'Treinamento' || cargo.includes('instrutor') || (cargo.includes('analista') && cargo.includes('treina'))) {
+                        if (sub.includes('analista') || cargo.includes('analista')) {
+                            return 'Analista de Treinamento';
+                        }
+                        return 'Instrutor(a)';
+                    }
+                    if (tipo === 'Gestor') return 'Gestor(a)';
+                    if (tipo === 'Gerente') return 'Gerência';
+                    if (tipo === 'Dev') return 'Dev';
+                    if (tipo === 'Jovem Aprendiz') return 'Jovem Aprendiz';
+                    return 'Monitor(a)';
                 },
 
                 _getActionDateIso(act) {
@@ -5656,17 +5781,37 @@ storage: {
 
                     const year = parseInt(monthKey.slice(0, 4), 10);
                     const monthIdx = parseInt(monthKey.slice(5, 7), 10) - 1;
-                    const firstDow = new Date(year, monthIdx, 1).getDay();
                     const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
-                    const weeks = Math.ceil((firstDow + daysInMonth) / 7);
+
+                    // Monta grade apenas de Segunda a Sexta (remove Sábado e Domingo)
+                    const weeksGrid = [];
+                    let curRow = [null, null, null, null, null];
+                    for (let d = 1; d <= daysInMonth; d++) {
+                        const dow = new Date(year, monthIdx, d).getDay();
+                        if (dow === 0 || dow === 6) continue;
+                        const col = dow - 1; // 0=SEG .. 4=SEX
+                        if (col === 0 && curRow.some(v => v !== null)) {
+                            weeksGrid.push(curRow);
+                            curRow = [null, null, null, null, null];
+                        }
+                        curRow[col] = d;
+                    }
+                    if (curRow.some(v => v !== null)) weeksGrid.push(curRow);
+                    const weeks = Math.max(1, weeksGrid.length);
 
                     const byDay = {};
                     let activeDays = 0;
+                    let weekendActions = 0;
                     list.forEach(a => {
                         const iso = this._getActionDateIso(a);
                         if (!iso || iso.slice(0, 7) !== monthKey) return;
                         const d = parseInt(iso.slice(8, 10), 10);
                         if (!d || d < 1 || d > daysInMonth) return;
+                        const dow = new Date(year, monthIdx, d).getDay();
+                        if (dow === 0 || dow === 6) {
+                            weekendActions++;
+                            return;
+                        }
                         if (!byDay[d]) {
                             byDay[d] = { total: 0, ops: {} };
                             activeDays++;
@@ -5678,7 +5823,7 @@ storage: {
 
                     const titleH = 6.5;
                     const dowH = 5.5;
-                    const rowH = weeks <= 5 ? 21.5 : 19.5;
+                    const rowH = weeks <= 5 ? 21.5 : 18.5;
                     const totalCalH = titleH + dowH + (weeks * rowH);
                     if (curY + totalCalH > pageHeight - 12) {
                         doc.addPage();
@@ -5692,16 +5837,17 @@ storage: {
                     doc.setFont("helvetica", "bold");
                     doc.setFontSize(7.8);
                     doc.setTextColor(255, 255, 255);
-                    doc.text(fitTxt(`CALENDÁRIO DE AÇÕES EXECUTADAS — ${String(mesLabel).toUpperCase()}  |  OPERAÇÕES E QUANTIDADE POR DIA`, contentWidth - 75), marginX + 4, curY + 4.4);
+                    doc.text(fitTxt(`CALENDÁRIO DE AÇÕES EXECUTADAS (SEG–SEX) — ${String(mesLabel).toUpperCase()}  |  OPERAÇÕES E QTD/DIA`, contentWidth - 82), marginX + 4, curY + 4.4);
                     doc.setFont("helvetica", "normal");
                     doc.setFontSize(7);
                     doc.setTextColor(167, 243, 208);
-                    doc.text(`${activeDays} dia(s) com ação  •  ${list.length} ação(ões)`, marginX + contentWidth - 4, curY + 4.4, { align: 'right' });
+                    const fdsNote = weekendActions > 0 ? ` (+${weekendActions} em fds)` : '';
+                    doc.text(`${activeDays} dia(s) úteis com ação  •  ${list.length} ação(ões)${fdsNote}`, marginX + contentWidth - 4, curY + 4.4, { align: 'right' });
                     curY += titleH;
 
-                    // Cabeçalho dias da semana
-                    const colW = contentWidth / 7;
-                    const dows = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
+                    // Cabeçalho dias úteis da semana (Seg a Sex)
+                    const colW = contentWidth / 5;
+                    const dows = ['SEGUNDA', 'TERÇA', 'QUARTA', 'QUINTA', 'SEXTA'];
                     dows.forEach((dw, cIdx) => {
                         const x = marginX + (cIdx * colW);
                         doc.setFillColor(241, 245, 249);
@@ -5715,17 +5861,17 @@ storage: {
                     });
                     curY += dowH;
 
-                    // Grade dos dias
+                    // Grade dos dias (Segunda a Sexta)
                     const lineStep = 3.2;
                     const maxLinesPerCell = Math.max(2, Math.floor((rowH - 7.5) / lineStep));
                     for (let w = 0; w < weeks; w++) {
-                        for (let c = 0; c < 7; c++) {
-                            const cellIdx = (w * 7) + c;
-                            const dayNum = cellIdx - firstDow + 1;
+                        const rowDays = weeksGrid[w] || [null, null, null, null, null];
+                        for (let c = 0; c < 5; c++) {
+                            const dayNum = rowDays[c];
                             const x = marginX + (c * colW);
                             const y = curY + (w * rowH);
 
-                            if (dayNum < 1 || dayNum > daysInMonth) {
+                            if (!dayNum) {
                                 doc.setFillColor(248, 250, 252);
                                 doc.setDrawColor(226, 232, 240);
                                 doc.setLineWidth(0.2);
@@ -5770,7 +5916,7 @@ storage: {
                                 for (let k = 0; k < showCount; k++) {
                                     const [opName, cnt] = opsArr[k];
                                     doc.setFont("helvetica", "normal");
-                                    doc.setFontSize(5.9);
+                                    doc.setFontSize(6.1);
                                     doc.setTextColor(30, 41, 59);
                                     doc.text(fitTxt(opName, colW - 9), x + 2, opY);
                                     doc.setFont("helvetica", "bold");
@@ -5782,7 +5928,7 @@ storage: {
                                     const restOps = opsArr.slice(showCount);
                                     const restSum = restOps.reduce((acc, it) => acc + it[1], 0);
                                     doc.setFont("helvetica", "italic");
-                                    doc.setFontSize(5.6);
+                                    doc.setFontSize(5.8);
                                     doc.setTextColor(71, 85, 105);
                                     doc.text(fitTxt(`+${restOps.length} op. (${restSum})`, colW - 4), x + 2, opY);
                                 }
@@ -6021,7 +6167,8 @@ storage: {
                     orderedList.forEach((act, idx) => {
                         const st = statusInfo[act.status] || { label: 'REGISTRADA', bg: [241, 245, 249], txt: [51, 65, 85] };
                         const dtBr = act.dataAcao ? String(act.dataAcao).split('-').reverse().join('/') : '-';
-                        const descClean = this._htmlToCleanText(act.acaoRealizada) || 'Sem descrição detalhada.';
+                        const roleLabel = this._getActionRoleLabel(act);
+                        const descClean = this._formatActionObservationForPdf(act.acaoRealizada);
                         doc.setFont("helvetica", "normal");
                         doc.setFontSize(8);
                         const descLines = doc.splitTextToSize(descClean, contentWidth - 10);
@@ -6029,11 +6176,15 @@ storage: {
                         const showPhotos = rawPhotos;
 
                         const cardHeaderH = 18;
-                        const textBlockH = Math.max(12, descLines.length * 4 + 6);
+                        const textLineH = 4.1;
+                        const textBlockH = Math.max(12, descLines.length * textLineH + 7);
                         const firstPhotoRowH = showPhotos.length > 0 ? 48 : 0;
                         const totalHeaderPlusDesc = cardHeaderH + textBlockH;
 
-                        if (curY + Math.min(totalHeaderPlusDesc + firstPhotoRowH, 76) > pageHeight - 15) {
+                        if (curY + Math.min(totalHeaderPlusDesc + firstPhotoRowH, 86) > pageHeight - 15) {
+                            doc.addPage();
+                            curY = 14;
+                        } else if (curY + totalHeaderPlusDesc > pageHeight - 15 && totalHeaderPlusDesc <= pageHeight - 28) {
                             doc.addPage();
                             curY = 14;
                         }
@@ -6042,7 +6193,8 @@ storage: {
                         doc.setFillColor(255, 255, 255);
                         doc.setDrawColor(203, 213, 225);
                         doc.setLineWidth(0.28);
-                        doc.roundedRect(marginX, curY, contentWidth, cardHeaderH + textBlockH, 2, 2, 'FD');
+                        const cardBoxH = Math.min(cardHeaderH + textBlockH, pageHeight - 14 - curY);
+                        doc.roundedRect(marginX, curY, contentWidth, cardBoxH, 2, 2, 'FD');
 
                         // Faixa superior discreta do card
                         doc.setFillColor(248, 250, 252);
@@ -6066,14 +6218,14 @@ storage: {
                         doc.setFont("helvetica", "normal");
                         doc.setFontSize(7.2);
                         doc.setTextColor(71, 85, 105);
-                        const metaStr = `Operação: ${act.codigoOpe || '-'}   •   Data: ${dtBr}   •   Monitor(a): ${act.nome || '-'}   •   Gestor: ${act.gestor || '-'}   •   Ofensor: ${act.ofensor || '-'}   •   Alcance: ${act.operadores || 0} op.${act.brindes && String(act.brindes) !== '0' ? `   •   Brindes: ${act.brindes}` : ''}${showPhotos.length > 0 ? `   •   Fotos: ${showPhotos.length}` : ''}`;
+                        const metaStr = `Operação: ${act.codigoOpe || '-'}   •   Data: ${dtBr}   •   ${roleLabel}: ${act.nome || '-'}   •   Gestor: ${act.gestor || '-'}   •   Ofensor: ${act.ofensor || '-'}   •   Alcance: ${act.operadores || 0} op.${act.brindes && String(act.brindes) !== '0' ? `   •   Brindes: ${act.brindes}` : ''}${showPhotos.length > 0 ? `   •   Fotos: ${showPhotos.length}` : ''}`;
                         doc.text(fitTxt(metaStr, contentWidth - 10), marginX + 5, curY + 14.5);
 
                         // Divisória interna
                         doc.setDrawColor(226, 232, 240);
                         doc.line(marginX + 4, curY + 17, marginX + contentWidth - 4, curY + 17);
 
-                        // Descrição limpa
+                        // Descrição limpa e padronizada
                         doc.setFont("helvetica", "normal");
                         doc.setFontSize(8);
                         doc.setTextColor(30, 41, 59);
@@ -6083,8 +6235,10 @@ storage: {
                                 doc.addPage();
                                 ty = 16;
                             }
-                            doc.text(ln, marginX + 5, ty);
-                            ty += 4;
+                            if (ln !== '') {
+                                doc.text(ln, marginX + 5, ty);
+                            }
+                            ty += textLineH;
                         });
                         curY = ty + 4;
 
@@ -25444,69 +25598,127 @@ storage: {
                     this.renderTab('meu_painel', true);
                 },
 
-                renderView_DashboardAdm(container) {
-                    if(!app.hasAdminAccess('dashboard_adm')) return;
-                    const monthLabel = this.formatMonthLabel(app.currentMonth);
-                    const qualidadeUsers = app.getQualidadeUsers();
-                    
+                dashAdmGestorFilter: 'TODOS',
+                _dashAdmLastSig: '',
+                _dashAdmChartTimer: null,
+                _dashAdmCloudSyncInFlight: false,
+
+                _computeDashboardAdmData() {
+                    const normMat = (m) => (app.storage && typeof app.storage._normalizeMat === 'function')
+                        ? app.storage._normalizeMat(m)
+                        : String(m || '').trim().toUpperCase();
+                    const allQualidadeUsers = app.getQualidadeUsers();
+
+                    const gestoresByMat = new Map();
+                    (app.users || []).forEach(u => {
+                        if (!u || String(u.tipoAcesso || '').trim() !== 'Gestor') return;
+                        const gm = normMat(u.matricula);
+                        if (!gm || gestoresByMat.has(gm)) return;
+                        gestoresByMat.set(gm, {
+                            matricula: gm,
+                            nome: app.utils?.fixEncoding ? app.utils.fixEncoding(u.nome || gm) : String(u.nome || gm),
+                            count: 0
+                        });
+                    });
+
+                    let semGestorCount = 0;
+                    allQualidadeUsers.forEach(u => {
+                        const gm = normMat(u.gestorMatricula);
+                        if (gm && gestoresByMat.has(gm)) {
+                            gestoresByMat.get(gm).count++;
+                        } else {
+                            semGestorCount++;
+                        }
+                    });
+                    const gestoresList = Array.from(gestoresByMat.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+
+                    let curGestor = String(this.dashAdmGestorFilter || 'TODOS').trim();
+                    if (curGestor !== 'TODOS' && curGestor !== '__SEM_GESTOR__' && !gestoresByMat.has(normMat(curGestor))) {
+                        curGestor = 'TODOS';
+                        this.dashAdmGestorFilter = 'TODOS';
+                    }
+
+                    const qualidadeUsers = allQualidadeUsers.filter(u => {
+                        if (curGestor === 'TODOS') return true;
+                        const gm = normMat(u.gestorMatricula);
+                        if (curGestor === '__SEM_GESTOR__') return !gm || !gestoresByMat.has(gm);
+                        return gm === normMat(curGestor);
+                    });
+
                     let totalCusto = 0; let somaPct = 0; let usersComResultado = 0;
                     const goalStats = {};
-                    app.config.goals.forEach(g => { goalStats[g.id] = { name: g.title, type: g.type, somaMult: 0, somaVal: 0, count: 0, deliveries: [] }; });
+                    (app.config?.goals || []).forEach(g => {
+                        goalStats[g.id] = { id: g.id, name: g.title, type: g.type, somaMult: 0, somaVal: 0, count: 0, deliveries: [] };
+                    });
 
-                    // Coletando métricas globais e filtrando Agenda (exclusivamente perfil Qualidade)
                     const pendentes = [];
-
-                    // Métrica específica de Feedbacks Operacionais (Meta e Realizado de Monitorias)
                     let totalMetaMonitorias = 0;
                     let totalRealizadoMonitorias = 0;
                     let monitoresAbaixoMeta = 0;
+                    const agentRows = [];
 
                     qualidadeUsers.forEach(u => {
                         const resultsForMonth = (app.calc && typeof app.calc.getReconciledMonthResults === 'function')
                             ? app.calc.getReconciledMonthResults(u, app.currentMonth)
                             : (u.results && u.results[app.currentMonth]);
-                        
-                        // Cálculo de monitorias/feedbacks para a meta operacional
+
                         const metaMon = (resultsForMonth?.g1?.meta !== undefined && resultsForMonth?.g1?.meta !== '-') ? parseFloat(resultsForMonth.g1.meta) : 400;
                         const realMon = (resultsForMonth?.g1 && parseFloat(resultsForMonth.g1.real)) || 0;
                         totalMetaMonitorias += metaMon;
                         totalRealizadoMonitorias += realMon;
                         if (realMon < metaMon) monitoresAbaixoMeta++;
 
-                        if(resultsForMonth && Object.keys(resultsForMonth).length > 0) {
+                        const gm = normMat(u.gestorMatricula);
+                        const gestorObj = gm ? gestoresByMat.get(gm) : null;
+                        const cleanName = app.utils?.fixEncoding ? app.utils.fixEncoding(u.nome) : u.nome;
+                        const hasResult = Boolean(resultsForMonth && Object.keys(resultsForMonth).length > 0);
+                        const goalMap = {};
+                        let metCount = 0;
+                        let totalPctAgent = 0;
+                        let totalValAgent = 0;
+                        let fbStatus = 'sem_lancamento';
+
+                        if (hasResult) {
                             usersComResultado++;
                             const t = app.calc.getTotal(resultsForMonth);
                             totalCusto += t.received;
                             somaPct += t.pct;
+                            totalPctAgent = t.pct * 100;
+                            totalValAgent = t.received;
+                            fbStatus = resultsForMonth.status === 'validado'
+                                ? 'validado'
+                                : (resultsForMonth.status === 'agendado' ? 'agendado' : 'pendente');
 
-                            app.config.goals.forEach(g => {
+                            (app.config?.goals || []).forEach(g => {
                                 const res = app.calc.getGoalResult(g.id, resultsForMonth);
                                 goalStats[g.id].somaMult += res.mult;
                                 goalStats[g.id].somaVal += res.received;
                                 goalStats[g.id].count++;
-                                
-                                // Coleta das entregas reais e validação de meta atingida
+
                                 const rawData = resultsForMonth[g.id] || {};
                                 let rawVal = 0;
                                 let displayVal = '-';
                                 let atingiuMeta = false;
                                 let quantoFalta = '';
-                                
+                                let agentDisplay = '-';
+
                                 if (g.type === 'percent') {
                                     rawVal = parseFloat(rawData.real) || 0;
                                     displayVal = rawVal.toString();
                                     const metaTarget = (g.id === 'g1') ? 400 : (parseFloat(rawData.meta) || 0);
-                                    atingiuMeta = metaTarget > 0 ? (rawVal >= metaTarget) : (rawVal > 0);
+                                    atingiuMeta = metaTarget > 0 ? (rawVal >= metaTarget) : (g.id === 'g2' ? true : (rawVal > 0));
+                                    agentDisplay = metaTarget > 0 ? `${rawVal}/${metaTarget}` : (g.id === 'g2' ? '0/0 (100%)' : String(rawVal));
                                     if (!atingiuMeta) {
                                         const falta = Math.max(0, metaTarget - rawVal);
-                                        quantoFalta = (g.id === 'g1') 
-                                            ? (falta === 1 ? 'Falta 1 mon.' : `Faltam ${falta} mon.`) 
+                                        quantoFalta = (g.id === 'g1')
+                                            ? (falta === 1 ? 'Falta 1 mon.' : `Faltam ${falta} mon.`)
                                             : `Falta ${falta.toFixed(0)}%`;
                                     }
                                 } else if (g.type === 'calibracao') {
                                     rawVal = parseInt(rawData.val) || 0;
                                     displayVal = rawVal.toString();
                                     atingiuMeta = rawVal >= 2;
+                                    agentDisplay = `${rawVal}/2`;
                                     if (!atingiuMeta) {
                                         const falta = Math.max(0, 2 - rawVal);
                                         quantoFalta = falta === 1 ? 'Falta 1 sessão' : `Faltam ${falta} sessões`;
@@ -25515,6 +25727,7 @@ storage: {
                                     rawVal = parseInt(rawData.val) || 0;
                                     displayVal = rawVal.toString();
                                     atingiuMeta = rawVal >= 5;
+                                    agentDisplay = `${rawVal}/5`;
                                     if (!atingiuMeta) {
                                         const falta = Math.max(0, 5 - rawVal);
                                         quantoFalta = falta === 1 ? 'Falta 1 ação' : `Faltam ${falta} ações`;
@@ -25523,6 +25736,7 @@ storage: {
                                     rawVal = parseInt(rawData.val) || 0;
                                     displayVal = rawVal.toString() + '%';
                                     atingiuMeta = rawVal >= 100;
+                                    agentDisplay = `${rawVal}%`;
                                     if (!atingiuMeta) {
                                         const falta = Math.max(0, 100 - rawVal);
                                         quantoFalta = `Falta ${falta}%`;
@@ -25531,20 +25745,53 @@ storage: {
                                     rawVal = rawData.val === 'Sim' ? 1 : 0;
                                     displayVal = rawData.val || 'Não';
                                     atingiuMeta = rawVal === 1;
+                                    agentDisplay = displayVal;
                                     if (!atingiuMeta) {
                                         quantoFalta = 'Pendente';
                                     }
                                 }
 
+                                if (atingiuMeta) metCount++;
+                                goalMap[g.id] = {
+                                    display: agentDisplay,
+                                    mult: res.mult,
+                                    received: res.received,
+                                    atingiuMeta,
+                                    quantoFalta
+                                };
+
                                 goalStats[g.id].deliveries.push({
-                                    nome: u.nome,
+                                    nome: cleanName,
                                     raw: rawVal,
                                     display: displayVal,
-                                    atingiuMeta: atingiuMeta,
-                                    quantoFalta: quantoFalta
+                                    atingiuMeta,
+                                    quantoFalta
                                 });
                             });
                         }
+
+                        agentRows.push({
+                            matricula: u.matricula,
+                            nome: cleanName,
+                            foto: u.foto || '',
+                            gestorNome: gestorObj ? gestorObj.nome : 'Sem Gestor',
+                            operacoes: Array.isArray(u.operacoes) ? u.operacoes.filter(Boolean) : [],
+                            hasResult,
+                            pct: totalPctAgent,
+                            received: totalValAgent,
+                            statusFb: fbStatus,
+                            metCount,
+                            totalGoals: (app.config?.goals || []).length,
+                            goals: goalMap
+                        });
+                    });
+
+                    agentRows.sort((a, b) => {
+                        if (a.hasResult !== b.hasResult) return b.hasResult ? 1 : -1;
+                        if (Math.abs(b.pct - a.pct) > 0.01) return b.pct - a.pct;
+                        if (b.metCount !== a.metCount) return b.metCount - a.metCount;
+                        if (Math.abs(b.received - a.received) > 0.01) return b.received - a.received;
+                        return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR');
                     });
 
                     const _nowFbDash = new Date();
@@ -25564,7 +25811,6 @@ storage: {
                         });
                     });
 
-                    // Sort seguro por data e horário do agendamento
                     pendentes.sort((a, b) => {
                         const da = a.res?.fbDate || '';
                         const db = b.res?.fbDate || '';
@@ -25574,6 +25820,139 @@ storage: {
                         if (da !== db) return da.localeCompare(db);
                         return String(a.res?.fbTime || '23:59').localeCompare(String(b.res?.fbTime || '23:59'));
                     });
+
+                    const goalCards = Object.values(goalStats).map(gs => {
+                        gs.deliveries.sort((a, b) => (b.raw - a.raw) || String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+                        const avgPct = gs.count > 0 ? (gs.somaMult / gs.count) * 100 : 0;
+                        const achievedCount = gs.deliveries.filter(d => d.atingiuMeta).length;
+                        const totalCount = gs.deliveries.length;
+                        const achievedRatio = totalCount > 0 ? (achievedCount / totalCount) : 0;
+                        return { gs, avgPct, achievedCount, totalCount, achievedRatio };
+                    }).sort((a, b) => {
+                        if (Math.abs(b.avgPct - a.avgPct) > 0.001) return b.avgPct - a.avgPct;
+                        if (Math.abs(b.achievedRatio - a.achievedRatio) > 0.001) return b.achievedRatio - a.achievedRatio;
+                        return b.gs.somaVal - a.gs.somaVal;
+                    });
+
+                    const sig = [
+                        app.currentMonth,
+                        curGestor,
+                        qualidadeUsers.length,
+                        usersComResultado,
+                        totalCusto.toFixed(2),
+                        somaPct.toFixed(4),
+                        totalMetaMonitorias,
+                        totalRealizadoMonitorias,
+                        pendentes.length,
+                        goalCards.map(c => `${c.gs.id}:${c.avgPct.toFixed(2)}:${c.achievedCount}:${c.gs.deliveries.map(d => d.raw).join(',')}`).join('|'),
+                        this._dashAdmCloudSyncInFlight ? 'syncing' : 'ready'
+                    ].join('#');
+
+                    return {
+                        allQualidadeUsers,
+                        gestoresList,
+                        gestoresByMat,
+                        semGestorCount,
+                        curGestor,
+                        qualidadeUsers,
+                        totalCusto,
+                        somaPct,
+                        usersComResultado,
+                        goalCards,
+                        agentRows,
+                        pendentes,
+                        totalMetaMonitorias,
+                        totalRealizadoMonitorias,
+                        monitoresAbaixoMeta,
+                        sig
+                    };
+                },
+
+                filterDashAdmAgentMatrix(searchVal, statusVal) {
+                    const rows = document.querySelectorAll('#dash-adm-agent-tbody tr[data-agent-row]');
+                    if (!rows.length) return;
+                    if (searchVal !== undefined) this._dashAdmAgentSearch = String(searchVal || '').trim().toLowerCase();
+                    if (statusVal !== undefined) this._dashAdmAgentStatus = String(statusVal || 'TODOS');
+                    const q = this._dashAdmAgentSearch || '';
+                    const st = this._dashAdmAgentStatus || 'TODOS';
+                    let visibleCount = 0;
+                    rows.forEach(tr => {
+                        const hay = String(tr.getAttribute('data-search') || '').toLowerCase();
+                        const rowSt = String(tr.getAttribute('data-status') || '');
+                        const isFull = tr.getAttribute('data-full') === '1';
+                        let ok = true;
+                        if (q && !hay.includes(q)) ok = false;
+                        if (ok && st === 'META_OK' && !isFull) ok = false;
+                        if (ok && st === 'PENDENTE_META' && isFull) ok = false;
+                        if (ok && st === 'VALIDADO' && rowSt !== 'validado') ok = false;
+                        tr.classList.toggle('hidden', !ok);
+                        if (ok) visibleCount++;
+                    });
+                    const cntEl = document.getElementById('dash-adm-agent-visible-count');
+                    if (cntEl) cntEl.textContent = `${visibleCount} agente(s) exibido(s)`;
+                },
+
+                _refreshDashboardAdmIfChanged() {
+                    if (app.currentTab !== 'dashboard_adm') return false;
+                    const viewDiv = document.getElementById('view-container-dashboard_adm');
+                    if (!viewDiv) return false;
+                    const computed = this._computeDashboardAdmData();
+                    if (computed.sig === this._dashAdmLastSig) return false;
+                    this.renderView_DashboardAdm(viewDiv, { silentUpdate: true, precomputed: computed });
+                    return true;
+                },
+
+                renderView_DashboardAdm(container, renderOpts = {}) {
+                    if(!app.hasAdminAccess('dashboard_adm')) return;
+                    const targetEl = container || document.getElementById('view-container-dashboard_adm');
+                    if (!targetEl) return;
+
+                    // Garante sincronização em nuvem de Ações e Atas para que Gestor, Gerente e Dev vejam os mesmos números exatos
+                    if (!window.__TEST_MODE__ && app.storage && !this._dashAdmCloudSyncInFlight) {
+                        const needActions = !app._actionsLoadedFromCloud || (Date.now() - Number(app._actionsLastCloudTs || 0) > 20000);
+                        const needAtas = !app._atasLoadedFromCloud || (Date.now() - Number(app._atasLastCloudTs || 0) > 20000);
+                        if (needActions || needAtas) {
+                            this._dashAdmCloudSyncInFlight = true;
+                            Promise.all([
+                                needAtas && typeof app.storage.ensureAtasLoaded === 'function' ? app.storage.ensureAtasLoaded(null, { maxAgeMs: 20000 }) : Promise.resolve(),
+                                needActions && typeof app.storage.ensureActionsLoaded === 'function' ? app.storage.ensureActionsLoaded(null, { maxAgeMs: 20000 }) : Promise.resolve()
+                            ]).finally(() => {
+                                this._dashAdmCloudSyncInFlight = false;
+                                if (app.currentTab === 'dashboard_adm') {
+                                    this._refreshDashboardAdmIfChanged();
+                                }
+                            });
+                        }
+                    }
+
+                    const dataDash = renderOpts.precomputed || this._computeDashboardAdmData();
+                    this._dashAdmLastSig = dataDash.sig;
+
+                    const {
+                        gestoresList,
+                        gestoresByMat,
+                        semGestorCount,
+                        curGestor,
+                        qualidadeUsers,
+                        totalCusto,
+                        somaPct,
+                        usersComResultado,
+                        goalCards,
+                        agentRows,
+                        pendentes,
+                        totalMetaMonitorias,
+                        totalRealizadoMonitorias,
+                        monitoresAbaixoMeta
+                    } = dataDash;
+
+                    const monthLabel = this.formatMonthLabel(app.currentMonth);
+                    const esc = (v) => (app.utils && typeof app.utils.escapeHtml === 'function')
+                        ? app.utils.escapeHtml(v)
+                        : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                    const selectedGestorObj = (curGestor !== 'TODOS' && curGestor !== '__SEM_GESTOR__') ? gestoresByMat.get(curGestor) : null;
+                    const activeScopeText = curGestor === 'TODOS'
+                        ? 'Todos os Gestores'
+                        : (curGestor === '__SEM_GESTOR__' ? 'Sem Gestor Vinculado' : `Equipe de ${selectedGestorObj ? selectedGestorObj.nome : curGestor}`);
                     
                     const mediaGeral = usersComResultado > 0 ? ((somaPct / usersComResultado) * 100).toFixed(1) : 0;
                     const totalFeedbacksPendentes = Math.max(0, totalMetaMonitorias - totalRealizadoMonitorias);
@@ -25596,11 +25975,22 @@ storage: {
                                         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60 text-[10px] font-extrabold uppercase tracking-wider">
                                             <i class="fa-regular fa-calendar-check"></i> Competência: ${monthLabel}
                                         </span>
+                                        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 text-[10px] font-extrabold uppercase tracking-wider">
+                                            <i class="fa-solid fa-user-tie"></i> ${esc(activeScopeText)} (${qualidadeUsers.length})
+                                        </span>
+                                        ${this._dashAdmCloudSyncInFlight ? `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/60 text-[10px] font-bold"><i class="fa-solid fa-rotate fa-spin"></i> Sincronizando nuvem...</span>` : ''}
                                     </div>
                                     <h2 class="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">Visão Geral Executiva • Qualidade & Bonificação</h2>
-                                    <p class="text-slate-500 dark:text-slate-400 text-xs md:text-sm mt-1">Painel consolidado de performance financeira, cumprimento de metas operacionais e cronograma de feedbacks.</p>
+                                    <p class="text-slate-500 dark:text-slate-400 text-xs md:text-sm mt-1">Painel consolidado de performance financeira, cumprimento de metas operacionais e cronograma de feedbacks (exclusivo Qualidade).</p>
                                 </div>
                                 <div class="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-end">
+                                    <div class="relative">
+                                        <select id="dash-adm-gestor-filter" aria-label="Filtrar por Gestor" onchange="app.ui.dashAdmGestorFilter = this.value; app.ui.renderTab('dashboard_adm', true)" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-600 font-bold text-xs outline-none cursor-pointer transition-all">
+                                            <option value="TODOS" ${curGestor === 'TODOS' ? 'selected' : ''}>Todos os Gestores</option>
+                                            ${gestoresList.map(g => `<option value="${esc(g.matricula)}" ${curGestor === g.matricula ? 'selected' : ''}>Gestor: ${esc(g.nome)} (${g.count})</option>`).join('')}
+                                            ${semGestorCount > 0 ? `<option value="__SEM_GESTOR__" ${curGestor === '__SEM_GESTOR__' ? 'selected' : ''}>Sem Gestor Vinculado (${semGestorCount})</option>` : ''}
+                                        </select>
+                                    </div>
                                     <button onclick="app.ui.renderTab('analitico_visao_geral', true)" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs transition-all flex items-center gap-2">
                                         <i class="fa-solid fa-layer-group text-indigo-500"></i> Visão Setorial (RH)
                                     </button>
@@ -25802,11 +26192,9 @@ storage: {
 
                     const labels = []; const dataPct = []; const dataVal = [];
 
-                    Object.values(goalStats).forEach(gs => {
-                        const avgPct = gs.count > 0 ? (gs.somaMult / gs.count) * 100 : 0;
+                    // Ordena os blocos de indicadores do mais entregue ao menor entregue
+                    goalCards.forEach(({ gs, avgPct }) => {
                         labels.push(gs.name); dataPct.push(avgPct.toFixed(1)); dataVal.push(gs.somaVal.toFixed(2));
-                        
-                        gs.deliveries.sort((a, b) => b.raw - a.raw);
                         
                         const totalRaw = gs.deliveries.reduce((acc, curr) => acc + curr.raw, 0);
                         let displayTotal = totalRaw;
@@ -25892,38 +26280,147 @@ storage: {
                     });
 
                     html += `</div></div>`;
-                    container.innerHTML = html;
 
-                    setTimeout(() => {
+                    // Seção 4: Matriz de Entregas por Agente de Qualidade
+                    const orderedGoalsForMatrix = goalCards.map(c => c.gs);
+                    const fbBadgeMap = {
+                        validado: { label: 'Validado', cls: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60' },
+                        agendado: { label: 'Agendado', cls: 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/60' },
+                        pendente: { label: 'Pendente FB', cls: 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60' },
+                        sem_lancamento: { label: 'Sem Lanç.', cls: 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700' }
+                    };
+
+                    html += `
+                        <div class="bg-white dark:bg-slate-800/90 p-6 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm mb-8">
+                            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-100 dark:border-slate-700/70">
+                                <div>
+                                    <h3 class="text-sm font-extrabold text-slate-800 dark:text-white uppercase tracking-wider flex items-center gap-2">
+                                        <i class="fa-solid fa-user-check text-emerald-600 dark:text-emerald-400"></i> Matriz de Entregas por Agente de Qualidade
+                                    </h3>
+                                    <p class="text-xs text-slate-400 mt-0.5">Acompanhamento individual consolidado por indicador, percentual atingido e bônus apurado (ordenado por entrega).</p>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span id="dash-adm-agent-visible-count" class="text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-1 tabular-nums">${agentRows.length} agente(s) exibido(s)</span>
+                                    <input type="text" id="dash-adm-agent-search" value="${esc(this._dashAdmAgentSearch || '')}" oninput="app.ui.filterDashAdmAgentMatrix(this.value, undefined)" placeholder="Buscar agente ou operação..." class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/40 w-48" />
+                                    <select id="dash-adm-agent-status-filter" onchange="app.ui.filterDashAdmAgentMatrix(undefined, this.value)" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer">
+                                        <option value="TODOS" ${(this._dashAdmAgentStatus || 'TODOS') === 'TODOS' ? 'selected' : ''}>Todos os Agentes</option>
+                                        <option value="META_OK" ${this._dashAdmAgentStatus === 'META_OK' ? 'selected' : ''}>100% das Metas Batidas</option>
+                                        <option value="PENDENTE_META" ${this._dashAdmAgentStatus === 'PENDENTE_META' ? 'selected' : ''}>Com Pendência em Meta</option>
+                                        <option value="VALIDADO" ${this._dashAdmAgentStatus === 'VALIDADO' ? 'selected' : ''}>Feedback Validado</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            ${agentRows.length === 0 ? `
+                                <div class="text-center py-10 text-xs text-slate-400 italic">Nenhum agente de Qualidade encontrado para o filtro selecionado.</div>
+                            ` : `
+                                <div class="overflow-x-auto custom-scrollbar">
+                                    <table class="w-full text-left border-collapse min-w-[880px]">
+                                        <thead>
+                                            <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 bg-slate-50/80 dark:bg-slate-900/40">
+                                                <th class="py-3 px-3 rounded-tl-xl">Agente de Qualidade</th>
+                                                <th class="py-3 px-2.5 text-center">Metas</th>
+                                                ${orderedGoalsForMatrix.map(g => `<th class="py-3 px-2.5 text-center truncate max-w-[125px]" title="${esc(g.name)}">${esc(g.name)}</th>`).join('')}
+                                                <th class="py-3 px-2.5 text-center">Atingimento</th>
+                                                <th class="py-3 px-2.5 text-right">Apurado</th>
+                                                <th class="py-3 px-3 text-center rounded-tr-xl">Status FB</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="dash-adm-agent-tbody" class="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                                            ${agentRows.map((ag, idx) => {
+                                                const isFull = ag.hasResult && ag.totalGoals > 0 && ag.metCount >= ag.totalGoals;
+                                                const fbMeta = fbBadgeMap[ag.statusFb] || fbBadgeMap.sem_lancamento;
+                                                const avatarUrl = ag.foto || `https://ui-avatars.com/api/?name=${encodeURIComponent(ag.nome)}&background=e2e8f0&color=475569&size=80`;
+                                                const opsLabel = ag.operacoes.slice(0, 2).join(', ') + (ag.operacoes.length > 2 ? ` +${ag.operacoes.length - 2}` : '');
+                                                const searchAttr = `${ag.nome} ${ag.matricula} ${ag.gestorNome} ${ag.operacoes.join(' ')}`.replace(/"/g, '');
+                                                return `
+                                                    <tr data-agent-row="1" data-search="${esc(searchAttr)}" data-status="${esc(ag.statusFb)}" data-full="${isFull ? '1' : '0'}" class="hover:bg-slate-50/90 dark:hover:bg-slate-900/40 transition-colors">
+                                                        <td class="py-3 px-3">
+                                                            <div class="flex items-center gap-2.5 min-w-[200px]">
+                                                                <span class="text-[10px] font-black text-slate-400 w-5 text-right tabular-nums shrink-0">${idx + 1}º</span>
+                                                                <img src="${avatarUrl}" class="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200 dark:ring-slate-700 shrink-0" alt="${esc(ag.nome)}" />
+                                                                <div class="min-w-0">
+                                                                    <button type="button" onclick="app.ui.renderTab('cadastros', true); setTimeout(()=>{ if(app.ui?.selectUserForCadastros) app.ui.selectUserForCadastros('${esc(ag.matricula)}'); }, 150);" class="font-extrabold text-slate-800 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 text-left truncate block max-w-[210px] cursor-pointer" title="Abrir em Lançar Notas">${esc(ag.nome)}</button>
+                                                                    <div class="text-[10px] text-slate-400 dark:text-slate-400 truncate max-w-[220px] tabular-nums">#${esc(ag.matricula)} · ${esc(ag.gestorNome)}${opsLabel ? ` · ${esc(opsLabel)}` : ''}</div>
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                        <td class="py-3 px-2.5 text-center tabular-nums">
+                                                            <span class="px-2 py-0.5 rounded-md text-[11px] font-black border ${isFull ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'}">${ag.hasResult ? `${ag.metCount}/${ag.totalGoals}` : '—'}</span>
+                                                        </td>
+                                                        ${orderedGoalsForMatrix.map(g => {
+                                                            const cell = ag.goals[g.id];
+                                                            if (!ag.hasResult || !cell) {
+                                                                return `<td class="py-3 px-2.5 text-center text-slate-300 dark:text-slate-600 tabular-nums">—</td>`;
+                                                            }
+                                                            const cellCls = cell.atingiuMeta
+                                                                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/60'
+                                                                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/60';
+                                                            return `<td class="py-3 px-2.5 text-center tabular-nums" title="${esc(cell.quantoFalta || 'Meta atingida')}">
+                                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-extrabold ${cellCls}">
+                                                                    <i class="fa-solid ${cell.atingiuMeta ? 'fa-check text-[9px]' : 'fa-clock text-[9px]'}"></i>
+                                                                    <span>${esc(cell.display)}</span>
+                                                                </span>
+                                                            </td>`;
+                                                        }).join('')}
+                                                        <td class="py-3 px-2.5 text-center tabular-nums">
+                                                            <div class="inline-flex flex-col items-center gap-1 min-w-[64px]">
+                                                                <span class="font-black ${ag.pct >= 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">${ag.hasResult ? ag.pct.toFixed(1) + '%' : '—'}</span>
+                                                                <div class="w-14 h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
+                                                                    <div class="h-full ${ag.pct >= 100 ? 'bg-emerald-500' : 'bg-amber-500'} rounded-full" style="width: ${Math.min(100, Math.round(ag.pct))}%"></div>
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                        <td class="py-3 px-2.5 text-right font-black text-slate-800 dark:text-white tabular-nums">${ag.hasResult ? 'R$ ' + ag.received.toFixed(2) : '—'}</td>
+                                                        <td class="py-3 px-3 text-center">
+                                                            <span class="px-2 py-0.5 rounded-md border text-[10px] font-extrabold whitespace-nowrap ${fbMeta.cls}">${fbMeta.label}</span>
+                                                        </td>
+                                                    </tr>
+                                                `;
+                                            }).join('')}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            `}
+                        </div>
+                    `;
+                    targetEl.innerHTML = html;
+                    if (this._dashAdmAgentSearch || (this._dashAdmAgentStatus && this._dashAdmAgentStatus !== 'TODOS')) {
+                        this.filterDashAdmAgentMatrix(this._dashAdmAgentSearch || '', this._dashAdmAgentStatus || 'TODOS');
+                    }
+
+                    if (this._dashAdmChartTimer) clearTimeout(this._dashAdmChartTimer);
+                    const noAnim = Boolean(renderOpts && renderOpts.silentUpdate);
+                    this._dashAdmChartTimer = setTimeout(() => {
+                        this._dashAdmChartTimer = null;
+                        if (app.currentTab !== 'dashboard_adm') return;
                         const isDark = document.documentElement.classList.contains('dark');
                         const textColor = isDark ? '#94a3b8' : '#64748b';
                         const gridColor = isDark ? '#334155' : '#e2e8f0';
 
-                        // Cores dinâmicas para o gráfico: Âmbar corporativo para abaixo de 100%, Verde para atingido
                         const barColorsPct = dataPct.map(p => parseFloat(p) >= 100 ? '#10b981' : '#f59e0b');
 
-                        // GRÁFICOS DO DASHBOARD EXECUTIVO
-                        if(window.dashChartPct) window.dashChartPct.destroy();
-                        if(window.dashChartFin) window.dashChartFin.destroy();
+                        if (window.dashChartPct) window.dashChartPct.destroy();
+                        if (window.dashChartFin) window.dashChartFin.destroy();
                         
                         const ctxPct = document.getElementById('chart-pct');
                         const ctxFin = document.getElementById('chart-finance');
 
-                        if(ctxPct) {
+                        if (ctxPct) {
                             window.dashChartPct = new Chart(ctxPct, {
                                 type: 'bar',
                                 data: { labels: labels, datasets: [{ label: 'Aproveitamento (%)', data: dataPct, backgroundColor: barColorsPct, borderRadius: 6 }] },
-                                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: {color: textColor, font:{weight:'bold'}}, grid: {color: gridColor} }, x: { ticks: {color: textColor, font:{weight:'bold'}}, grid: {display: false} } } }
+                                options: { animation: noAnim ? false : undefined, responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: {color: textColor, font:{weight:'bold'}}, grid: {color: gridColor} }, x: { ticks: {color: textColor, font:{weight:'bold'}}, grid: {display: false} } } }
                             });
                         }
-                        if(ctxFin) {
+                        if (ctxFin) {
                             window.dashChartFin = new Chart(ctxFin, {
                                 type: 'bar',
                                 data: { labels: labels, datasets: [{ label: 'Valor (R$)', data: dataVal, backgroundColor: '#10b981', borderRadius: 6 }] },
-                                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: {color: textColor, font:{weight:'bold'}}, grid: {color: gridColor} }, x: { ticks: {color: textColor, font:{weight:'bold'}}, grid: {display: false} } } }
+                                options: { animation: noAnim ? false : undefined, responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: {color: textColor, font:{weight:'bold'}}, grid: {color: gridColor} }, x: { ticks: {color: textColor, font:{weight:'bold'}}, grid: {display: false} } } }
                             });
                         }
-                    }, 150);
+                    }, noAnim ? 10 : 120);
                 },
 
                 visaoGeralSort: 'realizadas_desc',
