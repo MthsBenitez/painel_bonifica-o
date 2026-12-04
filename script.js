@@ -991,7 +991,6 @@ storage: {
                             } catch (e) { app.atasList = {}; }
                         }
                     }
-                    if (has('laudos')) app.laudos.list = data.laudos ? (Array.isArray(data.laudos) ? data.laudos.filter(Boolean) : Object.values(data.laudos).filter(Boolean)) : [];
                     if (has('apresentacoes')) app.apresentacoesList = data.apresentacoes || {};
                     if (has('estoque')) app.estoqueItems = data.estoque || {};
                     if (has('estoqueLogs')) app.estoqueLogs = data.estoqueLogs || {};
@@ -1327,7 +1326,8 @@ storage: {
                         'calendario': ['events'],
                         'gestao_atas': ['atas'],
                         'ata_reuniao': ['atas'],
-                        'laudos_estudos': ['laudos'],
+                        'laudos_atendimento': ['laudos_atendimento'],
+                        'gestao_laudos': ['laudos_atendimento'],
                         'controle_estoque': ['estoque', 'estoqueLogs'],
                         'impressoes': ['impressoes', 'impressoesStats'],
                         'gestao_impressoes': ['impressoes', 'impressoesStats'],
@@ -1454,7 +1454,7 @@ storage: {
                     }
 
                     const phase1Keys = ['config', 'users', 'operacoes', 'notifications'];
-                    const wave2AKeys = ['visaoGeralData', 'harmonyDeploy', 'harmonyChecklist', 'laudos', 'atas', 'diario_bordo', 'turmas_treinamento', 'estoque', 'estoqueLogs', 'impressoesStats', 'csatNpsProvas', 'fcrProvas', 'reportes', 'softlingo', 'softlingo_temas', 'anatel', 'biBancoHoras'];
+                    const wave2AKeys = ['visaoGeralData', 'harmonyDeploy', 'harmonyChecklist', 'atas', 'diario_bordo', 'turmas_treinamento', 'estoque', 'estoqueLogs', 'impressoesStats', 'csatNpsProvas', 'fcrProvas', 'reportes', 'softlingo', 'softlingo_temas', 'anatel', 'biBancoHoras'];
                     const wave2BKeys = ['events', 'impressoes', 'monitorias', 'apresentacoes'];
 
                     const fetchBatch = async (keysList, restDelayMs = 600, timeoutMs = 20000) => {
@@ -2502,7 +2502,6 @@ storage: {
                     const sanitizedObj = this.sanitizeFirebaseObject(app.atasList || {});
                     return this._writeFirebaseNodeFast('sistema_bonificacao/atas', sanitizedObj, 'PUT');
                 },
-                saveLaudos() { this.invalidateCoreCache(); return this._writeFirebaseNodeFast('sistema_bonificacao/laudos', app.laudos.list || [], 'PUT'); },
                 saveApresentacoes(singleId = null) {
                     this.invalidateCoreCache();
                     if (singleId) {
@@ -2910,8 +2909,11 @@ storage: {
                 if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste') {
                     return this.isAdmin || tipo === 'Dev';
                 }
-                if (tabId === 'pdca_teste' || tabId === 'demandas_gestores' || tabId === 'chamados_glpi') {
+                if (tabId === 'pdca_teste' || tabId === 'demandas_gestores' || tabId === 'chamados_glpi' || tabId === 'gestao_laudos') {
                     return this.isAdmin || ['Dev', 'Gestor', 'Gerente'].includes(String(tipo || '').trim());
+                }
+                if (tabId === 'laudos_atendimento') {
+                    return this.isAdmin || ['Qualidade', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(String(tipo || '').trim()) || userAbas.includes('laudos_atendimento');
                 }
                 if (tabId === 'faltas_integracao') {
                     return this.isAdmin || ['Dev', 'Gestor', 'Gerente', 'R&S'].includes(String(tipo || '').trim());
@@ -5766,12 +5768,17 @@ storage: {
                     const marginX = opts.marginX || 14;
                     const contentWidth = opts.contentWidth || 269;
                     const fitTxt = opts.fitTxt || ((t) => String(t || ''));
+                    const getDateIso = typeof opts.getDateIso === 'function' ? opts.getDateIso : (a => this._getActionDateIso(a));
+                    const getOpName = typeof opts.getOpName === 'function' ? opts.getOpName : (a => String(a.codigoOpe || 'Sem Op.').trim() || 'Sem Op.');
+                    const unitSingular = opts.unitSingular || 'ação';
+                    const unitPlural = opts.unitPlural || 'ações';
+                    const calTitlePrefix = opts.calendarTitlePrefix || 'CALENDÁRIO DE AÇÕES EXECUTADAS (SEG–SEX)';
 
-                    let monthKey = /^\d{4}-\d{2}$/.test(String(app.currentMonth || '').trim())
-                        ? String(app.currentMonth).trim()
-                        : '';
+                    let monthKey = /^\d{4}-\d{2}$/.test(String(opts.monthKey || '').trim())
+                        ? String(opts.monthKey).trim()
+                        : (/^\d{4}-\d{2}$/.test(String(app.currentMonth || '').trim()) ? String(app.currentMonth).trim() : '');
                     if (!monthKey && list.length > 0) {
-                        const firstIso = this._getActionDateIso(list[0]);
+                        const firstIso = getDateIso(list[0]);
                         if (/^\d{4}-\d{2}/.test(firstIso)) monthKey = firstIso.slice(0, 7);
                     }
                     if (!monthKey) {
@@ -5803,7 +5810,7 @@ storage: {
                     let activeDays = 0;
                     let weekendActions = 0;
                     list.forEach(a => {
-                        const iso = this._getActionDateIso(a);
+                        const iso = getDateIso(a);
                         if (!iso || iso.slice(0, 7) !== monthKey) return;
                         const d = parseInt(iso.slice(8, 10), 10);
                         if (!d || d < 1 || d > daysInMonth) return;
@@ -5816,7 +5823,7 @@ storage: {
                             byDay[d] = { total: 0, ops: {} };
                             activeDays++;
                         }
-                        const op = String(a.codigoOpe || 'Sem Op.').trim() || 'Sem Op.';
+                        const op = getOpName(a);
                         byDay[d].total += 1;
                         byDay[d].ops[op] = (byDay[d].ops[op] || 0) + 1;
                     });
@@ -5837,12 +5844,12 @@ storage: {
                     doc.setFont("helvetica", "bold");
                     doc.setFontSize(7.8);
                     doc.setTextColor(255, 255, 255);
-                    doc.text(fitTxt(`CALENDÁRIO DE AÇÕES EXECUTADAS (SEG–SEX) — ${String(mesLabel).toUpperCase()}  |  OPERAÇÕES E QTD/DIA`, contentWidth - 82), marginX + 4, curY + 4.4);
+                    doc.text(fitTxt(`${calTitlePrefix} — ${String(mesLabel).toUpperCase()}  |  OPERAÇÕES E QTD/DIA`, contentWidth - 82), marginX + 4, curY + 4.4);
                     doc.setFont("helvetica", "normal");
                     doc.setFontSize(7);
                     doc.setTextColor(167, 243, 208);
                     const fdsNote = weekendActions > 0 ? ` (+${weekendActions} em fds)` : '';
-                    doc.text(`${activeDays} dia(s) úteis com ação  •  ${list.length} ação(ões)${fdsNote}`, marginX + contentWidth - 4, curY + 4.4, { align: 'right' });
+                    doc.text(`${activeDays} dia(s) úteis  •  ${list.length} ${list.length === 1 ? unitSingular : unitPlural}${fdsNote}`, marginX + contentWidth - 4, curY + 4.4, { align: 'right' });
                     curY += titleH;
 
                     // Cabeçalho dias úteis da semana (Seg a Sex)
@@ -5899,7 +5906,7 @@ storage: {
 
                             if (hasActs) {
                                 // Badge total do dia
-                                const totLabel = `${info.total} ${info.total === 1 ? 'ação' : 'ações'}`;
+                                const totLabel = `${info.total} ${info.total === 1 ? unitSingular : unitPlural}`;
                                 const pillW = Math.min(colW - 10, doc.getTextWidth(totLabel) + 4);
                                 doc.setFillColor(16, 185, 129);
                                 doc.roundedRect(x + colW - pillW - 1.6, y + 1.4, pillW, 3.8, 0.9, 0.9, 'F');
@@ -6964,6 +6971,7 @@ storage: {
 
                     if (!app.atasList || typeof app.atasList !== 'object') app.atasList = {};
                     app.atasList[payload.id] = payload;
+                    this._lastSavedAta = payload;
                     try { localStorage.removeItem('soft_ata_data_draft'); } catch(e) {}
 
                     // Alimenta automaticamente a Base Compartilhada de Participantes para todos
@@ -7018,77 +7026,522 @@ storage: {
                         app.ui.renderTab(app.isAdmin ? 'gestao_atas' : 'ata_reuniao', true);
                     }).catch(() => {});
                 },
+                _getAtaDateIso(ata) {
+                    const raw = String(ata?.data || '').trim();
+                    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+                    const mBr = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+                    if (mBr) return `${mBr[3]}-${mBr[2]}-${mBr[1]}`;
+                    const ts = Number(ata?.timestamp || 0);
+                    if (ts > 0) {
+                        try {
+                            const d = new Date(ts);
+                            if (!isNaN(d.getTime())) {
+                                return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                            }
+                        } catch (e) {}
+                    }
+                    return '';
+                },
+
+                _formatAtaTextForPdf(raw) {
+                    if (app.actions && typeof app.actions._formatActionObservationForPdf === 'function') {
+                        return app.actions._formatActionObservationForPdf(raw);
+                    }
+                    return String(raw || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || 'Nada registrado.';
+                },
+
+                _getAtasForExport(singleAtaId = null) {
+                    if (singleAtaId) {
+                        const single = app.atasList ? app.atasList[singleAtaId] : null;
+                        return {
+                            list: single ? [single] : [],
+                            isSingle: true,
+                            scopeLabel: single?.op || 'Ata Individual',
+                            mesKey: single ? (this.getAtaMonth(single) || app.currentMonth) : app.currentMonth
+                        };
+                    }
+                    const mesFiltro = app.ui?.atasFiltroMes !== undefined && app.ui?.atasFiltroMes !== '' ? app.ui.atasFiltroMes : app.currentMonth;
+                    const allAtas = Object.values(app.atasList || {}).filter(Boolean);
+                    let baseList = mesFiltro === 'todos'
+                        ? allAtas.slice()
+                        : allAtas.filter(a => this.getAtaMonth(a) === mesFiltro);
+
+                    if (app.ui?.atasFiltroOp) baseList = baseList.filter(a => a.op === app.ui.atasFiltroOp);
+                    if (app.ui?.atasFiltroTema) baseList = baseList.filter(a => a.tema === app.ui.atasFiltroTema);
+                    if (app.ui?.atasFiltroAutor) {
+                        const qAut = String(app.ui.atasFiltroAutor || '').toLowerCase();
+                        baseList = baseList.filter(a => (a.autor || '').toLowerCase().includes(qAut));
+                    }
+
+                    const aba = app.ui?.atasAbaAtiva || '';
+                    let list = baseList.slice();
+                    if (aba === 'pendentes') {
+                        list = list.filter(a => a.status === 'concluido' || !a.status);
+                    } else if (aba === 'aprovados') {
+                        list = list.filter(a => a.status === 'aprovado' || a.status === 'aprovada' || a.status === 'aprovado_sem_bonus');
+                    } else if (aba === 'reprovados') {
+                        list = list.filter(a => a.status === 'devolvido' || a.status === 'reprovado');
+                    }
+
+                    if (list.length === 0 && baseList.length > 0 && !app.ui?.atasFiltroOp && !app.ui?.atasFiltroTema && !app.ui?.atasFiltroAutor) {
+                        list = baseList.slice();
+                    }
+
+                    list.sort((a, b) => {
+                        const da = this._getAtaDateIso(a) || '9999-99-99';
+                        const db = this._getAtaDateIso(b) || '9999-99-99';
+                        if (da !== db) return da.localeCompare(db);
+                        const ha = String(a.hora || '99:99');
+                        const hb = String(b.hora || '99:99');
+                        if (ha !== hb) return ha.localeCompare(hb);
+                        return Number(a.timestamp || 0) - Number(b.timestamp || 0);
+                    });
+
+                    const parts = [];
+                    if (app.ui?.atasFiltroOp) parts.push(app.ui.atasFiltroOp);
+                    if (app.ui?.atasFiltroTema) parts.push(app.ui.atasFiltroTema);
+                    if (app.ui?.atasFiltroAutor) parts.push(app.ui.atasFiltroAutor);
+                    return {
+                        list,
+                        isSingle: false,
+                        scopeLabel: parts.length > 0 ? parts.join(' • ') : 'Todas as Operações',
+                        mesKey: mesFiltro
+                    };
+                },
+
+                _buildAtasPDFDoc(list, opts = {}) {
+                    const { jsPDF } = window.jspdf;
+                    const isSingle = Boolean(opts.isSingle);
+                    const scopeLabel = opts.scopeLabel || 'Todas as Operações';
+                    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+                    const pageWidth = doc.internal.pageSize.getWidth();
+                    const pageHeight = doc.internal.pageSize.getHeight();
+                    const marginX = 14;
+                    const contentWidth = pageWidth - (marginX * 2);
+
+                    const fitTxt = (txt, maxW) => {
+                        const s = String(txt || '').replace(/[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF]|\uFE0F/g, '').trim();
+                        if (doc.getTextWidth(s) <= maxW) return s;
+                        let out = s;
+                        while (out.length > 3 && doc.getTextWidth(out + '...') > maxW) out = out.slice(0, -1);
+                        return out + '...';
+                    };
+
+                    const orderedList = list.slice().sort((a, b) => {
+                        const da = this._getAtaDateIso(a) || '9999-99-99';
+                        const db = this._getAtaDateIso(b) || '9999-99-99';
+                        if (da !== db) return da.localeCompare(db);
+                        const ha = String(a.hora || '99:99');
+                        const hb = String(b.hora || '99:99');
+                        if (ha !== hb) return ha.localeCompare(hb);
+                        return Number(a.timestamp || 0) - Number(b.timestamp || 0);
+                    });
+
+                    const distinctMonths = [...new Set(orderedList.map(a => this.getAtaMonth(a)).filter(m => /^\d{4}-\d{2}$/.test(String(m || ''))))];
+                    const rawMesKey = opts.monthKey && /^\d{4}-\d{2}$/.test(String(opts.monthKey))
+                        ? String(opts.monthKey)
+                        : (distinctMonths.length === 1 ? distinctMonths[0] : (opts.monthKey === 'todos' ? 'todos' : (app.currentMonth || '')));
+                    const mesLabel = rawMesKey === 'todos'
+                        ? 'HISTÓRICO GERAL'
+                        : (app.ui?.formatMonthLabel ? app.ui.formatMonthLabel(rawMesKey) : rawMesKey);
+
+                    const statusMap = {
+                        aprovado: { label: 'APROVADA (+BÔNUS)', bg: [220, 252, 231], txt: [22, 101, 52] },
+                        aprovada: { label: 'APROVADA (+BÔNUS)', bg: [220, 252, 231], txt: [22, 101, 52] },
+                        aprovado_sem_bonus: { label: 'APROVADA (S/ BÔNUS)', bg: [204, 251, 241], txt: [15, 118, 110] },
+                        devolvido: { label: 'DEVOLVIDA', bg: [255, 228, 230], txt: [190, 24, 93] },
+                        reprovado: { label: 'REPROVADA', bg: [255, 228, 230], txt: [190, 24, 93] },
+                        concluido: { label: 'EM ANÁLISE', bg: [254, 243, 199], txt: [180, 83, 9] }
+                    };
+                    const getSt = (st) => statusMap[String(st || 'concluido').toLowerCase()] || statusMap.concluido;
+
+                    // Cabeçalho Executivo Slate 900 + Accent Indigo/Blue
+                    doc.setFillColor(15, 23, 42);
+                    doc.rect(marginX, 10, contentWidth, 21, 'F');
+                    doc.setFillColor(37, 99, 235);
+                    doc.rect(marginX, 31, contentWidth, 1.3, 'F');
+
+                    doc.setTextColor(255, 255, 255);
+                    doc.setFont("helvetica", "bold");
+                    doc.setFontSize(12);
+                    doc.text(fitTxt("SOFTMARKETING  |  RELATÓRIO EXECUTIVO DE ATAS & CALIBRAÇÕES", 155), marginX + 6, 18.5);
+                    doc.setFont("helvetica", "normal");
+                    doc.setFontSize(7.5);
+                    doc.setTextColor(203, 213, 225);
+                    doc.text(fitTxt(isSingle ? "PARECER INDIVIDUAL DE ATA DE REUNIÃO" : "PRESTAÇÃO DE CONTAS, ALINHAMENTOS & PLANOS DE AÇÃO", 155), marginX + 6, 25.8);
+
+                    const rightX = marginX + contentWidth - 6;
+                    doc.setFont("helvetica", "bold");
+                    doc.setFontSize(9.5);
+                    doc.setTextColor(255, 255, 255);
+                    doc.text(fitTxt(`COMPETÊNCIA: ${String(mesLabel || '').toUpperCase()}`, 105), rightX, 18.5, { align: 'right' });
+                    doc.setFont("helvetica", "normal");
+                    doc.setFontSize(7.5);
+                    doc.setTextColor(148, 163, 184);
+                    doc.text(fitTxt(`Escopo: ${scopeLabel}  •  Emissão: ${new Date().toLocaleDateString('pt-BR')}`, 105), rightX, 25.8, { align: 'right' });
+
+                    const aprovCount = orderedList.filter(a => ['aprovado', 'aprovada', 'aprovado_sem_bonus'].includes(String(a.status || '').toLowerCase())).length;
+                    const pctAprov = orderedList.length > 0 ? Math.round((aprovCount / orderedList.length) * 100) : 0;
+                    const totalPlanos = orderedList.reduce((acc, a) => acc + (Array.isArray(a.rawAcoes) ? a.rawAcoes.filter(x => x && String(x.texto || '').trim()).length : 0), 0);
+                    const opsUnicas = [...new Set(orderedList.map(a => String(a.op || '').trim()).filter(Boolean))];
+
+                    let curY = 36;
+                    const kW = (contentWidth - 9) / 4;
+                    const drawKpi = (x, title, val, sub, bg, bdr, tc) => {
+                        doc.setFillColor(...bg);
+                        doc.setDrawColor(...bdr);
+                        doc.setLineWidth(0.25);
+                        doc.roundedRect(x, curY, kW, 16, 1.5, 1.5, 'FD');
+                        doc.setFont("helvetica", "bold");
+                        doc.setFontSize(7);
+                        doc.setTextColor(...tc);
+                        doc.text(title, x + 4, curY + 5);
+                        doc.setFontSize(11);
+                        doc.setTextColor(15, 23, 42);
+                        doc.text(fitTxt(String(val), kW - 8), x + 4, curY + 10.8);
+                        doc.setFont("helvetica", "normal");
+                        doc.setFontSize(6.8);
+                        doc.setTextColor(100, 116, 139);
+                        doc.text(fitTxt(String(sub), kW - 8), x + 4, curY + 14.5);
+                    };
+
+                    drawKpi(marginX, "ATAS REGISTRADAS", `${orderedList.length} ata(s)`, isSingle ? (this.formatAtaData(orderedList[0].data) || '-') : `Filtro: ${scopeLabel}`, [248, 250, 252], [226, 232, 240], [71, 85, 105]);
+                    drawKpi(marginX + kW + 3, "APROVADAS / VALIDADAS", `${aprovCount} (${pctAprov}%)`, "Auditoria e calibração", [240, 253, 244], [187, 247, 208], [22, 101, 52]);
+                    drawKpi(marginX + (kW + 3) * 2, "PLANOS DE AÇÃO", `${totalPlanos} ação(ões)`, "Desdobramentos mapeados", [239, 246, 255], [191, 219, 254], [29, 78, 216]);
+                    drawKpi(marginX + (kW + 3) * 3, "OPERAÇÕES ATENDIDAS", `${opsUnicas.length} operação(ões)`, opsUnicas.slice(0, 3).join(', ') || '-', [245, 243, 255], [221, 214, 254], [109, 40, 217]);
+                    curY += 21;
+
+                    // Calendário Mensal (Seg–Sex) quando o recorte aponta para 1 mês específico
+                    if (!isSingle && opts.includeCalendar !== false && /^\d{4}-\d{2}$/.test(rawMesKey) && app.actions && typeof app.actions._drawActionsCalendarSection === 'function') {
+                        curY = app.actions._drawActionsCalendarSection(doc, orderedList, curY, {
+                            marginX,
+                            contentWidth,
+                            fitTxt,
+                            mesLabel,
+                            monthKey: rawMesKey,
+                            getDateIso: a => this._getAtaDateIso(a),
+                            getOpName: a => String(a.op || 'Sem Op.').trim() || 'Sem Op.',
+                            calendarTitlePrefix: 'CALENDÁRIO DE ATAS & CALIBRAÇÕES (SEG–SEX)',
+                            unitSingular: 'ata',
+                            unitPlural: 'atas'
+                        });
+                    }
+
+                    // Tabela Sintética Cronológica
+                    if (!isSingle && orderedList.length > 0) {
+                        if (curY + 26 > pageHeight - 16) {
+                            doc.addPage();
+                            curY = 14;
+                        }
+                        const rowsSint = orderedList.map((a, idx) => {
+                            const qLbl = [a.qualidade, a.qualidade2].filter(v => v && v !== '-').join(' / ') || '-';
+                            const acoesCnt = Array.isArray(a.rawAcoes) ? a.rawAcoes.filter(x => x && String(x.texto || '').trim()).length : 0;
+                            return [
+                                String(idx + 1),
+                                `${this.formatAtaData(a.data)} ${a.hora || ''}`.trim(),
+                                a.op || '-',
+                                fitTxt(a.tema || '-', 48),
+                                fitTxt(qLbl, 38),
+                                fitTxt(a.sup || '-', 32),
+                                `${acoesCnt} aç.`,
+                                getSt(a.status).label
+                            ];
+                        });
+                        doc.autoTable({
+                            startY: curY,
+                            margin: { top: 14, bottom: 16, left: marginX, right: marginX },
+                            tableWidth: contentWidth,
+                            rowPageBreak: 'avoid',
+                            showHead: 'everyPage',
+                            head: [['#', 'Data / Hora', 'Operação', 'Tema / Foco', 'Qualidade (Líder)', 'Supervisor', 'Plano', 'Status']],
+                            body: rowsSint,
+                            theme: 'striped',
+                            headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5, cellPadding: 2.2 },
+                            bodyStyles: { fontSize: 7, cellPadding: 2, textColor: [30, 41, 59] },
+                            columnStyles: {
+                                0: { cellWidth: 10, halign: 'center' },
+                                1: { cellWidth: 28, halign: 'center' },
+                                2: { cellWidth: 32 },
+                                3: { cellWidth: contentWidth - 190 },
+                                4: { cellWidth: 42 },
+                                5: { cellWidth: 34 },
+                                6: { cellWidth: 16, halign: 'center' },
+                                7: { cellWidth: 28, halign: 'center' }
+                            }
+                        });
+                        curY = doc.lastAutoTable.finalY + 7;
+                    }
+
+                    // Fichas Detalhadas das Atas
+                    orderedList.forEach((ata, idx) => {
+                        const st = getSt(ata.status);
+                        const dtBr = this.formatAtaData(ata.data);
+                        const qStr = [ata.qualidade, ata.qualidade2].filter(v => v && v !== '-').join(' / ') || '-';
+                        const extrasClean = (ata.extras && ata.extras !== 'Nenhum participante extra.') ? fitTxt(ata.extras, contentWidth - 10) : '';
+                        const fortesClean = this._formatAtaTextForPdf(ata.fortes || 'Nada registrado.');
+
+                        let acoesLinesRaw = [];
+                        if (Array.isArray(ata.rawAcoes) && ata.rawAcoes.length > 0) {
+                            ata.rawAcoes.forEach((ac, i) => {
+                                if (!ac || !String(ac.texto || '').trim()) return;
+                                const pBr = ac.prev ? this.formatAtaData(ac.prev) : 'Sem prazo';
+                                acoesLinesRaw.push(`[${i + 1}] ${this._formatAtaTextForPdf(ac.texto)}  |  Resp.: ${ac.resp || '-'}  |  Prev.: ${pBr}`);
+                            });
+                        } else if (ata.acoes && ata.acoes !== 'Nenhuma ação preenchida.') {
+                            acoesLinesRaw.push(this._formatAtaTextForPdf(ata.acoes));
+                        }
+                        if (acoesLinesRaw.length === 0) acoesLinesRaw.push('Nenhuma ação registrada.');
+
+                        doc.setFont("helvetica", "normal");
+                        doc.setFontSize(8);
+                        const fortesLines = doc.splitTextToSize(fortesClean, contentWidth - 12);
+                        const acoesWrapped = [];
+                        acoesLinesRaw.forEach(line => {
+                            doc.splitTextToSize(line, contentWidth - 12).forEach(wl => acoesWrapped.push(wl));
+                        });
+
+                        const headerH = extrasClean ? 22 : 18;
+                        const textLineH = 4.1;
+                        const minIntroH = headerH + Math.min(28, fortesLines.length * textLineH + 10);
+                        if (curY + minIntroH > pageHeight - 16) {
+                            doc.addPage();
+                            curY = 14;
+                        }
+
+                        // Cabeçalho do card da Ata
+                        doc.setFillColor(248, 250, 252);
+                        doc.setDrawColor(203, 213, 225);
+                        doc.setLineWidth(0.28);
+                        doc.roundedRect(marginX, curY, contentWidth, headerH, 2, 2, 'FD');
+                        doc.setFillColor(37, 99, 235);
+                        doc.rect(marginX, curY, 2.2, 9.5, 'F');
+
+                        doc.setFont("helvetica", "bold");
+                        doc.setFontSize(9.2);
+                        doc.setTextColor(15, 23, 42);
+                        doc.text(fitTxt(`${idx + 1}. ${ata.tema || 'Ata de Reunião e Calibração'}`, contentWidth - 52), marginX + 5, curY + 6.2);
+
+                        doc.setFillColor(...st.bg);
+                        doc.roundedRect(marginX + contentWidth - 42, curY + 2, 39, 5.5, 1.5, 1.5, 'F');
+                        doc.setFontSize(6.5);
+                        doc.setTextColor(...st.txt);
+                        doc.text(st.label, marginX + contentWidth - 22.5, curY + 5.7, { align: 'center' });
+
+                        doc.setFont("helvetica", "normal");
+                        doc.setFontSize(7.2);
+                        doc.setTextColor(71, 85, 105);
+                        const metaStr = `Operação: ${ata.op || '-'}   •   Data: ${dtBr} (${ata.hora || '--:--'} - ${ata.horaFim || '--:--'})   •   Qualidade: ${qStr}   •   Supervisor: ${ata.sup || '-'}   •   Autor: ${ata.autor || '-'}`;
+                        doc.text(fitTxt(metaStr, contentWidth - 10), marginX + 5, curY + 14.2);
+                        if (extrasClean) {
+                            doc.setFontSize(6.8);
+                            doc.setTextColor(100, 116, 139);
+                            doc.text(fitTxt(`Participantes adicionais: ${extrasClean}`, contentWidth - 10), marginX + 5, curY + 19.2);
+                        }
+                        curY += headerH + 2.5;
+
+                        const renderSectionBlock = (title, linesArr, accentRgb) => {
+                            if (curY + 12 > pageHeight - 16) {
+                                doc.addPage();
+                                curY = 14;
+                            }
+                            doc.setFont("helvetica", "bold");
+                            doc.setFontSize(7.2);
+                            doc.setTextColor(...accentRgb);
+                            doc.text(title, marginX + 3, curY + 3.5);
+                            curY += 6;
+
+                            doc.setFont("helvetica", "normal");
+                            doc.setFontSize(8);
+                            doc.setTextColor(30, 41, 59);
+                            linesArr.forEach(ln => {
+                                if (curY + textLineH > pageHeight - 14) {
+                                    doc.addPage();
+                                    curY = 14;
+                                }
+                                if (ln !== '') doc.text(ln, marginX + 5, curY);
+                                curY += textLineH;
+                            });
+                            curY += 2;
+                        };
+
+                        renderSectionBlock('1. PONTOS DISCUTIDOS', fortesLines, [30, 64, 175]);
+                        renderSectionBlock('2. PLANO DE AÇÃO & PRÓXIMOS PASSOS', acoesWrapped, [109, 40, 217]);
+
+                        if (ata.comentario) {
+                            const obsLines = doc.splitTextToSize(fitTxt(`Motivo / Parecer ADM: ${ata.comentario}`, 300), contentWidth - 12);
+                            renderSectionBlock('OBSERVAÇÃO DA GESTÃO', obsLines, [190, 24, 93]);
+                        }
+                        curY += 3;
+                    });
+
+                    // Rodapé Executivo
+                    const totalPages = doc.internal.getNumberOfPages();
+                    for (let p = 1; p <= totalPages; p++) {
+                        doc.setPage(p);
+                        doc.setDrawColor(226, 232, 240);
+                        doc.setLineWidth(0.2);
+                        doc.line(marginX, pageHeight - 8, marginX + contentWidth, pageHeight - 8);
+                        doc.setFont("helvetica", "normal");
+                        doc.setFontSize(7);
+                        doc.setTextColor(148, 163, 184);
+                        doc.text(`Softmarketing Soluções em Comunicação  •  Relatório Executivo de Atas (${scopeLabel})  •  Emitido em ${new Date().toLocaleString('pt-BR')}`, marginX, pageHeight - 4.5);
+                        doc.text(`Página ${p} de ${totalPages}`, marginX + contentWidth, pageHeight - 4.5, { align: 'right' });
+                    }
+
+                    return doc;
+                },
+
+                exportAtasPDF(singleAtaId = null) {
+                    if (!window.jspdf || !window.jspdf.jsPDF) {
+                        return app.ui.showAlert("Aviso", "Aguarde o carregamento do gerador de PDF...", "error");
+                    }
+                    const { list, isSingle, scopeLabel, mesKey } = this._getAtasForExport(singleAtaId);
+                    if (!list || list.length === 0) {
+                        return app.ui.showAlert("Sem Atas", "Não há atas encontradas neste filtro para gerar o PDF.", "info");
+                    }
+                    const doc = this._buildAtasPDFDoc(list, { isSingle, scopeLabel, monthKey: mesKey });
+                    const safeOp = String(isSingle ? (list[0].op || 'Ata') : (mesKey || 'geral')).replace(/[^a-zA-Z0-9_-]/g, '_');
+                    const filename = isSingle ? `Ata_Executiva_${safeOp}_${singleAtaId}.pdf` : `Relatorio_Atas_${safeOp}.pdf`;
+                    doc.save(filename);
+                    app.ui.showAlert("PDF de Atas Gerado!", `O relatório "${filename}" foi baixado com sucesso.`, "success");
+                },
+
+                async exportAtasZipByOperation() {
+                    if (!window.jspdf || !window.jspdf.jsPDF) {
+                        return app.ui.showAlert("Aviso", "Aguarde o carregamento do gerador de PDF...", "error");
+                    }
+                    const { list, mesKey } = this._getAtasForExport(null);
+                    if (!list || list.length === 0) {
+                        return app.ui.showAlert("Sem Atas", "Não há atas neste filtro para gerar o ZIP.", "info");
+                    }
+
+                    const groupsMap = new Map();
+                    list.forEach(ata => {
+                        const rawOp = String(ata.op || 'Sem Operação').trim() || 'Sem Operação';
+                        const normKey = rawOp.toUpperCase();
+                        if (!groupsMap.has(normKey)) groupsMap.set(normKey, { label: rawOp, items: [] });
+                        groupsMap.get(normKey).items.push(ata);
+                    });
+
+                    const groups = Array.from(groupsMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+                    const mesSlug = String(mesKey || app.currentMonth || 'geral').replace(/[^a-zA-Z0-9_-]/g, '_');
+                    const usedNames = new Set();
+                    const pdfFiles = [];
+
+                    groups.forEach(grp => {
+                        const doc = this._buildAtasPDFDoc(grp.items, { isSingle: false, scopeLabel: grp.label, monthKey: mesKey });
+                        const bytes = new Uint8Array(doc.output('arraybuffer'));
+                        let baseName = String(grp.label || 'Operacao')
+                            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                            .replace(/[^a-zA-Z0-9_-]+/g, '_')
+                            .replace(/^_+|_+$/g, '') || 'Operacao';
+                        let fileName = `Relatorio_Atas_${baseName}_${mesSlug}.pdf`;
+                        let suffix = 2;
+                        while (usedNames.has(fileName.toLowerCase())) {
+                            fileName = `Relatorio_Atas_${baseName}_${suffix++}_${mesSlug}.pdf`;
+                        }
+                        usedNames.add(fileName.toLowerCase());
+                        pdfFiles.push({ name: fileName, bytes });
+                    });
+
+                    try {
+                        const buildZip = app.actions && typeof app.actions._buildZipBlob === 'function'
+                            ? app.actions._buildZipBlob(pdfFiles)
+                            : Promise.reject(new Error('Gerador ZIP indisponível.'));
+                        const zipBlob = await buildZip;
+                        const zipFilename = `Relatorio_Atas_Por_Operacao_${mesSlug}.zip`;
+                        const url = URL.createObjectURL(zipBlob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = zipFilename;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 2500);
+                        app.ui.showAlert("ZIP de Atas Gerado!", `Arquivo "${zipFilename}" baixado com ${pdfFiles.length} PDF(s) (1 por operação).`, "success");
+                    } catch (err) {
+                        console.error('Erro ao gerar ZIP das atas:', err);
+                        app.ui.showAlert("Erro ao Gerar ZIP", "Não foi possível compactar os PDFs por operação.", "error");
+                    }
+                },
+
+                exportAtasEmail(singleAtaId = null) {
+                    const { list, isSingle, scopeLabel, mesKey } = this._getAtasForExport(singleAtaId);
+                    if (!list || list.length === 0) {
+                        return app.ui.showAlert("Sem Atas", "Não há atas encontradas neste filtro para gerar o texto de e-mail.", "info");
+                    }
+                    const mesLabel = mesKey === 'todos'
+                        ? 'Histórico Completo'
+                        : (app.ui?.formatMonthLabel ? app.ui.formatMonthLabel(mesKey) : mesKey);
+                    const aprovCount = list.filter(a => ['aprovado', 'aprovada', 'aprovado_sem_bonus'].includes(String(a.status || '').toLowerCase())).length;
+                    const opsUnicas = [...new Set(list.map(a => String(a.op || '').trim()).filter(Boolean))];
+
+                    let texto = `Assunto: Relatório de Atas e Calibrações — ${isSingle ? (list[0].tema || list[0].op || 'Ata') : mesLabel}\n\n`;
+                    texto += `Prezados,\n`;
+                    texto += isSingle
+                        ? `Segue o registro executivo da ata de reunião referente à operação ${list[0].op || '-'}:\n\n`
+                        : `Segue o consolidado das atas registradas referentes a ${mesLabel} (${scopeLabel}):\n\n`;
+
+                    if (!isSingle) {
+                        texto += `RESUMO EXECUTIVO\n`;
+                        texto += `• Total de atas: ${list.length} (${aprovCount} aprovada${aprovCount === 1 ? '' : 's'})\n`;
+                        if (opsUnicas.length > 0) texto += `• Operações envolvidas: ${opsUnicas.join(', ')}\n\n`;
+                    }
+
+                    list.forEach((ata, idx) => {
+                        const dtBr = this.formatAtaData(ata.data);
+                        const qStr = [ata.qualidade, ata.qualidade2].filter(v => v && v !== '-').join(' / ') || '-';
+                        const prefixo = isSingle ? '' : `${idx + 1}. `;
+                        texto += `${prefixo}${ata.tema || 'Ata de Reunião'} (${ata.op || '-'})\n`;
+                        texto += `• Data/Hora: ${dtBr} (${ata.hora || '--:--'} às ${ata.horaFim || '--:--'})\n`;
+                        texto += `• Qualidade: ${qStr} | Supervisor: ${ata.sup || '-'}\n`;
+                        if (ata.extras && ata.extras !== 'Nenhum participante extra.') texto += `• Participantes: ${ata.extras}\n`;
+                        texto += `• Pontos Discutidos:\n${this._formatAtaTextForPdf(ata.fortes || '-')}\n`;
+                        if (Array.isArray(ata.rawAcoes) && ata.rawAcoes.some(x => x && String(x.texto || '').trim())) {
+                            texto += `• Plano de Ação:\n`;
+                            ata.rawAcoes.forEach((ac, i) => {
+                                if (!ac || !String(ac.texto || '').trim()) return;
+                                const pBr = ac.prev ? this.formatAtaData(ac.prev) : 'Sem prazo';
+                                texto += `  [${i + 1}] ${this._formatAtaTextForPdf(ac.texto)} (Resp.: ${ac.resp || '-'} | Prev.: ${pBr})\n`;
+                            });
+                        }
+                        texto += `\n`;
+                    });
+                    texto += `Atenciosamente,\n${app.currentUser?.nome || 'Equipe de Qualidade & Treinamento'}`;
+
+                    const modal = document.getElementById('email-pronto-modal');
+                    const previewEl = document.getElementById('email-pronto-preview');
+                    const textarea = document.getElementById('email-pronto-textarea');
+                    const escHtml = (app.utils && typeof app.utils.escapeHtml === 'function')
+                        ? app.utils.escapeHtml
+                        : (v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+                    const htmlFormatted = `<div style="font-family: Arial, sans-serif; font-size: 13px; line-height: 1.6;">${escHtml(texto).replace(/\n/g, '<br>')}</div>`;
+                    if (textarea) textarea.value = texto;
+                    if (previewEl) previewEl.innerHTML = htmlFormatted;
+                    if (modal) modal.classList.remove('hidden');
+
+                    const copyFn = (app.diarioBordo && typeof app.diarioBordo._copyRichAndPlain === 'function')
+                        ? app.diarioBordo._copyRichAndPlain(htmlFormatted, texto, previewEl, textarea)
+                        : (navigator.clipboard ? navigator.clipboard.writeText(texto).catch(() => {}) : Promise.resolve());
+                    Promise.resolve(copyFn).then(() => {
+                        app.ui.showAlert("Texto de E-mail Copiado!", "O resumo das atas foi copiado para a área de transferência (Ctrl+V).", "success");
+                    });
+                },
+
                 gerarPDF() {
                     const valid = this.saveAtaToDB(true);
                     if(!valid) return app.ui.showAlert("Campos Obrigatórios", "Para salvar e gerar o PDF, preencha Data, Hora, Operação, Tema e Qualidade.", "error");
 
                     let pdfOk = false;
-                    if (window.jspdf && window.jspdf.jsPDF) {
+                    if (window.jspdf && window.jspdf.jsPDF && this._lastSavedAta) {
                         try {
-                            const doc = new window.jspdf.jsPDF();
-                            const d = document.getElementById('ata-data').value || '';
-                            const h = document.getElementById('ata-hora').value || '';
-                            const hf = document.getElementById('ata-hora-fim').value || '';
-                            const t = document.getElementById('ata-tema').value || 'Tema Não Definido';
-                            const o = document.getElementById('ata-op').value || 'Operação Não Definida';
-                            const q = document.getElementById('ata-qualidade').value || 'Não Definido';
-                            const q2 = document.getElementById('ata-qualidade2').value || '-';
-                            const sup = document.getElementById('ata-sup1').value || '-';
-                            const extras = this.getPartsData(); 
-                            const fortesEl = document.getElementById('ata-fortes-rich') || document.getElementById('ata-fortes');
-                            const fortesRaw = fortesEl ? (fortesEl.innerHTML || fortesEl.value || 'Nada registrado.') : 'Nada registrado.';
-                            const fortes = fortesRaw
-                                .replace(/<br\s*[\/]?>/gi, '\n')
-                                .replace(/<\/p>/gi, '\n')
-                                .replace(/<\/div>/gi, '\n')
-                                .replace(/<li>/gi, '• ')
-                                .replace(/<[^>]+>/g, '')
-                                .trim() || 'Nada registrado.';
-                            const acoes = this.getAcoesData();
-
-                            doc.setFontSize(15); doc.setTextColor(51, 65, 85); doc.setFont("helvetica", "bold");
-                            doc.text("Ata de Reunião e Calibração", 105, 16, { align: "center" });
-                            
-                            const baseStyles = { fontSize: 9, cellPadding: 2.5, textColor: [71, 85, 105], lineColor: [226, 232, 240], lineWidth: 0.1 };
-                            const baseHeadStyles = { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontSize: 9.5, fontStyle: 'bold' };
-
-                            doc.autoTable({
-                                startY: 24,
-                                head: [['Informações Gerais']],
-                                body: [
-                                    [`Data: ${d ? d.split('-').reverse().join('/') : ''}   |   Horário: ${h} às ${hf}`],
-                                    [`Tema / Foco: ${t}`],
-                                    [`Operação: ${o}`]
-                                ],
-                                theme: 'grid', headStyles: { ...baseHeadStyles, halign: 'center' }, styles: baseStyles
+                            const doc = this._buildAtasPDFDoc([this._lastSavedAta], {
+                                isSingle: true,
+                                scopeLabel: this._lastSavedAta.op || 'Ata Individual',
+                                monthKey: this.getAtaMonth(this._lastSavedAta) || app.currentMonth
                             });
-
-                            doc.autoTable({
-                                startY: doc.lastAutoTable.finalY + 4,
-                                head: [['Participantes da Reunião']],
-                                body: [
-                                    [`Líderes de Qualidade: ${q} ${q2 !== '-' ? ' / ' + q2 : ''}`],
-                                    [`Supervisor Operacional: ${sup}`],
-                                    [`Outros Participantes: ${extras}`]
-                                ],
-                                theme: 'grid', headStyles: { ...baseHeadStyles, halign: 'center' }, styles: baseStyles
-                            });
-
-                            doc.autoTable({
-                                startY: doc.lastAutoTable.finalY + 4,
-                                head: [['1. Pontos Discutidos']],
-                                body: [[fortes]],
-                                theme: 'grid', headStyles: baseHeadStyles, styles: { ...baseStyles, cellPadding: 3.5 }
-                            });
-
-                            doc.autoTable({
-                                startY: doc.lastAutoTable.finalY + 4,
-                                head: [['2. Ações Definidas (Cronograma)']],
-                                body: [[acoes]],
-                                theme: 'grid', headStyles: baseHeadStyles, styles: { ...baseStyles, cellPadding: 3.5 }
-                            });
-
-                            doc.save(`Ata_${Date.now()}.pdf`);
+                            const safeOp = String(this._lastSavedAta.op || 'Ata').replace(/[^a-zA-Z0-9_-]/g, '_');
+                            doc.save(`Ata_Executiva_${safeOp}_${this._lastSavedAta.id}.pdf`);
                             pdfOk = true;
                         } catch (pdfErr) {
                             console.warn("Aviso na geração do PDF (Ata salva normalmente):", pdfErr);
@@ -7103,54 +7556,7 @@ storage: {
                     }).catch(() => {});
                 },
                 gerarPDFById(id) {
-                    if (!window.jspdf || !window.jspdf.jsPDF) return app.ui.showAlert("Aviso", "Aguarde, gerador PDF carregando...", "error");
-                    const ata = app.atasList[id];
-                    if(!ata) return;
-                    
-                    const doc = new window.jspdf.jsPDF();
-                    doc.setFontSize(15); doc.setTextColor(51, 65, 85); doc.setFont("helvetica", "bold");
-                    doc.text("Ata de Reunião e Calibração", 105, 16, { align: "center" });
-                    
-                    const baseStyles = { fontSize: 9, cellPadding: 2.5, textColor: [71, 85, 105], lineColor: [226, 232, 240], lineWidth: 0.1 };
-                    const baseHeadStyles = { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontSize: 9.5, fontStyle: 'bold' };
-
-                    doc.autoTable({
-                        startY: 24,
-                        head: [['Informações Gerais']],
-                        body: [
-                            [`Data: ${ata.data ? ata.data.split('-').reverse().join('/') : ''}   |   Horário: ${ata.hora} às ${ata.horaFim || '--:--'}`],
-                            [`Tema / Foco: ${ata.tema}`],
-                            [`Operação: ${ata.op}`]
-                        ],
-                        theme: 'grid', headStyles: { ...baseHeadStyles, halign: 'center' }, styles: baseStyles
-                    });
-
-                    doc.autoTable({
-                        startY: doc.lastAutoTable.finalY + 4,
-                        head: [['Participantes da Reunião']],
-                        body: [
-                            [`Líderes de Qualidade: ${ata.qualidade} ${ata.qualidade2 ? ' / ' + ata.qualidade2 : ''}`],
-                            [`Supervisor Operacional: ${ata.sup || '-'}`],
-                            [`Outros Participantes: ${ata.extras || 'Nenhum'}`]
-                        ],
-                        theme: 'grid', headStyles: { ...baseHeadStyles, halign: 'center' }, styles: baseStyles
-                    });
-
-                    doc.autoTable({
-                        startY: doc.lastAutoTable.finalY + 4,
-                        head: [['1. Pontos Discutidos']],
-                        body: [[ata.fortes || 'Nada registrado.']],
-                        theme: 'grid', headStyles: baseHeadStyles, styles: { ...baseStyles, cellPadding: 3.5 }
-                    });
-
-                    doc.autoTable({
-                        startY: doc.lastAutoTable.finalY + 4,
-                        head: [['2. Ações Definidas (Cronograma)']],
-                        body: [[ata.acoes || 'Nenhuma ação.']],
-                        theme: 'grid', headStyles: baseHeadStyles, styles: { ...baseStyles, cellPadding: 3.5 }
-                    });
-                    
-                    doc.save(`Ata_${id}.pdf`);
+                    return this.exportAtasPDF(id);
                 },
                 gerarWordById(id) {
                     const ata = app.atasList[id];
@@ -19100,15 +19506,15 @@ storage: {
                 menusUser: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
                     { group: 'Resultados', icon: 'fa-bullseye', items: [{id:'meu_painel', label:'Painel Financeiro'}, {id:'ranking_monitorias', label:'Minhas Monitorias'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'pesquisa_treinamento', label:'Pesquisa CSAT'}] },
-                    { group: 'Rotina & Qualidade', icon: 'fa-headset', items: [{id:'calendario', label:'Meu Calendário'}, {id:'ata_reuniao', label:'Atas de Reunião'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'laudos_estudos', label:'Meus Laudos'}, {id:'implantacao_ia', label:'Implantação IA (Gantt)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
+                    { group: 'Rotina & Qualidade', icon: 'fa-headset', items: [{id:'calendario', label:'Meu Calendário'}, {id:'ata_reuniao', label:'Atas de Reunião'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'laudos_atendimento', label:'Laudos de Atendimento'}, {id:'implantacao_ia', label:'Implantação IA (Gantt)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Formulários', icon: 'fa-pen-to-square', items: [{id:'registrar_acao', label:'Nova Ação Presencial'}, {id:'perfil', label:'Meu Perfil'}] },
                     { group: 'Apoio', icon: 'fa-toolbox', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'impressoes', label:'Centro de Impressão'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Dimens. de OP'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
                 ],
                 menusAdmin: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
-                    { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'dashboard_adm', label:'Visão Executiva'}, {id:'analitico_visao_geral', label:'Visão Geral (Setores)'}, {id:'hierarquia', label:'Equipe, Hierarquia & Span'}, {id:'span_operacoes', label:'Span & Cobertura'}, {id:'implantacao_ia', label:'Implantação IA (Harmony)'}, {id:'meu_painel', label:'Visão Individual'}, {id:'dashboard_estudos', label:'Dash. de Laudos'}] },
+                    { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'dashboard_adm', label:'Visão Executiva'}, {id:'analitico_visao_geral', label:'Visão Geral (Setores)'}, {id:'hierarquia', label:'Equipe, Hierarquia & Span'}, {id:'span_operacoes', label:'Span & Cobertura'}, {id:'implantacao_ia', label:'Implantação IA (Harmony)'}, {id:'meu_painel', label:'Visão Individual'}] },
                     { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
-                    { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
+                    { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'gestao_laudos', label:'Gestão de Laudos'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Guias', icon: 'fa-book-open', items: [{id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Calc. Produtividade'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
                 ],
 
@@ -19118,7 +19524,7 @@ storage: {
                     const todasAbas = this.getAllSystemTabs();
                     const defaultUserIds = todasAbas.filter(t => t.isDefault).map(t => t.id);
                     const allIds = todasAbas.map(t => t.id);
-                    const treinoDefaults = ['home', 'produtividade_gtd', 'qualidade_treinamento', 'diario_bordo', 'analise_csv_dinamico', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'implantacao_ia', 'dashboard_estudos', 'calendario', 'gestao_atas', 'ata_reuniao', 'laudos_estudos', 'validar_acoes', 'registrar_acao', 'controle_estoque', 'gestao_impressoes', 'impressoes', 'caca_palavras', 'palavras_cruzadas', 'perfil', 'regras', 'treinamentos', 'legal'];
+                    const treinoDefaults = ['home', 'produtividade_gtd', 'qualidade_treinamento', 'diario_bordo', 'analise_csv_dinamico', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'implantacao_ia', 'calendario', 'gestao_atas', 'ata_reuniao', 'validar_acoes', 'registrar_acao', 'controle_estoque', 'gestao_impressoes', 'impressoes', 'caca_palavras', 'palavras_cruzadas', 'perfil', 'regras', 'treinamentos', 'legal'];
 
                     const defaults = {
                         'Operador': ['home', 'meu_painel', 'ranking_monitorias', 'impressoes', 'treinamentos', 'perfil', 'regras', 'legal', 'pesquisa_treinamento'],
@@ -19127,7 +19533,7 @@ storage: {
                         'Jovem Aprendiz': [...new Set([...defaultUserIds, ...treinoDefaults, 'hierarquia', 'gestao_equipe', 'span_operacoes', 'implantacao_ia', 'cadastros', 'import_monitorias', 'apresentacao_dental_uni'])],
                         'R&S': ['faltas_integracao'],
                         'Dev': allIds,
-                        'Gestor': [...new Set([...defaultUserIds, 'home', 'produtividade_gtd', 'qualidade_treinamento', 'diario_bordo', 'faltas_integracao', 'pdca_teste', 'chamados_glpi', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'implantacao_ia', 'dashboard_estudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'gestao_atas', 'caca_palavras', 'palavras_cruzadas', 'apresentacao_dental_uni'])],
+                        'Gestor': [...new Set([...defaultUserIds, 'home', 'produtividade_gtd', 'qualidade_treinamento', 'diario_bordo', 'faltas_integracao', 'pdca_teste', 'chamados_glpi', 'gestao_laudos', 'laudos_atendimento', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'implantacao_ia', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'gestao_atas', 'caca_palavras', 'palavras_cruzadas', 'apresentacao_dental_uni'])],
                         'Gerente': allIds.filter(id => id !== 'harmony')
                     };
 
@@ -19140,9 +19546,10 @@ storage: {
                         let base = Array.isArray(app.config.presetsGruposAcesso[g]) && app.config.presetsGruposAcesso[g].length > 0
                             ? [...app.config.presetsGruposAcesso[g]]
                             : [...(defaults[g] || defaultUserIds)];
-                        // Migração automática: substitui a extinta aba 'operacoes' e unifica 'gestao_equipe' com 'hierarquia'
-                        base = base.filter(id => id !== 'operacoes' && id !== 'dashboard_firebase_dev' && id !== 'minhas_atas');
+                        // Migração automática: substitui extintas e unifica 'gestao_equipe' com 'hierarquia'
+                        base = base.filter(id => id !== 'operacoes' && id !== 'dashboard_firebase_dev' && id !== 'minhas_atas' && id !== 'laudos_estudos' && id !== 'dashboard_estudos');
                         if (g !== 'R&S' && !base.includes('home')) base.unshift('home');
+                        if (['Qualidade', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('laudos_atendimento')) base.push('laudos_atendimento');
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('produtividade_gtd')) base.push('produtividade_gtd');
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('qualidade_treinamento')) base.push('qualidade_treinamento');
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('diario_bordo')) base.push('diario_bordo');
@@ -19168,15 +19575,16 @@ storage: {
                             if (!base.includes('mint_zen_teste')) base.push('mint_zen_teste');
                         }
                         if (g === 'R&S') {
-                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores');
+                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'gestao_laudos' && id !== 'laudos_atendimento');
                             if (!base.includes('faltas_integracao')) base.push('faltas_integracao');
                         } else if (!['Gestor', 'Gerente', 'Dev'].includes(g)) {
-                            base = base.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores');
+                            base = base.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'gestao_laudos');
                         } else {
                             base = base.filter(id => id !== 'demandas_gestores');
                             if (!base.includes('faltas_integracao')) base.push('faltas_integracao');
                             if (!base.includes('pdca_teste')) base.push('pdca_teste');
                             if (!base.includes('chamados_glpi')) base.push('chamados_glpi');
+                            if (!base.includes('gestao_laudos')) base.push('gestao_laudos');
                             if (!base.includes('pesquisas_anatel')) base.push('pesquisas_anatel');
                         }
                         result[g] = [...new Set(base)];
@@ -19195,7 +19603,7 @@ storage: {
                     const tipo = user.tipoAcesso || 'Qualidade';
                     const presetTabs = presets[tipo] || presets['Qualidade'] || [];
                     let savedTabs = (Array.isArray(user.abasLiberadas) && user.abasLiberadas.length > 0)
-                        ? [...user.abasLiberadas].filter(id => id !== 'operacoes' && id !== 'dashboard_firebase_dev')
+                        ? [...user.abasLiberadas].filter(id => id !== 'operacoes' && id !== 'dashboard_firebase_dev' && id !== 'laudos_estudos' && id !== 'dashboard_estudos')
                         : [...presetTabs];
                     if (tipo !== 'R&S' && !savedTabs.includes('home')) savedTabs.unshift('home');
                     // Operador vinculado a turma tem acesso garantido à aba de pesquisa CSAT
@@ -19246,6 +19654,7 @@ storage: {
                         if (!savedTabs.includes('ata_reuniao')) savedTabs.push('ata_reuniao');
                     }
                     if (!app.isAdmin && (tipo === 'Qualidade' || tipo === 'Jovem Aprendiz') && !savedTabs.includes('ata_reuniao')) savedTabs.push('ata_reuniao');
+                    if (!app.isAdmin && (tipo === 'Qualidade' || tipo === 'Jovem Aprendiz') && !savedTabs.includes('laudos_atendimento')) savedTabs.push('laudos_atendimento');
 
                     // Se o usuário teve suas abas sobrescritas apenas com 'implantacao_ia', restaura os presets do perfil
                     if (savedTabs.length <= 2 && savedTabs.includes('implantacao_ia')) {
@@ -19256,7 +19665,7 @@ storage: {
                     }
 
                     if (['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo)) {
-                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'dashboard_estudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         if (tipo !== 'Dev') {
                             savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
                         } else {
@@ -19265,11 +19674,13 @@ storage: {
                         }
                         savedTabs = savedTabs.filter(id => id !== 'demandas_gestores');
                         if (!['Gestor', 'Gerente', 'Dev'].includes(tipo)) {
-                            savedTabs = savedTabs.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'chamados_glpi');
+                            savedTabs = savedTabs.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos');
                         } else {
                             if (!savedTabs.includes('faltas_integracao')) savedTabs.push('faltas_integracao');
                             if (!savedTabs.includes('pdca_teste')) savedTabs.push('pdca_teste');
                             if (!savedTabs.includes('chamados_glpi')) savedTabs.push('chamados_glpi');
+                            if (!savedTabs.includes('gestao_laudos')) savedTabs.push('gestao_laudos');
+                            if (!savedTabs.includes('laudos_atendimento')) savedTabs.push('laudos_atendimento');
                             if (!savedTabs.includes('dashboard_adm')) savedTabs.push('dashboard_adm');
                             if (!savedTabs.includes('cadastros')) savedTabs.push('cadastros');
                             if (!savedTabs.includes('calendario')) savedTabs.push('calendario');
@@ -19279,18 +19690,18 @@ storage: {
                             const merged = [...new Set([...savedTabs, ...presetTabs])].filter(id => id !== 'demandas_gestores');
                             if (tipo === 'Dev') return merged;
                             if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
-                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'mint_zen_teste');
+                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'mint_zen_teste');
                         }
                         if (['Gestor', 'Gerente', 'Dev', 'Jovem Aprendiz'].includes(tipo) && !savedTabs.includes('hierarquia')) savedTabs.push('hierarquia');
                         return [...new Set(savedTabs)];
                     }
                     if (tipo === 'R&S') {
-                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'mint_zen_teste');
+                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'laudos_atendimento' && id !== 'demandas_gestores' && id !== 'mint_zen_teste');
                         if (!savedTabs.includes('faltas_integracao')) savedTabs.push('faltas_integracao');
                         return [...new Set(savedTabs)];
                     }
-                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao');
-                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao'))];
+                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao');
+                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao'))];
                 },
 
                 alterarGrupoAcessoRapido(matricula, novoGrupo) {
@@ -22681,7 +23092,7 @@ storage: {
                         const userAbas = this.getEffectiveUserTabs(app.currentUser);
                         const tipo = app.currentUser.tipoAcesso || 'Qualidade';
                         const isPerfilGestao = ['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo);
-                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'dashboard_estudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         const hasAdminTabs = isPerfilGestao || userAbas.some(id => adminOnlyIds.includes(id));
 
                         if (hasAdminTabs) {
@@ -23062,8 +23473,20 @@ storage: {
                                 }
                             }
                             else if(tabId === 'calibragem_audio') this.renderView_CalibragemAudio(viewDiv);
-                            else if(tabId === 'laudos_estudos') this.renderView_LaudosEstudos(viewDiv);
-                            else if(tabId === 'dashboard_estudos') this.renderView_DashboardEstudos(viewDiv);
+                            else if(tabId === 'laudos_atendimento') {
+                                if (app.laudosAtendimento) {
+                                    app.laudosAtendimento.renderViewEmitir(viewDiv);
+                                    if (typeof app.laudosAtendimento.ensureLoaded === 'function') app.laudosAtendimento.ensureLoaded(false);
+                                }
+                            }
+                            else if(tabId === 'gestao_laudos') {
+                                if (!app.hasAdminAccess('gestao_laudos')) {
+                                    viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito a Gestores, Gerência e Dev</h3><p class="text-xs text-slate-500 mt-1">A gestão de laudos de atendimento é exclusiva para liderança e desenvolvimento.</p></div>';
+                                } else if (app.laudosAtendimento) {
+                                    app.laudosAtendimento.renderViewGestao(viewDiv);
+                                    if (typeof app.laudosAtendimento.ensureLoaded === 'function') app.laudosAtendimento.ensureLoaded(false);
+                                }
+                            }
                             else if(tabId === 'pesquisas_anatel') this.renderView_PesquisasAnatel(viewDiv);
                             else if(tabId === 'analise_csv_dinamico') {
                                 this.renderView_AnaliseCSVDinamico(viewDiv);
@@ -27294,7 +27717,7 @@ storage: {
                         { id: 'harmonyDeploy', path: 'sistema_bonificacao/harmonyDeploy', desc: 'Implantação de Inteligência Artificial nas operações', data: app.harmonyDeployList },
                         { id: 'harmonyChecklist', path: 'sistema_bonificacao/harmonyChecklist', desc: 'Controle de perguntas Soft, Datalakes, prompts e versões Harmony', data: app.harmonyChecklistList },
                         { id: 'csatNpsProvas', path: 'sistema_bonificacao/csatNpsProvas', desc: 'Tentativas de prova, notas e certificações oficiais CSAT & NPS', data: app.csatNpsProvas },
-                        { id: 'laudos', path: 'sistema_bonificacao/laudos', desc: 'Laudos técnicos e estudos especializados de Qualidade', data: app.laudosList },
+                        { id: 'laudos_atendimento', path: 'sistema_bonificacao/laudos_atendimento', desc: 'Laudos de Atendimento emitidos pela Monitoria de Qualidade', data: (app.laudosAtendimento && app.laudosAtendimento.items) || {} },
                         { id: 'apresentacoes', path: 'sistema_bonificacao/apresentacoes', desc: 'Apresentações executivas salvas na nuvem', data: app.apresentacoesList },
                         { id: 'visaoGeralData', path: 'sistema_bonificacao/visaoGeralData', desc: 'Dados consolidados da Visão Geral Setorial (RH vs Qualidade)', data: app.visaoGeralData }
                     ];
@@ -27524,7 +27947,7 @@ storage: {
                         'impressoesStats': app.impressoesStats,
                         'harmonyDeploy': app.harmonyDeployList,
                         'csatNpsProvas': app.csatNpsProvas,
-                        'laudos': app.laudosList,
+                        'laudos_atendimento': (app.laudosAtendimento && app.laudosAtendimento.items) || {},
                         'apresentacoes': app.apresentacoesList,
                         'visaoGeralData': app.visaoGeralData
                     };
@@ -33681,11 +34104,22 @@ storage: {
                         <div class="mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                             <div>
                                 <h2 class="text-2xl font-extrabold text-slate-800 dark:text-white tracking-tight">Gestão Global de Atas</h2>
-                                <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">Acompanhe todas as atas da operação, solicite correções e gere relatórios.</p>
+                                <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">Acompanhe todas as atas da operação, solicite correções e gere relatórios executivos.</p>
                             </div>
-                            <button type="button" onclick="app.ata.exportAtasXLSX()" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 px-5 rounded-xl shadow-md flex items-center gap-2 text-sm whitespace-nowrap">
-                                <i class="fa-solid fa-file-excel"></i> Baixar XLSX
-                            </button>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" onclick="app.ata.exportAtasEmail()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-md transition-all flex items-center gap-2 text-sm whitespace-nowrap cursor-pointer" title="Gerar texto pronto e estruturado para e-mail">
+                                    <i class="fa-solid fa-envelope-open-text"></i> Texto p/ E-mail
+                                </button>
+                                <button type="button" onclick="app.ata.exportAtasPDF()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-md transition-all flex items-center gap-2 text-sm whitespace-nowrap cursor-pointer" title="Gerar relatório executivo de atas em PDF">
+                                    <i class="fa-solid fa-file-pdf"></i> PDF Executivo
+                                </button>
+                                <button type="button" onclick="app.ata.exportAtasZipByOperation()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-md transition-all flex items-center gap-2 text-sm whitespace-nowrap cursor-pointer" title="Baixar arquivo ZIP com um PDF executivo separado para cada operação">
+                                    <i class="fa-solid fa-file-zipper"></i> PDFs por Operação (ZIP)
+                                </button>
+                                <button type="button" onclick="app.ata.exportAtasXLSX()" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-md transition-all flex items-center gap-2 text-sm whitespace-nowrap cursor-pointer" title="Baixar planilha completa em Excel">
+                                    <i class="fa-solid fa-file-excel"></i> Relatório XLSX
+                                </button>
+                            </div>
                         </div>
                         
                         ${(atasOutrosMeses.length > 0 && mesFiltro === app.currentMonth) ? `
@@ -33820,8 +34254,8 @@ storage: {
                                     
                                     ${commentHtml}
 
-                                    <div class="grid grid-cols-2 gap-2 mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
-                                        <div class="col-span-2 flex flex-wrap gap-2">
+                                    <div class="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+                                        <div class="col-span-3 flex flex-wrap gap-2">
                                             <button type="button" onclick="app.ata.viewAtaLegal('${ata.id}')" class="flex-1 min-w-[120px] bg-indigo-50 text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-900/20 dark:text-indigo-400 font-bold py-2.5 rounded-xl text-xs transition-colors shadow-sm"><i class="fa-solid fa-eye"></i> Visualizar Ata</button>
                                             
                                             ${!isDevolvido ? `<button type="button" onclick="app.ata.promptDevolverAta('${ata.id}')" class="flex-1 min-w-[120px] bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-900/20 dark:text-red-400 font-bold py-2.5 rounded-xl text-xs transition-colors shadow-sm"><i class="fa-solid fa-ban"></i> Reprovar / Devolver</button>` : ''}
@@ -33832,8 +34266,9 @@ storage: {
                                             
                                             ${isAprovadoBonus ? `<button type="button" onclick="app.ata.promptRemoverBonus('${ata.id}')" class="flex-1 min-w-[120px] bg-amber-50 text-amber-600 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-400 font-bold py-2.5 rounded-xl text-xs transition-colors shadow-sm" title="Revogar bônus de calibração mantendo a ata aprovada sem bônus"><i class="fa-solid fa-eraser"></i> Tirar Bônus</button>` : ''}
                                         </div>
-                                        <button type="button" onclick="app.ata.gerarPDFById('${ata.id}')" class="col-span-1 bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 font-bold py-2.5 rounded-xl text-xs transition-colors shadow-sm"><i class="fa-solid fa-file-pdf"></i> Baixar PDF</button>
-                                        <button type="button" onclick="app.ata.gerarWordById('${ata.id}')" class="col-span-1 bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 font-bold py-2.5 rounded-xl text-xs transition-colors shadow-sm"><i class="fa-solid fa-file-word"></i> Baixar DOC</button>
+                                        <button type="button" onclick="app.ata.exportAtasEmail('${ata.id}')" class="col-span-1 bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950/30 dark:text-blue-400 font-bold py-2.5 rounded-xl text-xs transition-colors shadow-sm cursor-pointer"><i class="fa-solid fa-envelope-open-text"></i> E-mail</button>
+                                        <button type="button" onclick="app.ata.gerarPDFById('${ata.id}')" class="col-span-1 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950/30 dark:text-rose-400 font-bold py-2.5 rounded-xl text-xs transition-colors shadow-sm cursor-pointer"><i class="fa-solid fa-file-pdf"></i> PDF Executivo</button>
+                                        <button type="button" onclick="app.ata.gerarWordById('${ata.id}')" class="col-span-1 bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 font-bold py-2.5 rounded-xl text-xs transition-colors shadow-sm cursor-pointer"><i class="fa-solid fa-file-word"></i> Baixar DOC</button>
                                     </div>
                                 </div>
                             `;
@@ -35045,91 +35480,107 @@ storage: {
                     }
                 },
 
+                HARMONY_FASES_PADRAO: [
+                    { num: 1, nome: 'Fase 1 • Escopo, Autorização e Metadados', resumo: 'Escopo e Metadados', peso: 25, cor: '#4f46e5', etapasLabel: 'Etapas 1 a 5' },
+                    { num: 2, nome: 'Fase 2 • Configuração e Calibração (Amostra 100)', resumo: 'Calibração (Amostra 100)', peso: 35, cor: '#0891b2', etapasLabel: 'Etapas 6 a 12' },
+                    { num: 3, nome: 'Fase 3 • Escala Mensal, Revisão e Scorecards', resumo: 'Escala e Scorecards', peso: 20, cor: '#7c3aed', etapasLabel: 'Etapas 13 a 16' },
+                    { num: 4, nome: 'Fase 4 • Aprovação Executiva e Go-Live', resumo: 'Aprovação e Go-Live', peso: 20, cor: '#059669', etapasLabel: 'Etapas 17 a 20' }
+                ],
+
                 getDefaultEtapasHarmony(nomeMonitor = '', nomeTreinador = '', dataBase = '') {
                     const agora = Date.now();
                     const hoje = dataBase || new Date().toISOString().split('T')[0];
-                    return [
-                        {
-                            id: 'etp_' + agora + '_1',
-                            nome: '1. Mapeamento & Calibração de Prompts',
-                            descricao: 'Revisão das regras operacionais e diretrizes técnicas. Criação e teste de prompts customizados do Harmony com lote piloto de chamadas gravadas.',
-                            cor: '#4f46e5',
-                            dataInicio: hoje,
-                            dataFim: this._somarDias(hoje, 4),
-                            diasEstimados: 5,
-                            qtdEstimada: '30 chamadas calibradas',
-                            responsavelTipo: 'Monitor',
-                            responsavelNome: nomeMonitor || 'Monitor de Qualidade',
-                            concluido: false,
-                            dataConclusao: '',
-                            atualizacoes: [],
-                            planosAcao: []
-                        },
-                        {
-                            id: 'etp_' + agora + '_2',
-                            nome: '2. Capacitação da Supervisão & Multiplicadores',
-                            descricao: 'Treinamento prático da liderança sobre leitura dos relatórios do Harmony, identificação de ofensores gerados por IA e fluxo de contestações.',
-                            cor: '#059669',
-                            dataInicio: this._somarDias(hoje, 3), // Sobreposição com Etapa 1
-                            dataFim: this._somarDias(hoje, 6),
-                            diasEstimados: 4,
-                            qtdEstimada: '100% supervisores treinados',
-                            responsavelTipo: 'Treinador',
-                            responsavelNome: nomeTreinador || 'Treinador da Operação',
-                            concluido: false,
-                            dataConclusao: '',
-                            atualizacoes: [],
-                            planosAcao: []
-                        },
-                        {
-                            id: 'etp_' + agora + '_3',
-                            nome: '3. Piloto Operacional Assistido',
-                            descricao: 'Auditoria simultânea entre IA e monitoria humana, confrontando notas e critérios para garantir conformidade e assertividade antes da virada.',
-                            cor: '#0891b2',
-                            dataInicio: this._somarDias(hoje, 6),
-                            dataFim: this._somarDias(hoje, 15),
-                            diasEstimados: 10,
-                            qtdEstimada: '150 chamadas auditadas',
-                            responsavelTipo: 'Monitor',
-                            responsavelNome: nomeMonitor || 'Monitor de Qualidade',
-                            concluido: false,
-                            dataConclusao: '',
-                            atualizacoes: [],
-                            planosAcao: []
-                        },
-                        {
-                            id: 'etp_' + agora + '_4',
-                            nome: '4. Alinhamento de Critérios aos Operadores',
-                            descricao: 'Workshops com os operadores da operação, apresentando o Harmony como copiloto de qualidade e esclarecendo regras avaliativas de feedback.',
-                            cor: '#d97706',
-                            dataInicio: this._somarDias(hoje, 11), // Sobreposição com Etapa 3
-                            dataFim: this._somarDias(hoje, 15),
-                            diasEstimados: 5,
-                            qtdEstimada: '100% operadores alinhados',
-                            responsavelTipo: 'Treinador',
-                            responsavelNome: nomeTreinador || 'Treinador da Operação',
-                            concluido: false,
-                            dataConclusao: '',
-                            atualizacoes: [],
-                            planosAcao: []
-                        },
-                        {
-                            id: 'etp_' + agora + '_5',
-                            nome: '5. Go-Live & Cobertura Total Harmony',
-                            descricao: 'Ativação oficial da IA Harmony em 100% da volumetria da operação, emissão dos primeiros dashboards analíticos e rotinas de feedback automatizado.',
-                            cor: '#7c3aed',
-                            dataInicio: this._somarDias(hoje, 16),
-                            dataFim: this._somarDias(hoje, 22),
-                            diasEstimados: 7,
-                            qtdEstimada: '100% volumetria ativa',
-                            responsavelTipo: 'Ambos',
-                            responsavelNome: (nomeMonitor && nomeTreinador) ? `${nomeMonitor} & ${nomeTreinador}` : 'Monitor & Treinador',
-                            concluido: false,
-                            dataConclusao: '',
-                            atualizacoes: [],
-                            planosAcao: []
-                        }
+                    const monTxt = String(nomeMonitor || '').trim() || 'Monitor de Qualidade';
+                    const treTxt = String(nomeTreinador || '').trim() || 'Analista de Treinamento';
+                    const qualTreinTxt = (nomeMonitor && nomeTreinador) ? `${nomeMonitor} & ${nomeTreinador}` : 'Qualidade & Treinamento';
+                    const monOuTreinTxt = (nomeMonitor && nomeTreinador) ? `${nomeMonitor} / ${nomeTreinador}` : 'Monitor ou Treinamento';
+
+                    const specs = [
+                        // FASE 1 — ESCOPO, AUTORIZAÇÃO E METADADOS (Etapas 1 a 5 · 25%)
+                        { faseNum: 1, off: 0, dias: 2, nome: 'Definir operação alvo', desc: 'Selecionar qual operação iniciará a implantação da Harmony.', qtd: 'Operação selecionada', respTipo: 'Monitor', respNome: monTxt, fixo: false },
+                        { faseNum: 1, off: 2, dias: 2, nome: 'Enviar documentação da Harmony', desc: 'Encaminhar pacote robusto ao Gerente da Operação para alinhamento.', qtd: 'Pacote encaminhado', respTipo: 'Liderança', respNome: 'Gerente da Operação', fixo: true },
+                        { faseNum: 1, off: 4, dias: 4, nome: 'Obter autorização formal do cliente', desc: 'Aguardar retorno e aceite do cliente para processar áudios/chats.', qtd: 'Aceite formal', respTipo: 'Liderança', respNome: 'Cliente / Gerente', fixo: true },
+                        { faseNum: 1, off: 8, dias: 3, nome: 'Revisar formulário e listar metadados', desc: 'Rever formulário de monitoria com a Operação e mapear dados externos.', qtd: 'Formulário e metadados', respTipo: 'Monitor', respNome: `${monTxt} + Operação / Inteligência`, fixo: true },
+                        { faseNum: 1, off: 11, dias: 1, nome: 'Solicitar amostra de 100 ligações/chats', desc: 'Enviar e-mail ao T.I. com quantidade, metadados e respeito ao contrato.', qtd: '100 ligações/chats', respTipo: 'Monitor', respNome: monTxt, fixo: false },
+
+                        // FASE 2 — CONFIGURAÇÃO E CALIBRAÇÃO (AMOSTRA 100) (Etapas 6 a 12 · 35%)
+                        { faseNum: 2, off: 11, dias: 3, nome: 'Elaborar base de conhecimento', desc: 'Criar material de apoio da operação para embasar os prompts da IA.', qtd: 'Base de conhecimento', respTipo: 'Treinador', respNome: treTxt, fixo: false },
+                        { faseNum: 2, off: 14, dias: 3, nome: 'Cadastrar insights iniciais na Harmony', desc: 'Incluir prompt + base de conhecimento de todo o formulário na plataforma.', qtd: '100% do formulário', respTipo: 'Ambos', respNome: monOuTreinTxt, fixo: false },
+                        { faseNum: 2, off: 12, dias: 6, nome: 'Receber carga da amostra na plataforma', desc: 'T.I. sobe 100 ligações/chats com metadados e confirma em 5 a 7 dias úteis.', qtd: '100 áudios/chats (5-7d)', respTipo: 'Liderança', respNome: 'T.I.', fixo: true },
+                        { faseNum: 2, off: 18, dias: 4, nome: 'Validar insight por insight na amostra', desc: 'Conferir respostas da IA, anotando ID da ligação e falha (prompt/transcrição).', qtd: '100% amostra conferida', respTipo: 'Ambos', respNome: monOuTreinTxt, fixo: false },
+                        { faseNum: 2, off: 22, dias: 5, nome: 'Refinar prompts até assertividade total', desc: 'Corrigir erros de prompt gerando novas versões (v2 até v7) até validar.', qtd: 'Prompts v2–v7 validados', respTipo: 'Ambos', respNome: monOuTreinTxt, fixo: false },
+                        { faseNum: 2, off: 23, dias: 3, nome: 'Acionar Harmony para transcrição', desc: 'Reportar IDs com erro de transcrição para ajuste técnico da plataforma.', qtd: 'Transcrição ajustada', respTipo: 'Liderança', respNome: 'Harmony', fixo: true },
+                        { faseNum: 2, off: 27, dias: 5, nome: 'Calibrar 100% da amostra semanalmente', desc: 'Calibrar 2x por semana por analista/monitor até atingir confiança total.', qtd: 'Calibração 2x/sem (100%)', respTipo: 'Ambos', respNome: qualTreinTxt, fixo: false },
+
+                        // FASE 3 — ESCALA MENSAL, REVISÃO E SCORECARDS (Etapas 13 a 16 · 20%)
+                        { faseNum: 3, off: 32, dias: 1, nome: 'Solicitar volume total mensal ao T.I.', desc: 'Enviar e-mail com volumetria do mês respeitando contrato e saldo mensal.', qtd: 'Volumetria mensal', respTipo: 'Monitor', respNome: monTxt, fixo: false },
+                        { faseNum: 3, off: 33, dias: 6, nome: 'Confirmar carga mensal na plataforma', desc: 'T.I. sobe lote completo com metadados na Harmony em 5 a 7 dias úteis.', qtd: 'Lote mensal (5-7d)', respTipo: 'Liderança', respNome: 'T.I.', fixo: true },
+                        { faseNum: 3, off: 39, dias: 4, nome: 'Revisar insights no volume completo', desc: 'Auditar resultados em escala, aplicando em média 2 revisões extras por insight.', qtd: '2 revisões extras/insight', respTipo: 'Ambos', respNome: qualTreinTxt, fixo: false },
+                        { faseNum: 3, off: 43, dias: 3, nome: 'Configurar scorecards na Harmony', desc: 'Montar scorecards dentro da plataforma para pontuar críticas e desvios com peso.', qtd: 'Scorecards ativos', respTipo: 'Ambos', respNome: 'Qualidade, Treinamento & Dados', fixo: true },
+
+                        // FASE 4 — APROVAÇÃO EXECUTIVA E GO-LIVE (Etapas 17 a 20 · 20%)
+                        { faseNum: 4, off: 46, dias: 3, nome: 'Elaborar relatório final em conjunto', desc: 'Construir modelo consolidado de resultados junto com Paulo da Harmony.', qtd: 'Modelo consolidado', respTipo: 'Monitor', respNome: 'Qualidade + Harmony', fixo: true },
+                        { faseNum: 4, off: 49, dias: 3, nome: 'Apresentar relatório e iterar versões', desc: 'Reunir com Gerente, Coordenador e Supervisor ajustando versões até aceite.', qtd: 'Aceite da Operação', respTipo: 'Liderança', respNome: 'Operação', fixo: true },
+                        { faseNum: 4, off: 52, dias: 2, nome: 'Definir periodicidade e volumetria', desc: 'Acordar frequência de envio e cota recorrente dentro do contrato.', qtd: 'Cota e frequência', respTipo: 'Liderança', respNome: 'Operação / Qualidade', fixo: true },
+                        { faseNum: 4, off: 54, dias: 4, nome: 'Automatizar envios e concluir implantação', desc: 'T.I. automatiza ligações; Harmony automatiza relatório; Qualidade audita.', qtd: 'Go-Live 100% ativo', respTipo: 'Liderança', respNome: 'T.I. + Harmony', fixo: true }
                     ];
+
+                    const faseByNum = {};
+                    this.HARMONY_FASES_PADRAO.forEach(f => { faseByNum[f.num] = f; });
+
+                    return specs.map((sp, i) => {
+                        const f = faseByNum[sp.faseNum] || this.HARMONY_FASES_PADRAO[0];
+                        const dtIni = this._somarDias(hoje, sp.off);
+                        const dtFim = this._somarDias(dtIni, sp.dias - 1);
+                        return {
+                            id: 'etp_' + agora + '_' + (i + 1),
+                            etapaNum: i + 1,
+                            faseNum: f.num,
+                            faseNome: f.nome,
+                            faseResumo: f.resumo,
+                            fasePeso: f.peso,
+                            nome: sp.nome,
+                            descricao: sp.desc,
+                            cor: f.cor,
+                            dataInicio: dtIni,
+                            dataFim: dtFim,
+                            diasEstimados: sp.dias,
+                            qtdEstimada: sp.qtd,
+                            responsavelTipo: sp.respTipo,
+                            responsavelNome: sp.respNome,
+                            responsavelFixo: Boolean(sp.fixo),
+                            concluido: false,
+                            dataConclusao: '',
+                            atualizacoes: [],
+                            planosAcao: []
+                        };
+                    });
+                },
+
+                aplicarFluxoPadraoIA(opKey, confirmar = true) {
+                    const plano = this._findPlanoIA(opKey);
+                    if (!plano) return;
+                    const execMigrate = () => {
+                        const novas = this.getDefaultEtapasHarmony(plano.monitorNome || '', plano.treinadorNome || '', plano.dataInicio || '');
+                        plano.etapas = novas;
+                        plano.modeloPadrao = 'HARMONY_20_ETAPAS_V1';
+                        plano.status = plano.status === 'pausado' ? 'pausado' : 'pendente';
+                        plano.atualizadoEm = new Date().toISOString();
+                        app.storage.saveHarmony(plano.id || opKey).then(() => {
+                            app.ui._refreshImplantacaoIAInPlace();
+                            app.ui.showToast('Fluxo padrão (4 Fases / 20 Etapas) aplicado ao Gantt!', 'success');
+                        });
+                    };
+                    if (!confirmar) {
+                        execMigrate();
+                        return;
+                    }
+                    this.showConfirm(
+                        'Aplicar Fluxo Padrão Harmony (20 Etapas)?',
+                        `Deseja substituir o cronograma de <strong>${app.utils.escapeHtml(plano.operacao || opKey)}</strong> pelas <strong>4 Fases e 20 Etapas oficiais</strong> do Fluxo de Processo padrão?`,
+                        `app.ui.aplicarFluxoPadraoIA('${String(opKey).replace(/'/g, "\\'")}', false)`,
+                        true
+                    );
                 },
 
                 _getHarmonyKey(opNome) {
@@ -35491,9 +35942,27 @@ storage: {
                             hojeLineHtml = `<div class="absolute top-0 bottom-0 w-0.5 bg-rose-500/75 z-10 pointer-events-none" style="left: ${hojePct}%"></div>`;
                         }
 
-                        // Construção das faixas sobrepostas do Gráfico Gantt
+                        // Construção das faixas sobrepostas do Gráfico Gantt (agrupado por Fase quando mapeado no modelo padrão)
+                        let lastGanttFase = null;
+                        const firstPendingIdxGantt = p.etapas.findIndex(e => !e.concluido);
                         const ganttLanes = p.etapas.map((etp, idx) => {
+                            const faseHeaderHtml = (etp.faseNum && etp.faseNum !== lastGanttFase)
+                                ? (() => {
+                                    lastGanttFase = etp.faseNum;
+                                    const fTotal = p.etapas.filter(x => x.faseNum === etp.faseNum).length;
+                                    const fDone = p.etapas.filter(x => x.faseNum === etp.faseNum && x.concluido).length;
+                                    return `<div class="flex items-center justify-between gap-2 pt-2.5 pb-1 mt-1 border-t border-slate-200/80 dark:border-slate-700/80 first:border-t-0 first:mt-0 first:pt-0">
+                                        <span class="text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5" style="color: ${etp.cor || '#4f46e5'}">
+                                            <span class="w-1.5 h-3.5 rounded-full" style="background-color: ${etp.cor || '#4f46e5'}"></span>
+                                            ${esc(etp.faseNome || `Fase ${etp.faseNum}`)}${etp.fasePeso ? ` (${etp.fasePeso}%)` : ''}
+                                        </span>
+                                        <span class="text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">${fDone}/${fTotal} etapas</span>
+                                    </div>`;
+                                })()
+                                : '';
                             const isSemPrev = !!etp.semPrevisao;
+                            const isEtapaAtual = idx === firstPendingIdxGantt;
+                            const isBloqueadaSeq = firstPendingIdxGantt !== -1 && idx > firstPendingIdxGantt && !etp.concluido;
                             const eStartMs = this._parseDateMs(etp.dataInicio, minMs);
                             const eEndMs = isSemPrev
                                 ? maxMs
@@ -35533,11 +36002,12 @@ storage: {
                                 : `left: ${leftPct}%; width: ${widthPct}%; background-color: ${cor};`;
 
                             return `
-                                <div class="flex items-center gap-2 sm:gap-3 py-1 group/lane">
+                                ${faseHeaderHtml}
+                                <div class="flex items-center gap-2 sm:gap-3 py-1 group/lane ${isEtapaAtual ? 'bg-indigo-50/50 dark:bg-indigo-950/20 rounded-xl px-1.5 -mx-1.5' : ''}">
                                     <div class="w-44 sm:w-64 lg:w-72 shrink-0 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-between gap-1.5" title="${esc(etp.nome)}">
                                         <div class="flex items-center gap-1.5 min-w-0 flex-1">
-                                            <span class="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs" style="background-color: ${cor}"></span>
-                                            <span class="leading-tight break-words">${idx + 1}. ${esc(etp.nome)}</span>
+                                            <span class="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs" style="background-color: ${etp.concluido ? '#10b981' : cor}"></span>
+                                            <span class="leading-tight break-words ${isBloqueadaSeq ? 'text-slate-500 dark:text-slate-400' : ''}">${idx + 1}. ${esc(etp.nome)}</span>
                                         </div>
                                         <div class="flex items-center gap-0.5 shrink-0 opacity-70 group-hover/lane:opacity-100 transition">
                                             <button type="button" onclick="app.ui.moverEtapaIA('${esc(p.key)}', '${esc(etp.id)}', -1)" ${idx === 0 ? 'disabled class="p-1 text-slate-300 dark:text-slate-700 cursor-not-allowed"' : 'class="p-1 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded transition"'} title="Mover etapa para cima">
@@ -35595,9 +36065,27 @@ storage: {
                             });
                         });
 
-                        // Construção da lista detalhada de etapas (COM DIÁRIO E PLANOS RECOLHÍVEIS / CLEAN)
+                        // Construção da lista detalhada de etapas (seguimento sequencial rigoroso por Fase)
+                        let lastListFase = null;
                         const etapasHtml = p.etapas.map((etp, idx) => {
+                            const faseListBanner = (etp.faseNum && etp.faseNum !== lastListFase)
+                                ? (() => {
+                                    lastListFase = etp.faseNum;
+                                    const fTotal = p.etapas.filter(x => x.faseNum === etp.faseNum).length;
+                                    const fDone = p.etapas.filter(x => x.faseNum === etp.faseNum && x.concluido).length;
+                                    const fPct = fTotal > 0 ? Math.round((fDone / fTotal) * 100) : 0;
+                                    return `<div class="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 mt-3 first:mt-0">
+                                        <span class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-2">
+                                            <span class="w-2 h-4 rounded-full" style="background-color: ${etp.cor || '#4f46e5'}"></span>
+                                            ${esc(etp.faseNome || `Fase ${etp.faseNum}`)}${etp.fasePeso ? ` · Peso ${etp.fasePeso}%` : ''}
+                                        </span>
+                                        <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 tabular-nums">${fDone}/${fTotal} (${fPct}%)</span>
+                                    </div>`;
+                                })()
+                                : '';
                             const isDone = etp.concluido;
+                            const isAtualSeq = idx === firstPendingIdxGantt;
+                            const isBloqueadaSeq = !isDone && firstPendingIdxGantt !== -1 && idx > firstPendingIdxGantt;
                             const isSemPrev = !!etp.semPrevisao;
                             const dataFmt = etp.dataConclusao ? this._formatarDataBR(etp.dataConclusao) : '';
                             const cor = etp.cor || '#4f46e5';
@@ -35605,11 +36093,12 @@ storage: {
                             const attsEtapa = etp.atualizacoes || [];
 
                             return `
-                                <div class="p-3.5 rounded-2xl border ${isDone ? 'border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/20 dark:bg-emerald-950/10' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'} shadow-sm transition hover:border-slate-300 dark:hover:border-slate-700">
+                                ${faseListBanner}
+                                <div class="p-3.5 rounded-2xl border ${isDone ? 'border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/20 dark:bg-emerald-950/10' : (isAtualSeq ? 'border-indigo-400 dark:border-indigo-500 ring-2 ring-indigo-500/20 bg-indigo-50/20 dark:bg-indigo-950/10' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900')} ${isBloqueadaSeq ? 'opacity-80' : ''} shadow-sm transition hover:border-slate-300 dark:hover:border-slate-700">
                                     <div class="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
                                         <div class="flex items-center gap-3 flex-1 min-w-0">
-                                            <label class="cursor-pointer shrink-0" title="Marcar/Desmarcar como concluído">
-                                                <input type="checkbox" ${isDone ? 'checked' : ''} onchange="app.ui.toggleEtapaConcluidaIA(this.getAttribute('data-opkey'), this.getAttribute('data-etapa'))" data-opkey="${esc(p.key)}" data-etapa="${esc(etp.id)}" class="w-4 h-4 accent-emerald-600 rounded cursor-pointer">
+                                            <label class="cursor-pointer shrink-0" title="${isBloqueadaSeq ? `Sequência rigorosa: conclua primeiro a etapa ${firstPendingIdxGantt + 1}` : 'Marcar/Desmarcar como concluído'}">
+                                                <input type="checkbox" ${isDone ? 'checked' : ''} onchange="app.ui.toggleEtapaConcluidaIA(this.getAttribute('data-opkey'), this.getAttribute('data-etapa'), this)" data-opkey="${esc(p.key)}" data-etapa="${esc(etp.id)}" class="w-4 h-4 accent-emerald-600 rounded cursor-pointer">
                                             </label>
                                             <div class="flex-1 min-w-0">
                                                 <div class="flex flex-wrap items-center gap-2">
@@ -35638,10 +36127,13 @@ storage: {
                                                     ${isDone ? `
                                                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                                                             <i class="fa-solid fa-check"></i> Concluído ${dataFmt ? '(' + dataFmt + ')' : ''}
+                                                        </span>` : (isAtualSeq ? `
+                                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                                            <i class="fa-solid fa-play text-[9px]"></i> Etapa Atual
                                                         </span>` : `
                                                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                                                            <i class="fa-regular fa-clock"></i> Pendente
-                                                        </span>`}
+                                                            <i class="fa-solid fa-lock text-[9px]"></i> Aguardando Etapa ${idx}
+                                                        </span>`)}
                                                 </div>
                                                 ${etp.descricao ? `<p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 line-clamp-1 truncate" title="${esc(etp.descricao)}">${esc(etp.descricao)}</p>` : ''}
                                             </div>
@@ -35782,6 +36274,15 @@ storage: {
                                         ${statusBadge}
                                         <div class="flex items-center gap-1">
                                             ${isSuperOrDev ? `
+                                                ${(!p.etapas.some(e => e.faseNum) || p.etapas.length !== 20) ? `
+                                                    <button type="button" onclick="app.ui.aplicarFluxoPadraoIA(this.getAttribute('data-opkey'))" data-opkey="${esc(p.key)}" class="px-2.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-sm cursor-pointer" title="Aplicar Fluxo Padrão Oficial (4 Fases / 20 Etapas)">
+                                                        <i class="fa-solid fa-diagram-project"></i> Fluxo Padrão (20 Etapas)
+                                                    </button>
+                                                ` : `
+                                                    <button type="button" onclick="app.ui.aplicarFluxoPadraoIA(this.getAttribute('data-opkey'))" data-opkey="${esc(p.key)}" class="p-2 rounded-xl text-slate-400 hover:text-violet-600 hover:bg-violet-50 dark:hover:bg-slate-800 transition cursor-pointer" title="Restaurar Fluxo Padrão Oficial (4 Fases / 20 Etapas)">
+                                                        <i class="fa-solid fa-diagram-project"></i>
+                                                    </button>
+                                                `}
                                                 <button type="button" onclick="app.ui.abrirModalNovaImplantacaoIA(this.getAttribute('data-op'))" data-op="${esc(p.operacaoRaw)}" class="p-2 rounded-xl text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-800 transition" title="Configurar Ícone, Operação e Responsáveis">
                                                     <i class="fa-solid fa-sliders"></i>
                                                 </button>
@@ -35823,6 +36324,40 @@ storage: {
                                         </div>
                                     </div>
                                 </div>
+
+                                ${p.etapas.some(e => e.faseNum) ? `
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-5">
+                                        ${(this.HARMONY_FASES_PADRAO || []).map(f => {
+                                            const etpsF = p.etapas.filter(e => e.faseNum === f.num);
+                                            const totF = etpsF.length;
+                                            const doneF = etpsF.filter(e => e.concluido).length;
+                                            const pctF = totF > 0 ? Math.round((doneF / totF) * 100) : 0;
+                                            const curEtp = firstPendingIdxGantt !== -1 ? p.etapas[firstPendingIdxGantt] : null;
+                                            const isAtualF = !!(curEtp && curEtp.faseNum === f.num);
+                                            const isDoneF = totF > 0 && doneF === totF;
+                                            const barCor = isDoneF ? '#10b981' : f.cor;
+                                            return `
+                                                <div class="p-3 rounded-2xl border ${isDoneF ? 'border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/15' : (isAtualF ? 'border-indigo-300 dark:border-indigo-700 bg-indigo-50/40 dark:bg-indigo-950/20 shadow-xs' : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50')}">
+                                                    <div class="flex items-center justify-between gap-1.5 mb-1">
+                                                        <span class="text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5" style="color: ${barCor}">
+                                                            <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${barCor}"></span>
+                                                            Fase ${f.num} · ${f.peso}%
+                                                        </span>
+                                                        ${isDoneF ? `<span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">Concluída</span>` : (isAtualF ? `<span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300">Atual</span>` : `<span class="text-[9px] font-bold text-slate-400 tabular-nums">${esc(f.etapasLabel)}</span>`)}
+                                                    </div>
+                                                    <div class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 truncate" title="${esc(f.nome)}">${esc(f.resumo)}</div>
+                                                    <div class="flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 mt-1.5 mb-1 tabular-nums">
+                                                        <span>${doneF}/${totF} etapas</span>
+                                                        <span>${pctF}%</span>
+                                                    </div>
+                                                    <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                                                        <div class="h-full rounded-full transition-all duration-300" style="width: ${pctF}%; background-color: ${barCor}"></div>
+                                                    </div>
+                                                </div>
+                                            `;
+                                        }).join('')}
+                                    </div>
+                                ` : ''}
 
                                 <!-- Gráfico Gantt com Noção de Calendário e Faixas Sobrepostas -->
                                 <div class="mb-5 bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
@@ -36212,15 +36747,52 @@ storage: {
                     }
                 },
 
-                toggleEtapaConcluidaIA(opKey, etapaId) {
+                _validarOrdemSequencialEtapaIA(plano, etapaIdx, vaiConcluir, nomeAlvo = '') {
+                    const etapas = (plano && Array.isArray(plano.etapas)) ? plano.etapas : [];
+                    const idx = (typeof etapaIdx === 'number' && etapaIdx >= 0) ? etapaIdx : etapas.length;
+                    const alvoNome = nomeAlvo || (etapas[idx] && etapas[idx].nome) || `Etapa ${idx + 1}`;
+                    if (vaiConcluir) {
+                        const priorIdx = etapas.findIndex((e, i) => i < idx && e && !e.concluido);
+                        if (priorIdx !== -1) {
+                            const priorNome = (etapas[priorIdx] && etapas[priorIdx].nome) || `Etapa ${priorIdx + 1}`;
+                            app.ui.showAlert(
+                                "Ordem Sequencial Rigorosa",
+                                `Para concluir a Etapa ${idx + 1} (<strong>${app.utils.escapeHtml(alvoNome)}</strong>), conclua primeiro a Etapa ${priorIdx + 1} (<strong>${app.utils.escapeHtml(priorNome)}</strong>).`,
+                                "warning"
+                            );
+                            return false;
+                        }
+                    } else if (idx < etapas.length) {
+                        const laterIdx = etapas.findIndex((e, i) => i > idx && e && e.concluido);
+                        if (laterIdx !== -1) {
+                            const laterNome = (etapas[laterIdx] && etapas[laterIdx].nome) || `Etapa ${laterIdx + 1}`;
+                            app.ui.showAlert(
+                                "Ordem Sequencial Rigorosa",
+                                `Não é possível reabrir a Etapa ${idx + 1} (<strong>${app.utils.escapeHtml(alvoNome)}</strong>) enquanto a Etapa ${laterIdx + 1} (<strong>${app.utils.escapeHtml(laterNome)}</strong>) estiver concluída.`,
+                                "warning"
+                            );
+                            return false;
+                        }
+                    }
+                    return true;
+                },
+
+                toggleEtapaConcluidaIA(opKey, etapaId, checkboxEl = null) {
                     try {
                         const plano = this._findPlanoIA(opKey);
                         if (!plano || !Array.isArray(plano.etapas)) return;
 
-                        const etapa = plano.etapas.find(e => e.id === etapaId);
-                        if (!etapa) return;
+                        const etapaIdx = plano.etapas.findIndex(e => e && e.id === etapaId);
+                        if (etapaIdx === -1) return;
+                        const etapa = plano.etapas[etapaIdx];
+                        const vaiConcluir = !etapa.concluido;
 
-                        etapa.concluido = !etapa.concluido;
+                        if (!this._validarOrdemSequencialEtapaIA(plano, etapaIdx, vaiConcluir, etapa.nome)) {
+                            if (checkboxEl) checkboxEl.checked = !!etapa.concluido;
+                            return;
+                        }
+
+                        etapa.concluido = vaiConcluir;
                         if (etapa.concluido) {
                             etapa.dataConclusao = etapa.dataConclusao || new Date().toISOString().split('T')[0];
                         } else {
@@ -36448,11 +37020,13 @@ storage: {
                             ? planoExistente.etapas
                             : this.getDefaultEtapasHarmony(monNome, treNome, dataIni);
 
-                        // Atualiza responsáveis nas etapas caso ainda estivessem genéricos
+                        // Atualiza responsáveis nas etapas dinâmicas (preservando etapas com responsável fixo de T.I./Harmony/Operação)
                         etapas.forEach(e => {
-                            if (e.responsavelTipo === 'Monitor' && monNome) e.responsavelNome = monNome;
-                            if (e.responsavelTipo === 'Treinador' && treNome) e.responsavelNome = treNome;
-                            if (e.responsavelTipo === 'Ambos' && monNome && treNome) e.responsavelNome = `${monNome} & ${treNome}`;
+                            if (!e.responsavelFixo) {
+                                if (e.responsavelTipo === 'Monitor' && monNome) e.responsavelNome = monNome;
+                                if (e.responsavelTipo === 'Treinador' && treNome) e.responsavelNome = treNome;
+                                if (e.responsavelTipo === 'Ambos' && monNome && treNome) e.responsavelNome = `${monNome} & ${treNome}`;
+                            }
                             if (!e.dataInicio) e.dataInicio = dataIni || new Date().toISOString().split('T')[0];
                             if (!e.dataFim) e.dataFim = this._somarDias(e.dataInicio, (parseInt(e.diasEstimados, 10) || 5) - 1);
                         });
@@ -36478,6 +37052,7 @@ storage: {
                             status: statusFinal,
                             observacoes: obs,
                             comentarios: planoExistente && Array.isArray(planoExistente.comentarios) ? planoExistente.comentarios : [],
+                            modeloPadrao: (etapas.some(e => e && e.faseNum) && etapas.length === 20) ? 'HARMONY_20_ETAPAS_V1' : (planoExistente?.modeloPadrao || ''),
                             etapas,
                             atualizadoEm: new Date().toISOString()
                         };
@@ -36738,6 +37313,10 @@ storage: {
 
                         const cleanEtapaId = (etapaId && String(etapaId).trim() !== '') ? String(etapaId).trim() : null;
                         const editIdx = cleanEtapaId ? plano.etapas.findIndex(e => e && e.id === cleanEtapaId) : -1;
+                        const targetSeqIdx = editIdx !== -1 ? editIdx : plano.etapas.length;
+                        if ((editIdx === -1 && concluido) || (editIdx !== -1 && !!plano.etapas[editIdx].concluido !== !!concluido)) {
+                            if (!this._validarOrdemSequencialEtapaIA(plano, targetSeqIdx, concluido, nome)) return;
+                        }
 
                         if (editIdx !== -1) {
                             const eAtual = plano.etapas[editIdx];
@@ -37400,7 +37979,8 @@ storage: {
 
                         let curY = drawHeaderAndRuler(false);
                         let gridTopY = curY;
-                        const rowH = 15;
+                        const isCompactGantt = etapas.length >= 14;
+                        const rowH = isCompactGantt ? 11.5 : 15;
                         const bottomLimit = pageHeight - 20;
 
                         if (etapas.length === 0) {
@@ -37435,21 +38015,22 @@ storage: {
                                     doc.line(tx, curY, tx, curY + rowH);
                                 }
 
-                                // Coluna Esquerda: Título e datas
-                                const etpNome = cleanText(etp.nome || `Etapa ${idx + 1}`);
-                                const nomeLines = doc.splitTextToSize(etpNome, labelColW - 6).slice(0, 2);
+                                // Coluna Esquerda: Título numerado por fase e datas
+                                const faseTag = etp.faseNum ? `[F${etp.faseNum}] ` : '';
+                                const etpNome = cleanText(`${idx + 1}. ${faseTag}${etp.nome || `Etapa ${idx + 1}`}`);
+                                const nomeLines = doc.splitTextToSize(etpNome, labelColW - 6).slice(0, isCompactGantt ? 1 : 2);
                                 doc.setFont("helvetica", "bold");
-                                doc.setFontSize(7.5);
+                                doc.setFontSize(isCompactGantt ? 7 : 7.5);
                                 doc.setTextColor(15, 23, 42);
-                                doc.text(nomeLines, marginX + 3, curY + 4.8);
+                                doc.text(nomeLines, marginX + 3, curY + (isCompactGantt ? 4.3 : 4.8));
 
                                 const dtIniB = etp.dataInicio ? this._formatarDataBR(etp.dataInicio) : '-';
                                 const dtFimB = etp.semPrevisao ? 'Sem Previsão' : (etp.dataFim ? this._formatarDataBR(etp.dataFim) : '-');
                                 const respB = cleanText(etp.responsavelNome || etp.responsavelTipo || 'Monitor');
                                 doc.setFont("helvetica", "normal");
-                                doc.setFontSize(6.5);
+                                doc.setFontSize(isCompactGantt ? 6 : 6.5);
                                 doc.setTextColor(100, 116, 139);
-                                doc.text(`${dtIniB} a ${dtFimB}  •  ${respB.slice(0, 24)}`, marginX + 3, curY + 12.6);
+                                doc.text(`${dtIniB} a ${dtFimB}  •  ${respB.slice(0, 28)}`, marginX + 3, curY + (isCompactGantt ? 9.2 : 12.6));
 
                                 // Coluna Direita: Barra Gantt posicionada proporcionalmente
                                 const isSemPrev = !!etp.semPrevisao;
@@ -37465,8 +38046,8 @@ storage: {
 
                                 const barX = chartX + (offsetFrac * chartW);
                                 const barW = Math.max(6, widthFrac * chartW);
-                                const barY = curY + 3.5;
-                                const barH = 8;
+                                const barY = curY + (isCompactGantt ? 2.5 : 3.5);
+                                const barH = isCompactGantt ? 6.5 : 8;
 
                                 const isAtrasada = !etp.concluido && !isSemPrev && etp.dataFim && etp.dataFim < hojeISO;
                                 const rgb = etp.concluido
@@ -37480,14 +38061,15 @@ storage: {
                                     ? 'CONCLUÍDO'
                                     : (isAtrasada ? 'EM ATRASO' : (isSemPrev ? 'CONTÍNUO' : `${etp.diasEstimados || 1}d úteis`));
                                 doc.setFont("helvetica", "bold");
-                                doc.setFontSize(6.5);
+                                doc.setFontSize(isCompactGantt ? 6 : 6.5);
                                 doc.setTextColor(255, 255, 255);
+                                const barTextY = barY + (isCompactGantt ? 4.4 : 5.2);
                                 if (barW >= 18) {
-                                    doc.text(statusMini, barX + (barW / 2), barY + 5.2, { align: 'center' });
+                                    doc.text(statusMini, barX + (barW / 2), barTextY, { align: 'center' });
                                 } else {
                                     doc.setTextColor(rgb[0], rgb[1], rgb[2]);
                                     const labelX = (barX + barW + 18 <= chartX + chartW) ? (barX + barW + 2) : Math.max(chartX + 1, barX - 18);
-                                    doc.text(statusMini, labelX, barY + 5.2);
+                                    doc.text(statusMini, labelX, barTextY);
                                 }
 
                                 curY += rowH;
@@ -39677,324 +40259,6 @@ storage: {
                     } else {
                         setTimeout(() => app.calibragemAudio.setupDragAndDrop(), 100);
                     }
-                },
-
-                renderView_LaudosEstudos(container) {
-                    const operacoes = Object.values(app.operacoesList).map(op => `<option value="${op.nome}">${op.nome}</option>`).join('');
-                    
-                    // --- FUNÇÃO GERADORA DE CAIXINHAS (DESIGN PREMIUM & PADRONIZADO) ---
-                    const gerarCaixinhas = (nomeCampo, cor, opcoes) => {
-                        let cClass = '';
-                        let iconClass = 'text-slate-300 dark:text-slate-600 group-hover:scale-110 transition-transform duration-300 mb-2 text-2xl ';
-                        
-                        if(cor === 'blue') {
-                            cClass = 'peer-checked:border-blue-500 peer-checked:bg-blue-50 dark:peer-checked:bg-blue-900/20 group-hover:text-blue-600 peer-checked:text-blue-700 dark:peer-checked:text-blue-400 hover:border-blue-300';
-                            iconClass += 'peer-checked:text-blue-500';
-                        }
-                        if(cor === 'green') {
-                            cClass = 'peer-checked:border-green-500 peer-checked:bg-green-50 dark:peer-checked:bg-green-900/20 group-hover:text-green-600 peer-checked:text-green-700 dark:peer-checked:text-green-400 hover:border-green-300';
-                            iconClass += 'peer-checked:text-green-500';
-                        }
-                        if(cor === 'orange') {
-                            cClass = 'peer-checked:border-orange-500 peer-checked:bg-orange-50 dark:peer-checked:bg-orange-900/20 group-hover:text-orange-600 peer-checked:text-orange-700 dark:peer-checked:text-orange-400 hover:border-orange-300';
-                            iconClass += 'peer-checked:text-orange-500';
-                        }
-                        if(cor === 'red') {
-                            cClass = 'peer-checked:border-red-500 peer-checked:bg-red-50 dark:peer-checked:bg-red-900/20 group-hover:text-red-600 peer-checked:text-red-700 dark:peer-checked:text-red-400 hover:border-red-300';
-                            iconClass += 'peer-checked:text-red-500';
-                        }
-                        if(cor === 'purple') {
-                            cClass = 'peer-checked:border-purple-500 peer-checked:bg-purple-50 dark:peer-checked:bg-purple-900/20 group-hover:text-purple-600 peer-checked:text-purple-700 dark:peer-checked:text-purple-400 hover:border-purple-300';
-                            iconClass += 'peer-checked:text-purple-500';
-                        }
-
-                        // Força min-h-[95px] para manter todos do mesmo tamanho exato
-                        return `<div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-4 gap-3 mt-2">` + opcoes.map(op => `
-                            <label class="cursor-pointer group h-full">
-                                <input type="radio" name="${nomeCampo}" value="${op.label}" class="peer sr-only" required>
-                                <div class="p-3 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 transition-all text-center h-full min-h-[95px] flex flex-col items-center justify-center shadow-sm ${cClass}">
-                                    <i class="fa-solid ${op.icon} ${iconClass}"></i>
-                                    <span class="text-[10px] font-black text-slate-600 dark:text-slate-400 leading-tight transition-colors">${op.label}</span>
-                                </div>
-                            </label>
-                        `).join('') + `</div>`;
-                    };
-
-                    let html = `
-                        <div class="mb-8">
-                            <h2 class="text-2xl font-extrabold text-slate-800 dark:text-white tracking-tight">Laudos e Estudos Analíticos</h2>
-                        </div>
-                        
-                        <div class="glass-card p-6 md:p-8 rounded-3xl w-full border-t-4 border-t-purple-500 shadow-xl">
-                            <form onsubmit="event.preventDefault(); app.laudos.submitLaudo();" class="space-y-8">
-                                
-                                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 bg-slate-50 dark:bg-slate-800/50 p-5 rounded-2xl border border-slate-200 dark:border-slate-700">
-                                    <div>
-                                        <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1.5">ID Ligação / Protocolo *</label>
-                                        <input type="text" id="laudo-id" required placeholder="Chave Única..." class="w-full p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 outline-none focus:ring-2 focus:ring-purple-500 dark:text-white tabular-nums shadow-sm">
-                                    </div>
-                                    <div>
-                                        <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1.5">Operador Avaliado *</label>
-                                        <input type="text" id="laudo-nome-op" required placeholder="Nome do colaborador..." class="w-full p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 outline-none focus:ring-2 focus:ring-purple-500 dark:text-white shadow-sm">
-                                    </div>
-                                    <div>
-                                        <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1.5">Operação *</label>
-                                        <select id="laudo-op" required class="w-full p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 outline-none focus:ring-2 focus:ring-purple-500 dark:text-white cursor-pointer shadow-sm">
-                                            <option value="">Selecione...</option>
-                                            <option value="- Não se Aplica">- Não se Aplica</option>
-                                            ${operacoes}
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1.5">TEMA (Seja objetivo) *</label>
-                                        <input type="text" id="laudo-tema" required maxlength="100" placeholder="Ex: Fatura Incorreta (Máx 100 caracteres)" class="w-full p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 outline-none focus:ring-2 focus:ring-purple-500 dark:text-white shadow-sm">
-                                    </div>
-                                    <div class="md:col-span-2">
-                                        <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1.5">Motivo de Contato *</label>
-                                        <input type="text" id="laudo-motivo" required maxlength="100" placeholder="Ex: Cliente ligou para contestar valor..." class="w-full p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 outline-none focus:ring-2 focus:ring-purple-500 dark:text-white shadow-sm">
-                                    </div>
-                                </div>
-
-                                <div class="space-y-6">
-                                    <div class="bg-blue-50/30 dark:bg-blue-900/10 p-5 rounded-2xl border border-blue-100 dark:border-blue-900/30">
-                                        <label class="block text-sm font-black text-slate-700 dark:text-slate-200 uppercase mb-2"><i class="fa-solid fa-bullseye text-blue-500 mr-1"></i> Origem do Problema *</label>
-                                        ${gerarCaixinhas('laudo-origem', 'blue', [
-                                            { label: "Política da Empresa", icon: "fa-building" }, 
-                                            { label: "Comportamento Operador", icon: "fa-user-tie" },
-                                            { label: "Erro de Informação", icon: "fa-circle-info" }, 
-                                            { label: "Falha de Sistema", icon: "fa-desktop" },
-                                            { label: "Serviço/Produto", icon: "fa-box-open" }, 
-                                            { label: "Reclamação Indevida", icon: "fa-ban" },
-                                            { label: "Não se Aplica", icon: "fa-minus" }
-                                        ])}
-                                    </div>
-
-                                    <div class="bg-orange-50/30 dark:bg-orange-900/10 p-5 rounded-2xl border border-orange-100 dark:border-orange-900/30">
-                                        <label class="block text-sm font-black text-slate-700 dark:text-slate-200 uppercase mb-2"><i class="fa-solid fa-user-gear text-orange-500 mr-1"></i> Habilidade do Operador *</label>
-                                        ${gerarCaixinhas('laudo-habilidade', 'orange', [
-                                            { label: "Conforme (Sem erros)", icon: "fa-circle-check" }, 
-                                            { label: "Falha Empatia/Tom", icon: "fa-face-frown" },
-                                            { label: "Comunicação Confusa", icon: "fa-comments" }, 
-                                            { label: "Sem Escuta Ativa", icon: "fa-ear-deaf" },
-                                            { label: "Baixa Proatividade", icon: "fa-hourglass-half" }, 
-                                            { label: "Processo Incorreto", icon: "fa-circle-xmark" },
-                                            { label: "Não se Aplica", icon: "fa-minus" }
-                                        ])}
-                                    </div>
-
-                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                        <div class="bg-green-50/30 dark:bg-green-900/10 p-5 rounded-2xl border border-green-100 dark:border-green-900/30">
-                                            <label class="block text-sm font-black text-slate-700 dark:text-slate-200 uppercase mb-2"><i class="fa-solid fa-headset text-green-500 mr-1"></i> Resolução (FCR) *</label>
-                                            ${gerarCaixinhas('laudo-fcr', 'green', [
-                                                { label: "Sim (Resolvido)", icon: "fa-wand-magic-sparkles" }, 
-                                                { label: "Não - Erro Operador", icon: "fa-triangle-exclamation" },
-                                                { label: "Não - Backoffice", icon: "fa-clock-rotate-left" }, 
-                                                { label: "Não - Sem dados", icon: "fa-file-circle-xmark" },
-                                                { label: "Não - Regra Contrato", icon: "fa-file-signature" }, 
-                                                { label: "Não Se Aplica", icon: "fa-minus" }
-                                            ])}
-                                        </div>
-
-                                        <div class="bg-purple-50/30 dark:bg-purple-900/10 p-5 rounded-2xl border border-purple-100 dark:border-purple-900/30">
-                                            <label class="block text-sm font-black text-slate-700 dark:text-slate-200 uppercase mb-2"><i class="fa-solid fa-face-smile text-purple-500 mr-1"></i> Sentimento do Cliente *</label>
-                                            ${gerarCaixinhas('laudo-sentimento', 'purple', [
-                                                { label: "Satisfeito", icon: "fa-face-smile-beam" }, 
-                                                { label: "Neutro / Resignado", icon: "fa-face-meh" },
-                                                { label: "Irritado / Detrator", icon: "fa-face-angry" }, 
-                                                { label: "Ameaça Jurídica", icon: "fa-scale-unbalanced" },
-                                                { label: "Não se Aplica", icon: "fa-minus" }
-                                            ])}
-                                        </div>
-                                    </div>
-
-                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                        <div class="bg-red-50/30 dark:bg-red-900/10 p-5 rounded-2xl border border-red-100 dark:border-red-900/30">
-                                            <label class="block text-sm font-black text-slate-700 dark:text-slate-200 uppercase mb-2"><i class="fa-solid fa-thumbs-down text-red-500 mr-1"></i> Procedência da Nota Baixa *</label>
-                                            ${gerarCaixinhas('laudo-procedencia', 'red', [
-                                                { label: "Falha do Operador", icon: "fa-headset" }, 
-                                                { label: "Falha da Empresa", icon: "fa-building" },
-                                                { label: "Improcedente", icon: "fa-shield-halved" }, 
-                                                { label: "Não Se Aplica", icon: "fa-minus" }
-                                            ])}
-                                        </div>
-
-                                        <div class="bg-slate-100/50 dark:bg-slate-800/50 p-5 rounded-2xl border border-slate-200 dark:border-slate-700">
-                                            <label class="block text-sm font-black text-slate-700 dark:text-slate-200 uppercase mb-2"><i class="fa-solid fa-wrench text-slate-500 mr-1"></i> Ação Corretiva *</label>
-                                            ${gerarCaixinhas('laudo-acao', 'blue', [
-                                                { label: "Feedback Pontual", icon: "fa-message" }, 
-                                                { label: "Reciclagem", icon: "fa-book-open" },
-                                                { label: "Ajuste de Base/FAQ", icon: "fa-file-pen" }, 
-                                                { label: "Chamado TI (Bug)", icon: "fa-bug" },
-                                                { label: "Não se Aplica", icon: "fa-minus" }
-                                            ])}
-                                        </div>
-                                    </div>
-
-                                    <div>
-                                        <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1.5">Campo Observação</label>
-                                        <input type="text" id="laudo-obs" maxlength="250" placeholder="Insira detalhes adicionais breves..." class="w-full p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 outline-none focus:ring-2 focus:ring-purple-500 dark:text-white shadow-sm">
-                                    </div>
-                                </div>
-
-                                <div class="bg-gradient-to-r from-slate-100 to-slate-50 dark:from-slate-800 dark:to-slate-800/50 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm relative overflow-hidden mt-6">
-                                    <div class="absolute -right-4 -top-4 text-7xl text-slate-200 dark:text-slate-700 opacity-30"><i class="fa-solid fa-scale-unbalanced"></i></div>
-                                    <label class="block text-sm font-black text-slate-800 dark:text-white uppercase mb-4 tracking-wider relative z-10">Classificação Binária (Responsabilidade) *</label>
-                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 relative z-10">
-                                        <label class="flex items-center gap-3 p-4 bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-600 rounded-xl cursor-pointer hover:border-orange-500 transition-colors group has-[:checked]:border-orange-500 has-[:checked]:bg-orange-50 dark:has-[:checked]:bg-orange-900/20">
-                                            <input type="radio" name="laudo-resp" value="Erro Operacional" required class="w-5 h-5 accent-orange-600 cursor-pointer">
-                                            <div>
-                                                <div class="font-bold text-slate-800 dark:text-white group-has-[:checked]:text-orange-700 dark:group-has-[:checked]:text-orange-400">Erro Operacional</div>
-                                                <div class="text-[10px] text-slate-500 mt-0.5">Treinamento e Feedback na Operação</div>
-                                            </div>
-                                        </label>
-                                        <label class="flex items-center gap-3 p-4 bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-600 rounded-xl cursor-pointer hover:border-red-500 transition-colors group has-[:checked]:border-red-500 has-[:checked]:bg-red-50 dark:has-[:checked]:bg-red-900/20">
-                                            <input type="radio" name="laudo-resp" value="Erro de Processo" required class="w-5 h-5 accent-red-600 cursor-pointer">
-                                            <div>
-                                                <div class="font-bold text-slate-800 dark:text-white group-has-[:checked]:text-red-700 dark:group-has-[:checked]:text-red-400">Erro de Processo</div>
-                                                <div class="text-[10px] text-slate-500 mt-0.5">Responsabilidade do Cliente Contratante</div>
-                                            </div>
-                                        </label>
-                                    </div>
-                                </div>
-
-                                <div class="pt-6 border-t border-slate-200 dark:border-slate-700 flex justify-end">
-                                    <button type="submit" class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-3.5 px-8 rounded-xl shadow-lg flex items-center gap-2 transition-transform hover:-translate-y-0.5"><i class="fa-solid fa-paper-plane"></i> Registrar Laudo</button>
-                                </div>
-                            </form>
-                            
-                            <div class="mt-12 pt-8 border-t border-slate-200 dark:border-slate-700">
-                                <div class="flex justify-between items-center mb-6">
-                                    <h3 class="font-extrabold text-lg text-slate-800 dark:text-white flex items-center gap-2"><i class="fa-solid fa-clock-rotate-left text-blue-500"></i> Histórico Geral de Laudos</h3>
-                                    <button onclick="app.laudos.exportToCSV()" class="bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm"><i class="fa-solid fa-file-excel mr-1"></i> Baixar Relatório</button>
-                                </div>
-                                <div id="laudos-history" class="space-y-3 max-h-80 overflow-y-auto custom-scrollbar pr-2">
-                                    <div class="text-sm text-slate-500 dark:text-slate-400 text-center py-4 bg-slate-50 dark:bg-slate-800/30 rounded-xl border border-slate-100 dark:border-slate-700/50">Você ainda não avaliou nenhuma ligação nesta sessão.</div>
-                                </div>
-                            </div>
-                        </div>
-                    `;
-                    container.innerHTML = html;
-                    this.renderLaudosHistory();
-                },
-
-                renderLaudosHistory() {
-                    const container = document.getElementById('laudos-history');
-                    if(!container || !app.laudos || app.laudos.list.length === 0) {
-                        if(container) container.innerHTML = '<div class="text-sm text-slate-500 text-center py-4 bg-slate-50 rounded-xl border">Nenhum laudo encontrado.</div>';
-                        return;
-                    }
-                    
-                    let html = '';
-                    // Usuário vê os seus; Admin vê todos
-                    const laudosParaMostrar = app.isAdmin 
-                        ? app.laudos.list 
-                        : app.laudos.list.filter(l => l.autor === (app.currentUser ? app.currentUser.nome : ''));
-
-                    [...laudosParaMostrar].reverse().forEach(l => {
-                        const isOp = l.responsabilidade === 'Erro Operacional';
-                        const isMyLaudo = app.currentUser && l.autor === app.currentUser.nome;
-                        
-                        html += `
-                            <div class="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col gap-3 hover:border-purple-300 transition-colors">
-                                <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
-                                    <div>
-                                        <div class="font-bold text-slate-800 dark:text-white text-sm mb-1"><i class="fa-solid fa-headset text-slate-400 mr-1"></i> ID: ${l.id} <span class="text-[10px] text-slate-500 font-normal ml-2">(${l.op})</span></div>
-                                        <div class="text-xs text-slate-500">Autor: <strong>${l.autor}</strong> | Origem: <span class="font-semibold text-slate-700 dark:text-slate-300">${l.origem}</span></div>
-                                    </div>
-                                    <div class="text-right flex flex-col items-end">
-                                        <span class="${isOp ? 'bg-orange-100 text-orange-700 border-orange-200' : 'bg-red-100 text-red-700 border-red-200'} px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border shadow-sm">${l.responsabilidade}</span>
-                                        <div class="text-[9px] text-slate-400 mt-2 tabular-nums"><i class="fa-solid fa-clock"></i> ${l.data}</div>
-                                    </div>
-                                </div>
-                                <div class="border-t border-slate-100 dark:border-slate-700 pt-3 mt-1 flex justify-end gap-2">
-                                    ${(app.isAdmin || isMyLaudo) ? `<button type="button" onclick="app.ui.showConfirm('Excluir?', 'Deletar permanentemente este laudo?', 'app.laudos.list = app.laudos.list.filter(x => x.id !== \\'${l.id}\\'); app.storage.saveLaudos().then(() => app.ui.renderLaudosHistory());', true)" class="text-red-500 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"><i class="fa-solid fa-trash"></i> Excluir</button>` : ''}
-                                </div>
-                            </div>
-                        `;
-                    });
-                    container.innerHTML = html;
-                },
-
-                renderView_DashboardEstudos(container) {
-                    if(!app.hasAdminAccess('dashboard_estudos')) return;
-                    let laudos = app.laudos.list || [];
-
-                    const operacoes = Object.values(app.operacoesList).map(op => `<option value="${op.nome}" ${this.estudosFiltroOp===op.nome?'selected':''}>${op.nome}</option>`).join('');
-
-                    if (this.estudosFiltroOp) laudos = laudos.filter(l => l.op === this.estudosFiltroOp);
-
-                    const totais = laudos.length;
-
-                    // Função inteligente para calcular porcentagem de qualquer indicador
-                    const calcPercent = (campo) => {
-                        const counts = {};
-                        laudos.forEach(l => {
-                            const val = l[campo] || 'N/A';
-                            counts[val] = (counts[val] || 0) + 1;
-                        });
-                        return Object.entries(counts).sort((a,b)=>b[1]-a[1]).map(([k, v]) => {
-                            const pct = totais > 0 ? ((v/totais)*100).toFixed(1) : 0;
-                            return `
-                                <div class="mb-3">
-                                    <div class="flex justify-between items-end text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                                        <span class="truncate pr-2">${k}</span>
-                                        <span class="shrink-0 text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-900/20 px-2 py-0.5 rounded border border-purple-100 dark:border-purple-800/50">${v}x (${pct}%)</span>
-                                    </div>
-                                    <div class="w-full h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden shadow-inner">
-                                        <div class="h-full bg-purple-500 rounded-full" style="width: ${pct}%"></div>
-                                    </div>
-                                </div>
-                            `;
-                        }).join('');
-                    };
-
-                    let html = `
-                        <div class="mb-8">
-                            <h2 class="text-2xl font-extrabold text-slate-800 dark:text-white tracking-tight">Dashboard de Laudos e Estudos</h2>
-                            <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">Análise consolidada e percentual de todos os laudos preenchidos na memória.</p>
-                        </div>
-
-                        <div class="flex flex-wrap gap-3 mb-6 bg-slate-100 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-700">
-                            <div class="text-xs font-bold text-slate-500 uppercase tracking-widest w-full mb-1"><i class="fa-solid fa-filter"></i> Filtros Ativos da Página</div>
-                            <select onchange="app.ui.estudosFiltroOp=this.value; app.ui.renderTab('dashboard_estudos', true)" class="p-2.5 rounded-xl text-sm border border-slate-200 dark:border-slate-700 outline-none bg-white dark:bg-slate-900 dark:text-white w-full md:w-64 shadow-sm cursor-pointer">
-                                <option value="">Todas as Operações</option>${operacoes}
-                            </select>
-                        </div>
-                    `;
-
-                    if (totais === 0) {
-                        html += `<div class="p-12 text-center text-slate-400 glass-card rounded-3xl border-dashed border-2">Nenhum laudo encontrado com os filtros atuais.</div>`;
-                    } else {
-                        html += `
-                            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                <div class="glass-card p-6 rounded-2xl border-t-4 border-t-purple-500">
-                                    <h3 class="font-extrabold text-slate-800 dark:text-white mb-5 text-sm uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-scale-unbalanced text-purple-500"></i> Responsabilidade</h3>
-                                    <div class="overflow-y-auto max-h-48 custom-scrollbar pr-2">${calcPercent('responsabilidade')}</div>
-                                </div>
-                                <div class="glass-card p-6 rounded-2xl border-t-4 border-t-blue-500">
-                                    <h3 class="font-extrabold text-slate-800 dark:text-white mb-5 text-sm uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-bullseye text-blue-500"></i> Origem do Problema</h3>
-                                    <div class="overflow-y-auto max-h-48 custom-scrollbar pr-2">${calcPercent('origem')}</div>
-                                </div>
-                                <div class="glass-card p-6 rounded-2xl border-t-4 border-t-orange-500">
-                                    <h3 class="font-extrabold text-slate-800 dark:text-white mb-5 text-sm uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-user-gear text-orange-500"></i> Habilidade do Operador</h3>
-                                    <div class="overflow-y-auto max-h-48 custom-scrollbar pr-2">${calcPercent('habilidade')}</div>
-                                </div>
-                                <div class="glass-card p-6 rounded-2xl border-t-4 border-t-green-500">
-                                    <h3 class="font-extrabold text-slate-800 dark:text-white mb-5 text-sm uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-headset text-green-500"></i> Resolução (FCR)</h3>
-                                    <div class="overflow-y-auto max-h-48 custom-scrollbar pr-2">${calcPercent('fcr')}</div>
-                                </div>
-                                <div class="glass-card p-6 rounded-2xl border-t-4 border-t-yellow-500">
-                                    <h3 class="font-extrabold text-slate-800 dark:text-white mb-5 text-sm uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-face-smile text-yellow-500"></i> Sentimento Final</h3>
-                                    <div class="overflow-y-auto max-h-48 custom-scrollbar pr-2">${calcPercent('sentimento')}</div>
-                                </div>
-                                <div class="glass-card p-6 rounded-2xl border-t-4 border-t-red-500">
-                                    <h3 class="font-extrabold text-slate-800 dark:text-white mb-5 text-sm uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-wrench text-red-500"></i> Ação Corretiva</h3>
-                                    <div class="overflow-y-auto max-h-48 custom-scrollbar pr-2">${calcPercent('acao')}</div>
-                                </div>
-                            </div>
-                        `;
-                    }
-                    container.innerHTML = html;
                 },
 
                 anatelSortCol: 'realizadas', anatelSortDir: 'desc',
@@ -50129,82 +50393,6 @@ storage: {
                 }
                 
             }, // <--- FECHA A CLASSE 'ui' DEFINITIVAMENTE AQUI
-
-            laudos: {
-                list: [],
-                submitLaudo() {
-                    const idLigacao = document.getElementById('laudo-id').value.trim();
-                    if(this.list.find(l => l.id === idLigacao)) {
-                        return app.ui.showAlert("Duplicidade", "Este ID de Ligação/Protocolo já foi avaliado por você nesta sessão.", "error");
-                    }
-
-                    const payload = {
-                        id: idLigacao,
-                        nomeOp: document.getElementById('laudo-nome-op').value.trim(),
-                        op: document.getElementById('laudo-op').value,
-                        tema: document.getElementById('laudo-tema').value.trim(),
-                        motivo: document.getElementById('laudo-motivo').value.trim(),
-                        responsabilidade: document.querySelector('input[name="laudo-resp"]:checked').value,
-                        origem: document.querySelector('input[name="laudo-origem"]:checked')?.value || '',
-                        habilidade: document.querySelector('input[name="laudo-habilidade"]:checked')?.value || '',
-                        fcr: document.querySelector('input[name="laudo-fcr"]:checked')?.value || '',
-                        sentimento: document.querySelector('input[name="laudo-sentimento"]:checked')?.value || '',
-                        procedencia: document.querySelector('input[name="laudo-procedencia"]:checked')?.value || '',
-                        acao: document.querySelector('input[name="laudo-acao"]:checked')?.value || '',
-                        obs: document.getElementById('laudo-obs').value.trim(),
-                        data: new Date().toLocaleString('pt-BR'),
-                        autor: app.currentUser ? app.currentUser.nome : 'Administração',
-                        status: 'concluido'
-                    };
-
-                    payload.status = 'concluido'; // Adicionando status
-                    this.list.push(payload);
-                    
-                    app.storage.saveLaudos().then(() => {
-                        app.ui.showAlert("Laudo Concluído", "Diagnóstico salvo com sucesso no banco de dados.", "success");
-                        // CORREÇÃO: Reset seguro separando campos de texto dos botões de seleção
-                        document.getElementById('laudo-id').value = '';
-                        document.getElementById('laudo-nome-op').value = '';
-                        document.getElementById('laudo-op').value = '';
-                        document.getElementById('laudo-tema').value = '';
-                        document.getElementById('laudo-motivo').value = '';
-                        document.getElementById('laudo-obs').value = '';
-                        
-                        // Desmarca todas as caixinhas e opções (Radio Buttons)
-                        document.querySelectorAll('input[type="radio"]').forEach(r => r.checked = false);
-                        
-                        app.ui.renderLaudosHistory();
-                    });
-
-                    app.ui.renderLaudosHistory();
-                },
-                exportToCSV() {
-                    if(this.list.length === 0) return app.ui.showAlert("Aviso", "Não há laudos para exportar.", "error");
-
-                    const rows = this.list.map(l => ({
-                        "Protocolo / ID": l.id,
-                        "Nome do Operador": l.nomeOp || 'N/A',
-                        "Operação": l.op,
-                        "Tema": l.tema,
-                        "Motivo Contato": l.motivo,
-                        "Classificação (Responsabilidade)": l.responsabilidade,
-                        "Origem do Problema": l.origem,
-                        "Habilidade do Operador": l.habilidade,
-                        "Resolução 1º Contato": l.fcr,
-                        "Sentimento Final": l.sentimento,
-                        "Procedência Nota Baixa": l.procedencia,
-                        "Ação Recomendada": l.acao,
-                        "Observação": l.obs,
-                        "Data Auditoria": l.data,
-                        "Auditor": l.autor
-                    }));
-
-                    const worksheet = XLSX.utils.json_to_sheet(rows);
-                    const workbook = XLSX.utils.book_new();
-                    XLSX.utils.book_append_sheet(workbook, worksheet, "Laudos_QBR");
-                    XLSX.writeFile(workbook, `Laudos_Estudos_${new Date().toISOString().split('T')[0]}.xlsx`);
-                }
-            },
 
             admin: {
                 // =========================================================================
@@ -66453,7 +66641,7 @@ Object.assign(app.ui, {
                                                 </div>
                                                 <div class="flex items-center gap-1.5 shrink-0">
                                                     ${focusNote ? `
-                                                        <button type="button" onclick="app.ui.gtdToggleDone('${focusNote.id}', true)" class="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition flex items-center gap-1">
+                                                        <button type="button" onclick="app.ui.gtdToggleDone('${focusNote.id}', true, this)" class="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition flex items-center gap-1 cursor-pointer">
                                                             <i class="fa-solid fa-check"></i> Concluir
                                                         </button>
                                                     ` : ''}
@@ -66666,7 +66854,7 @@ Object.assign(app.ui, {
                                                     ${leadPendingCnt > 0 ? `<span class="px-1.5 py-0.2 rounded-full bg-purple-100 dark:bg-purple-900/70 text-purple-700 dark:text-purple-300 text-[10px] font-black tabular-nums">${leadPendingCnt}</span>` : ''}
                                                 </button>`;
                                             })() : ''}
-                                            <button type="button" onclick="app.ui.gtdSetViewTab('revisao')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'revisao' ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
+                                            <button id="gtd-revisao-tab-btn" type="button" onclick="app.ui.gtdSetViewTab('revisao')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'revisao' ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'} ${(this._gtdJustCompletedPulse && (Date.now() - this._gtdJustCompletedPulse) < 1200) ? 'gtd-done-pulse' : ''}">
                                                 <i class="fa-solid fa-list-check"></i> Revisão &amp; Concluídas (${metrics.byStage.concluida})
                                             </button>
                                         </div>
@@ -66860,8 +67048,10 @@ Object.assign(app.ui, {
                                 ondragstart="app.ui.gtdOnDragStart(event, '${n.id}')" ondragend="app.ui.gtdOnDragEnd(event)">
                                 <div class="flex items-start justify-between gap-2 min-w-0">
                                     <div class="flex items-start gap-2.5 flex-1 min-w-0">
-                                        <button type="button" onclick="app.ui.gtdToggleDone('${n.id}')" class="mt-0.5 text-slate-300 hover:text-emerald-600 dark:text-slate-600 dark:hover:text-emerald-400 transition shrink-0 cursor-pointer" title="Concluir tarefa">
-                                            <i class="fa-regular fa-circle text-[15px]"></i>
+                                        <button type="button" onclick="app.ui.gtdToggleDone('${n.id}', false, this)" class="gtd-check-btn mt-0.5 w-[18px] h-[18px] rounded-full border-2 border-slate-300 dark:border-slate-600 hover:border-emerald-500 dark:hover:border-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 flex items-center justify-center shrink-0 cursor-pointer relative" title="Concluir tarefa">
+                                            <svg class="w-2.5 h-2.5 text-white opacity-0 scale-50 transition-all duration-200 gtd-check-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M3 8.5L6.5 12L13 4.5" />
+                                            </svg>
                                         </button>
                                         <textarea rows="1" style="field-sizing: content; overflow: hidden;" onfocus="const c=this.closest('.gtd-drag-card');if(c)c.draggable=false;" onblur="const c=this.closest('.gtd-drag-card');if(c)c.draggable=true;"
                                             oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'; app.ui.gtdUpdateFieldLive('${n.id}', 'text', this.value)"
@@ -67698,11 +67888,100 @@ Object.assign(app.ui, {
                         this.gtdRefresh(false);
                     },
 
-                    gtdToggleDone(id, fromFocus = false) {
+                    _playGtdCompleteSound() {
+                        try {
+                            const Ctx = window.AudioContext || window.webkitAudioContext;
+                            if (!Ctx) return;
+                            const ctx = new Ctx();
+                            const notes = [523.25, 659.25, 783.99, 1046.5];
+                            notes.forEach((freq, idx) => {
+                                const startAt = ctx.currentTime + (idx * 0.045);
+                                const osc = ctx.createOscillator();
+                                const gain = ctx.createGain();
+                                osc.type = idx === notes.length - 1 ? 'triangle' : 'sine';
+                                osc.frequency.setValueAtTime(freq, startAt);
+                                gain.gain.setValueAtTime(0.001, startAt);
+                                gain.gain.linearRampToValueAtTime(idx === notes.length - 1 ? 0.07 : 0.055, startAt + 0.015);
+                                gain.gain.exponentialRampToValueAtTime(0.0008, startAt + 0.24);
+                                osc.connect(gain);
+                                gain.connect(ctx.destination);
+                                osc.start(startAt);
+                                osc.stop(startAt + 0.26);
+                            });
+                            setTimeout(() => { try { ctx.close(); } catch (e) {} }, 600);
+                        } catch (e) {}
+                    },
+
+                    _triggerGtdCompleteFx(anchorEl = null, cardEl = null) {
+                        this._playGtdCompleteSound();
+
+                        let cx = Math.round(window.innerWidth * 0.5);
+                        let cy = Math.round(window.innerHeight * 0.35);
+                        const refEl = anchorEl || cardEl;
+                        if (refEl && typeof refEl.getBoundingClientRect === 'function') {
+                            const rect = refEl.getBoundingClientRect();
+                            if (rect && (rect.width > 0 || rect.height > 0)) {
+                                cx = Math.round(rect.left + rect.width / 2);
+                                cy = Math.round(rect.top + rect.height / 2);
+                            }
+                        }
+
+                        if (anchorEl && anchorEl.classList && anchorEl.classList.contains('gtd-check-btn')) {
+                            anchorEl.classList.add('is-completing');
+                            const wave = document.createElement('span');
+                            wave.className = 'gtd-check-shockwave';
+                            anchorEl.appendChild(wave);
+                        }
+                        if (cardEl && cardEl.classList) {
+                            cardEl.classList.add('gtd-card-completing');
+                        }
+
+                        const layer = document.createElement('div');
+                        layer.className = 'gtd-fx-layer';
+                        const colors = ['#10b981', '#34d399', '#6366f1', '#f59e0b', '#38bdf8', '#22c55e'];
+                        const totalParticles = 16;
+                        for (let i = 0; i < totalParticles; i++) {
+                            const p = document.createElement('span');
+                            p.className = 'gtd-fx-particle';
+                            const angle = ((Math.PI * 2) / totalParticles) * i + ((Math.random() - 0.5) * 0.28);
+                            const dist = 26 + Math.random() * 44;
+                            const tx = Math.round(Math.cos(angle) * dist);
+                            const ty = Math.round(Math.sin(angle) * dist - 8);
+                            const size = 4 + Math.round(Math.random() * 5);
+                            const color = colors[i % colors.length];
+                            p.style.left = `${cx}px`;
+                            p.style.top = `${cy}px`;
+                            p.style.width = `${i % 3 === 0 ? size + 3 : size}px`;
+                            p.style.height = `${i % 3 === 0 ? Math.max(3, size - 2) : size}px`;
+                            p.style.backgroundColor = color;
+                            p.style.borderRadius = i % 2 === 0 ? '9999px' : '2px';
+                            p.style.setProperty('--tx', `${tx}px`);
+                            p.style.setProperty('--ty', `${ty}px`);
+                            p.style.setProperty('--rot', `${Math.round((Math.random() - 0.5) * 320)}deg`);
+                            p.style.setProperty('--sc', (0.7 + Math.random() * 0.55).toFixed(2));
+                            layer.appendChild(p);
+                        }
+
+                        const badge = document.createElement('div');
+                        badge.className = 'gtd-fx-float';
+                        badge.style.left = `${cx}px`;
+                        badge.style.top = `${Math.max(36, cy - 6)}px`;
+                        badge.textContent = '+1 Concluída';
+                        layer.appendChild(badge);
+
+                        document.body.appendChild(layer);
+                        setTimeout(() => { try { layer.remove(); } catch (e) {} }, 800);
+                    },
+
+                    gtdToggleDone(id, fromFocus = false, triggerEl = null) {
                         const notes = app.gtd.loadNotes();
                         const cur = notes.find(n => n.id === id);
                         if (!cur) return;
                         const nextStatus = cur.gtdStatus === 'concluida' ? 'proxima' : 'concluida';
+
+                        if (!this._gtdCompletingIds) this._gtdCompletingIds = new Set();
+                        if (nextStatus === 'concluida' && this._gtdCompletingIds.has(id)) return;
+
                         app.gtd.updateNote(id, { gtdStatus: nextStatus });
                         if (cur.linkedDemandId && app.demandasGestao && app.demandasGestao.canAccess() && typeof app.demandasGestao.syncFromGtdToggle === 'function') {
                             app.demandasGestao.syncFromGtdToggle(cur.linkedDemandId, nextStatus === 'concluida');
@@ -67711,7 +67990,32 @@ Object.assign(app.ui, {
                         if (nextStatus === 'concluida' && (fromFocus || fState.noteId === id)) {
                             this.gtdClearFocus();
                         }
-                        this.showNotification(nextStatus === 'concluida' ? 'Entrega concluída!' : 'Tarefa reaberta.', 'success', 1600);
+
+                        if (nextStatus === 'concluida') {
+                            this._gtdCompletingIds.add(id);
+                            const cardEl = (triggerEl && typeof triggerEl.closest === 'function' ? triggerEl.closest('.gtd-drag-card') : null)
+                                || document.querySelector(`.gtd-drag-card[data-note-id="${id}"]`);
+                            const anchorEl = (triggerEl && triggerEl.nodeType === 1)
+                                ? triggerEl
+                                : (cardEl ? cardEl.querySelector('.gtd-check-btn') : null);
+                            this._triggerGtdCompleteFx(anchorEl, cardEl);
+                            this._gtdJustCompletedPulse = Date.now();
+                            this.showNotification('Entrega concluída!', 'success', 1600);
+
+                            if (this._gtdPendingRefreshTimer) clearTimeout(this._gtdPendingRefreshTimer);
+                            const delayMs = cardEl ? 360 : 120;
+                            this._gtdPendingRefreshTimer = setTimeout(() => {
+                                this._gtdCompletingIds.clear();
+                                this.gtdRefresh(false);
+                                if (app.currentTab === 'home') {
+                                    const hc = document.getElementById('view-container-home');
+                                    if (hc) this.renderView_Home(hc);
+                                }
+                            }, delayMs);
+                            return;
+                        }
+
+                        this.showNotification('Tarefa reaberta.', 'success', 1600);
                         this.gtdRefresh(false);
                         if (app.currentTab === 'home') {
                             const hc = document.getElementById('view-container-home');
@@ -67801,7 +68105,13 @@ Object.assign(app.ui, {
                             this.showNotification(`Classificado como ${app.gtd.TRIAD_SPHERES[colId]?.label || colId}!`, 'success', 1500);
                         } else {
                             app.gtd.updateNote(dragId, { gtdStatus: colId });
-                            this.showNotification(`Movido para ${app.gtd.GTD_STAGES[colId]?.label || colId}!`, 'success', 1500);
+                            if (colId === 'concluida') {
+                                this._triggerGtdCompleteFx(colEl, null);
+                                this._gtdJustCompletedPulse = Date.now();
+                                this.showNotification('Entrega concluída!', 'success', 1600);
+                            } else {
+                                this.showNotification(`Movido para ${app.gtd.GTD_STAGES[colId]?.label || colId}!`, 'success', 1500);
+                            }
                         }
                         this.gtdRefresh(false);
                     },
@@ -68282,7 +68592,7 @@ Object.assign(app.ui, {
                                                     Ir p/ 25m
                                                 </button>
                                             ` : (focusNote ? `
-                                                <button type="button" onclick="app.ui.gtdToggleDone('${focusNote.id}', true)" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black transition flex items-center gap-1" title="Marcar tarefa em foco como concluída">
+                                                <button type="button" onclick="app.ui.gtdToggleDone('${focusNote.id}', true, this)" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black transition flex items-center gap-1 cursor-pointer" title="Marcar tarefa em foco como concluída">
                                                     <i class="fa-solid fa-check text-[10px]"></i> Concluir
                                                 </button>
                                             ` : '')}
@@ -70708,7 +71018,7 @@ app.recurringReminders = {
         r.ativo = r.ativo !== false;
         r.categoria = r.categoria || 'Rotina';
         r.prioridade = ['normal', 'alta', 'critica'].includes(r.prioridade) ? r.prioridade : 'alta';
-        r.tipoRecorrencia = ['diario', 'dias_uteis', 'semanal', 'mensal', 'intervalo_min', 'data_unica'].includes(r.tipoRecorrencia)
+        r.tipoRecorrencia = ['diario', 'dias_uteis', 'semanal', 'mensal', 'mensal_dia_util', 'intervalo_min', 'data_unica'].includes(r.tipoRecorrencia)
             ? r.tipoRecorrencia
             : 'diario';
         r.horario = /^\d{2}:\d{2}$/.test(String(r.horario || '')) ? String(r.horario) : '09:00';
@@ -70718,6 +71028,10 @@ app.recurringReminders = {
         r.diaMes = (r.diaMes !== undefined && r.diaMes !== null && !isNaN(Number(r.diaMes)))
             ? Math.min(31, Math.max(0, parseInt(r.diaMes, 10)))
             : 1;
+        r.diaUtilMes = (r.diaUtilMes !== undefined && r.diaUtilMes !== null && !isNaN(Number(r.diaUtilMes)))
+            ? Math.min(23, Math.max(0, parseInt(r.diaUtilMes, 10)))
+            : 3;
+        r.mensalPularFds = !!r.mensalPularFds;
         r.intervaloMinutos = Math.max(5, parseInt(r.intervaloMinutos, 10) || 60);
         r.dataUnica = String(r.dataUnica || '').trim();
         r.somAtivo = r.somAtivo !== false;
@@ -70873,11 +71187,56 @@ app.recurringReminders = {
         return `${d.getFullYear()}-${this._pad2(d.getMonth() + 1)}-${this._pad2(d.getDate())}`;
     },
 
-    _parseTimeToday(hhmm, baseDate) {
+    _parseTimeParts(hhmm) {
         const parts = String(hhmm || '09:00').split(':');
         const hh = Math.min(23, Math.max(0, parseInt(parts[0], 10) || 9));
         const mm = Math.min(59, Math.max(0, parseInt(parts[1], 10) || 0));
+        return [hh, mm];
+    },
+
+    _parseTimeToday(hhmm, baseDate) {
+        const [hh, mm] = this._parseTimeParts(hhmm);
         return new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate(), hh, mm, 0, 0).getTime();
+    },
+
+    // Retorna o N-ésimo dia útil do mês (apenas Seg a Sex; desconsidera sábado e domingo). n=0 retorna o último dia útil.
+    _getNthBusinessDayOfMonth(year, monthIndex, n) {
+        const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+        const businessDays = [];
+        for (let d = 1; d <= lastDay; d++) {
+            const dow = new Date(year, monthIndex, d).getDay();
+            if (dow >= 1 && dow <= 5) businessDays.push(d);
+        }
+        if (businessDays.length === 0) return lastDay;
+        const parsed = parseInt(n, 10);
+        if (parsed === 0) return businessDays[businessDays.length - 1];
+        const idx = Math.min(businessDays.length - 1, Math.max(0, (parsed || 1) - 1));
+        return businessDays[idx];
+    },
+
+    _resolveMensalTriggerDate(year, monthIndex, diaMes, pularFds = false) {
+        const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+        const targetDay = diaMes === 0 ? lastDay : Math.min(lastDay, Math.max(1, diaMes));
+        const dt = new Date(year, monthIndex, targetDay);
+        if (pularFds) {
+            const wd = dt.getDay();
+            if (wd === 6) dt.setDate(dt.getDate() + 2);
+            else if (wd === 0) dt.setDate(dt.getDate() + 1);
+        }
+        return dt;
+    },
+
+    _getBusinessDayPreviewText(n, refDate = new Date()) {
+        const diasShort = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+        const fmtMonth = (y, m) => {
+            const d = this._getNthBusinessDayOfMonth(y, m, n);
+            const dt = new Date(y, m, d);
+            return `${diasShort[dt.getDay()]}, ${this._pad2(d)}/${this._pad2(m + 1)}/${y}`;
+        };
+        const y0 = refDate.getFullYear();
+        const m0 = refDate.getMonth();
+        const nextDt = new Date(y0, m0 + 1, 1);
+        return `Este mês: ${fmtMonth(y0, m0)} · Próx. mês: ${fmtMonth(nextDt.getFullYear(), nextDt.getMonth())}`;
     },
 
     _evalReminder(item, nowMs = Date.now()) {
@@ -70902,12 +71261,26 @@ app.recurringReminders = {
             cycleKey = todayIso;
         } else if (r.tipoRecorrencia === 'mensal') {
             isScheduledCycle = true;
+            const [hh, mm] = this._parseTimeParts(r.horario);
+            const dtCurr = this._resolveMensalTriggerDate(now.getFullYear(), now.getMonth(), r.diaMes, r.mensalPularFds);
             cycleKey = monthKey;
-            const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-            const targetDay = r.diaMes === 0 ? lastDay : Math.min(lastDay, Math.max(1, r.diaMes));
-            const parts = String(r.horario || '09:00').split(':');
-            const hh = Math.min(23, Math.max(0, parseInt(parts[0], 10) || 9));
-            const mm = Math.min(59, Math.max(0, parseInt(parts[1], 10) || 0));
+            triggerTs = new Date(dtCurr.getFullYear(), dtCurr.getMonth(), dtCurr.getDate(), hh, mm, 0, 0).getTime();
+
+            if (r.mensalPularFds) {
+                const prevBase = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                const prevMonthKey = `${prevBase.getFullYear()}-${this._pad2(prevBase.getMonth() + 1)}`;
+                const dtPrev = this._resolveMensalTriggerDate(prevBase.getFullYear(), prevBase.getMonth(), r.diaMes, true);
+                const prevTs = new Date(dtPrev.getFullYear(), dtPrev.getMonth(), dtPrev.getDate(), hh, mm, 0, 0).getTime();
+                if (dtPrev.getMonth() === now.getMonth() && nowMs >= prevTs && r.ultimoCicloConcluido !== prevMonthKey && r.dispensadoCiclo !== prevMonthKey) {
+                    cycleKey = prevMonthKey;
+                    triggerTs = prevTs;
+                }
+            }
+        } else if (r.tipoRecorrencia === 'mensal_dia_util') {
+            isScheduledCycle = true;
+            cycleKey = monthKey;
+            const targetDay = this._getNthBusinessDayOfMonth(now.getFullYear(), now.getMonth(), r.diaUtilMes);
+            const [hh, mm] = this._parseTimeParts(r.horario);
             triggerTs = new Date(now.getFullYear(), now.getMonth(), targetDay, hh, mm, 0, 0).getTime();
         } else if (r.tipoRecorrencia === 'intervalo_min') {
             isScheduledCycle = true;
@@ -70960,7 +71333,14 @@ app.recurringReminders = {
         }
         if (r.tipoRecorrencia === 'mensal') {
             const dTxt = r.diaMes === 0 ? 'Último dia do mês' : `Todo dia ${this._pad2(r.diaMes)}`;
-            return `${dTxt} às ${r.horario}`;
+            const pularTxt = r.mensalPularFds ? ' (próx. dia útil se Sáb/Dom)' : '';
+            return `${dTxt}${pularTxt} às ${r.horario}`;
+        }
+        if (r.tipoRecorrencia === 'mensal_dia_util') {
+            const now = new Date();
+            const dMes = this._getNthBusinessDayOfMonth(now.getFullYear(), now.getMonth(), r.diaUtilMes);
+            const nTxt = r.diaUtilMes === 0 ? 'Último dia útil do mês' : `${r.diaUtilMes}º dia útil do mês`;
+            return `${nTxt} (Seg–Sex · ${this._pad2(dMes)}/${this._pad2(now.getMonth() + 1)} neste mês) às ${r.horario}`;
         }
         if (r.tipoRecorrencia === 'intervalo_min') {
             const mins = r.intervaloMinutos || 60;
@@ -71285,9 +71665,32 @@ app.recurringReminders = {
     onFormTypeChange(tipo) {
         document.getElementById('rec-form-dias-semana-wrap')?.classList.toggle('hidden', tipo !== 'semanal');
         document.getElementById('rec-form-dia-mes-wrap')?.classList.toggle('hidden', tipo !== 'mensal');
+        document.getElementById('rec-form-dia-util-wrap')?.classList.toggle('hidden', tipo !== 'mensal_dia_util');
+        document.getElementById('rec-form-mensal-pular-wrap')?.classList.toggle('hidden', tipo !== 'mensal');
         document.getElementById('rec-form-intervalo-wrap')?.classList.toggle('hidden', tipo !== 'intervalo_min');
         document.getElementById('rec-form-data-unica-wrap')?.classList.toggle('hidden', tipo !== 'data_unica');
         document.getElementById('rec-form-horario-wrap')?.classList.toggle('hidden', tipo === 'intervalo_min');
+        if (tipo === 'mensal_dia_util') this._updateBusinessDayPreview();
+    },
+
+    _updateBusinessDayPreview() {
+        const prevEl = document.getElementById('rec-form-dia-util-preview');
+        const selEl = document.getElementById('rec-form-dia-util');
+        if (!prevEl || !selEl) return;
+        const n = parseInt(selEl.value, 10);
+        prevEl.textContent = this._getBusinessDayPreviewText(isNaN(n) ? 3 : n);
+    },
+
+    _switchToMensalDiaUtil() {
+        const tipoSel = document.getElementById('rec-form-tipo');
+        const diaMesSel = document.getElementById('rec-form-dia-mes');
+        const diaUtilSel = document.getElementById('rec-form-dia-util');
+        if (!tipoSel) return;
+        const dRaw = parseInt(diaMesSel?.value || '3', 10);
+        const mapped = isNaN(dRaw) ? 3 : (dRaw === 0 ? 0 : Math.min(23, Math.max(1, dRaw)));
+        tipoSel.value = 'mensal_dia_util';
+        if (diaUtilSel) diaUtilSel.value = String(mapped);
+        this.onFormTypeChange('mensal_dia_util');
     },
 
     toggleFormWeekday(btn) {
@@ -71308,7 +71711,11 @@ app.recurringReminders = {
         const observacao = (document.getElementById('rec-form-obs')?.value || '').trim();
         const tipoRecorrencia = document.getElementById('rec-form-tipo')?.value || 'diario';
         const horario = document.getElementById('rec-form-horario')?.value || '09:00';
-        const diaMes = parseInt(document.getElementById('rec-form-dia-mes')?.value, 10) || 0;
+        const diaMesRaw = parseInt(document.getElementById('rec-form-dia-mes')?.value, 10);
+        const diaMes = isNaN(diaMesRaw) ? 1 : diaMesRaw;
+        const diaUtilRaw = parseInt(document.getElementById('rec-form-dia-util')?.value, 10);
+        const diaUtilMes = isNaN(diaUtilRaw) ? 3 : diaUtilRaw;
+        const mensalPularFds = !!document.getElementById('rec-form-mensal-pular-fds')?.checked;
         const intervaloMinutos = Math.max(5, parseInt(document.getElementById('rec-form-intervalo')?.value, 10) || 60);
         const dataUnica = document.getElementById('rec-form-data-unica')?.value || '';
         const categoria = document.getElementById('rec-form-cat')?.value || 'Rotina';
@@ -71339,6 +71746,8 @@ app.recurringReminders = {
             horario,
             diasSemana: diasSemana.length > 0 ? diasSemana : [1, 2, 3, 4, 5],
             diaMes,
+            diaUtilMes,
+            mensalPularFds,
             intervaloMinutos,
             dataUnica,
             categoria,
@@ -71383,7 +71792,9 @@ app.recurringReminders = {
             tipoRecorrencia: 'dias_uteis',
             horario: '09:00',
             diasSemana: [1, 2, 3, 4, 5],
-            diaMes: 5,
+            diaMes: 3,
+            diaUtilMes: 3,
+            mensalPularFds: false,
             intervaloMinutos: 60,
             dataUnica: this._formatDateIso(new Date()),
             categoria: 'Rotina',
@@ -71431,7 +71842,7 @@ app.recurringReminders = {
                         class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-amber-500">
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                     <div class="sm:col-span-4">
                         <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Frequência</label>
                         <select id="rec-form-tipo" onchange="app.recurringReminders.onFormTypeChange(this.value)"
@@ -71440,6 +71851,7 @@ app.recurringReminders = {
                             <option value="dias_uteis" ${f.tipoRecorrencia === 'dias_uteis' ? 'selected' : ''}>Dias úteis (Seg a Sex)</option>
                             <option value="semanal" ${f.tipoRecorrencia === 'semanal' ? 'selected' : ''}>Dias específicos da semana</option>
                             <option value="mensal" ${f.tipoRecorrencia === 'mensal' ? 'selected' : ''}>Mensal (dia específico do mês)</option>
+                            <option value="mensal_dia_util" ${f.tipoRecorrencia === 'mensal_dia_util' ? 'selected' : ''}>Mensal (Nº dia útil · sem Sáb/Dom)</option>
                             <option value="intervalo_min" ${f.tipoRecorrencia === 'intervalo_min' ? 'selected' : ''}>A cada X minutos / horas</option>
                             <option value="data_unica" ${f.tipoRecorrencia === 'data_unica' ? 'selected' : ''}>Data e hora específica</option>
                         </select>
@@ -71451,12 +71863,31 @@ app.recurringReminders = {
                             class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none">
                     </div>
 
-                    <div id="rec-form-dia-mes-wrap" class="sm:col-span-3 ${f.tipoRecorrencia === 'mensal' ? '' : 'hidden'}">
-                        <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Dia do Mês</label>
+                    <div id="rec-form-dia-mes-wrap" class="sm:col-span-5 ${f.tipoRecorrencia === 'mensal' ? '' : 'hidden'}">
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Dia Corrido do Mês</label>
                         <select id="rec-form-dia-mes" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none">
                             ${Array.from({ length: 31 }, (_, i) => i + 1).map(d => `<option value="${d}" ${f.diaMes === d ? 'selected' : ''}>Dia ${d}</option>`).join('')}
                             <option value="0" ${f.diaMes === 0 ? 'selected' : ''}>Último dia do mês</option>
                         </select>
+                        <button type="button" onclick="app.recurringReminders._switchToMensalDiaUtil()" class="mt-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">
+                            Contar só dias úteis (sem Sáb/Dom)? Trocar para Nº dia útil
+                        </button>
+                    </div>
+
+                    <div id="rec-form-dia-util-wrap" class="sm:col-span-5 ${f.tipoRecorrencia === 'mensal_dia_util' ? '' : 'hidden'}">
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Dia Útil do Mês (Seg a Sex)</label>
+                        <select id="rec-form-dia-util" onchange="app.recurringReminders._updateBusinessDayPreview()" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none">
+                            ${Array.from({ length: 23 }, (_, i) => i + 1).map(d => `<option value="${d}" ${f.diaUtilMes === d ? 'selected' : ''}>${d}º dia útil (sem Sáb/Dom)</option>`).join('')}
+                            <option value="0" ${f.diaUtilMes === 0 ? 'selected' : ''}>Último dia útil do mês</option>
+                        </select>
+                        <div id="rec-form-dia-util-preview" class="mt-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">${esc(this._getBusinessDayPreviewText(f.diaUtilMes))}</div>
+                    </div>
+
+                    <div id="rec-form-mensal-pular-wrap" class="sm:col-span-7 ${f.tipoRecorrencia === 'mensal' ? '' : 'hidden'}">
+                        <label class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer select-none w-full">
+                            <input type="checkbox" id="rec-form-mensal-pular-fds" ${f.mensalPularFds ? 'checked' : ''} class="w-4 h-4 rounded accent-amber-500 cursor-pointer">
+                            <span>Se cair em Sáb/Dom, adiar para o próximo dia útil (Seg)</span>
+                        </label>
                     </div>
 
                     <div id="rec-form-intervalo-wrap" class="sm:col-span-3 ${f.tipoRecorrencia === 'intervalo_min' ? '' : 'hidden'}">
@@ -80445,7 +80876,7 @@ app.mintZenTeste = {
             'meu_painel': 'user-check',
             'ranking_monitorias': 'award',
             'pesquisa_treinamento': 'clipboard-check',
-            'dashboard_estudos': 'file-bar-chart',
+            'gestao_laudos': 'folder-check',
             'cadastros': 'clipboard-edit',
             'import_monitorias': 'file-spreadsheet',
             'diario_bordo': 'book-open-check',
@@ -80476,7 +80907,7 @@ app.mintZenTeste = {
             'regras': 'shield-check',
             'legal': 'scale',
             'registrar_acao': 'plus-circle',
-            'laudos_estudos': 'stethoscope',
+            'laudos_atendimento': 'file-signature',
             'perfil': 'user'
         };
         return icons[tabId] || 'circle-dot';
@@ -83907,6 +84338,1671 @@ app.chamadosGlpi = {
                 </div>
 
                 <div id="glpi-list-wrap">${this._buildTicketsListHtml()}</div>
+            </div>
+        `;
+    }
+};
+
+// =========================================================================
+// MÓDULO: LAUDOS DE ATENDIMENTO (EMISSÃO QUALIDADE + PDF EXECUTIVO + GESTÃO)
+// =========================================================================
+app.laudosAtendimento = {
+    STORAGE_KEY: 'soft_laudos_atendimento_v1',
+    FIREBASE_NODE: 'sistema_bonificacao/laudos_atendimento',
+    items: {},
+    _loadedCloud: false,
+    _loadingCloud: false,
+    _lastCloudFetchTs: 0,
+    _lastSyncLabel: '',
+    _editingId: null,
+    _modalId: 'laudo-atendimento-modal',
+    _ui: {
+        searchEmitir: '',
+        searchGestao: '',
+        opFilter: 'TODAS',
+        monitorFilter: 'TODOS',
+        procFilter: 'TODAS',
+        escalaFilter: 'TODAS',
+        statusFilter: 'TODOS',
+        monthFilter: ''
+    },
+
+    MOTIVOS_LAUDO: [
+        'Atendimento Inadequado',
+        'Abandono / Desconexão Intencional',
+        'Falha de Procedimento',
+        'Quebra de Sigilo / Segurança',
+        'Transferência Indevida',
+        'Erro de Informação / Registro',
+        'Conduta / Postura',
+        'Ouvidoria / Reclamação do Cliente',
+        'Sem Falha / Improcedente'
+    ],
+
+    ESCALAS_PEDAGOGICAS: [
+        'Orientação Verbal / Feedback',
+        'Advertência Verbal',
+        'Advertência Escrita',
+        'Suspensão',
+        'Desligamento',
+        'Sem Medida Disciplinar (Improcedente)'
+    ],
+
+    TIPOS_FALHA: [
+        'Comportamental',
+        'Processual',
+        'Técnica / Sistêmica',
+        'Comunicação / Postura',
+        'Comportamental e Processual',
+        'Não Aplicável (Improcedente)'
+    ],
+
+    PROCEDENCIA_META: {
+        'Procedente': {
+            label: 'Procedente',
+            badge: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800',
+            pdfBg: [254, 242, 242],
+            pdfText: [185, 28, 28],
+            pdfBorder: [252, 165, 165]
+        },
+        'Parcialmente Procedente': {
+            label: 'Parcialmente Procedente',
+            badge: 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+            pdfBg: [255, 251, 235],
+            pdfText: [180, 83, 9],
+            pdfBorder: [252, 211, 77]
+        },
+        'Improcedente': {
+            label: 'Improcedente',
+            badge: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+            pdfBg: [236, 253, 245],
+            pdfText: [4, 120, 87],
+            pdfBorder: [110, 231, 183]
+        }
+    },
+
+    STATUS_GESTAO_META: {
+        emitido: {
+            id: 'emitido',
+            label: 'Emitido',
+            dot: 'bg-sky-500',
+            badge: 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800'
+        },
+        em_tratativa: {
+            id: 'em_tratativa',
+            label: 'Em Tratativa',
+            dot: 'bg-amber-500',
+            badge: 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+        },
+        concluido: {
+            id: 'concluido',
+            label: 'Aplicado / Concluído',
+            dot: 'bg-emerald-500',
+            badge: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+        },
+        arquivado: {
+            id: 'arquivado',
+            label: 'Arquivado',
+            dot: 'bg-slate-400',
+            badge: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+        }
+    },
+
+    canEmit() {
+        if (app.isAdmin) return true;
+        if (!app.currentUser || app.isGuest) return false;
+        const tipo = String(app.currentUser.tipoAcesso || '').trim();
+        if (['Qualidade', 'Jovem Aprendiz', 'Gestor', 'Gerente', 'Dev'].includes(tipo)) return true;
+        const abas = (app.ui && typeof app.ui.getEffectiveUserTabs === 'function')
+            ? app.ui.getEffectiveUserTabs(app.currentUser)
+            : (Array.isArray(app.currentUser.abasLiberadas) ? app.currentUser.abasLiberadas : []);
+        return abas.includes('laudos_atendimento');
+    },
+
+    canManage() {
+        if (app.isAdmin) return true;
+        if (!app.currentUser || app.isGuest) return false;
+        const tipo = String(app.currentUser.tipoAcesso || '').trim();
+        return ['Gestor', 'Gerente', 'Dev'].includes(tipo);
+    },
+
+    _esc(v) {
+        return (app.utils && typeof app.utils.escapeHtml === 'function')
+            ? app.utils.escapeHtml(v)
+            : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    },
+
+    _todayIso() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    },
+
+    _fmtDateBR(isoOrStr) {
+        const s = String(isoOrStr || '').trim();
+        if (!s) return '-';
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+            const p = s.slice(0, 10).split('-');
+            return `${p[2]}/${p[1]}/${p[0]}`;
+        }
+        return s;
+    },
+
+    _fmtDateTimeBR(ts) {
+        const d = new Date(Number(ts || Date.now()));
+        if (isNaN(d.getTime())) return '-';
+        return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    },
+
+    _getMe() {
+        if (app.isAdmin && !app.currentUser) {
+            return { matricula: 'ADMIN', nome: 'GESTÃO MASTER', tipoAcesso: 'Dev' };
+        }
+        const u = app.currentUser || {};
+        const normMat = (app.storage && typeof app.storage._normalizeMat === 'function')
+            ? app.storage._normalizeMat(u.matricula || 'ADMIN')
+            : String(u.matricula || 'ADMIN').trim().toUpperCase();
+        return {
+            matricula: normMat,
+            nome: String(u.nome || u.matricula || 'Qualidade').trim(),
+            tipoAcesso: String(u.tipoAcesso || 'Qualidade').trim()
+        };
+    },
+
+    _generateControleCode() {
+        const d = new Date();
+        const prefix = `${String(d.getFullYear()).slice(-2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+        const existingCodes = new Set(Object.values(this.items || {}).map(i => String(i && i.controle || '').trim()));
+        for (let seq = 1; seq <= 9999; seq++) {
+            const candidate = `${prefix}${String(seq).padStart(4, '0')}`;
+            if (!existingCodes.has(candidate)) return candidate;
+        }
+        return `${prefix}${String(Math.floor(1000 + Math.random() * 8999))}`;
+    },
+
+    _normalizeItem(raw) {
+        const r = (raw && typeof raw === 'object') ? { ...raw } : {};
+        if (!r.id) r.id = 'laudo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        r.controle = String(r.controle || '').trim();
+        r.dataSolicitacao = String(r.dataSolicitacao || '').trim();
+        r.dataAvaliacao = String(r.dataAvaliacao || this._todayIso()).trim();
+        r.dataContatoAudio = String(r.dataContatoAudio || '').trim();
+        r.solicitante = String(r.solicitante || '').trim();
+        r.monitorResponsavel = String(r.monitorResponsavel || '').trim();
+        r.operador = String(r.operador || '').trim();
+        r.motivoLaudo = String(r.motivoLaudo || '').trim();
+        r.escalaPedagogica = String(r.escalaPedagogica || '').trim();
+        r.operacao = String(r.operacao || '').trim();
+        r.relatoResumo = String(r.relatoResumo || '').trim();
+        r.idLigacao = String(r.idLigacao || '').trim();
+        r.dataHoraContato = String(r.dataHoraContato || '').trim();
+        r.relatoDetalhes = String(r.relatoDetalhes || '').trim();
+        r.reclamacaoProcedente = this.PROCEDENCIA_META[r.reclamacaoProcedente] ? r.reclamacaoProcedente : 'Procedente';
+        r.tipoFalha = String(r.tipoFalha || '').trim();
+        r.oportunidadesMelhoria = String(r.oportunidadesMelhoria || '').trim();
+        r.statusGestao = this.STATUS_GESTAO_META[r.statusGestao] ? r.statusGestao : 'emitido';
+        r.parecerGestao = String(r.parecerGestao || '').trim();
+        r.criadoPorMat = String(r.criadoPorMat || '').trim().toUpperCase();
+        r.criadoPorNome = String(r.criadoPorNome || r.monitorResponsavel || 'Qualidade').trim();
+        r.criadoPorRole = String(r.criadoPorRole || '').trim();
+        r.atualizadoPor = String(r.atualizadoPor || r.criadoPorNome || '').trim();
+        r.criadoEm = Number(r.criadoEm || Date.now());
+        r.atualizadoEm = Number(r.atualizadoEm || r.criadoEm);
+        return r;
+    },
+
+    _buildRelatoEvidenceText(item) {
+        const lines = [];
+        if (item.idLigacao) lines.push(`ID da ligação: ${item.idLigacao}`);
+        if (item.dataHoraContato) lines.push(`Data/Hora: ${item.dataHoraContato}`);
+        if (item.relatoDetalhes) {
+            if (lines.length > 0) lines.push('');
+            lines.push(item.relatoDetalhes);
+        }
+        return lines.join('\n').trim();
+    },
+
+    _getOperacoesList() {
+        const ops = new Set();
+        Object.values(app.operacoesList || {}).forEach(o => {
+            if (o && o.nome) ops.add(String(o.nome).trim());
+        });
+        (app.users || []).forEach(u => {
+            if (u && u.operacao) ops.add(String(u.operacao).trim());
+        });
+        Object.values(this.items || {}).forEach(it => {
+            if (it && it.operacao) ops.add(String(it.operacao).trim());
+        });
+        return Array.from(ops).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    },
+
+    _buildSuggestionsLists() {
+        const solicitantes = new Set();
+        const monitores = new Set();
+        const operadores = new Set();
+        (app.users || []).forEach(u => {
+            if (!u || !u.nome) return;
+            const nome = String(u.nome).trim();
+            const tipo = String(u.tipoAcesso || '').trim();
+            const cargo = String(u.cargo || '').trim();
+            if (['Gestor', 'Gerente', 'Dev'].includes(tipo) || /supervis|coord|gerent|gestor/i.test(cargo)) {
+                solicitantes.add(nome);
+            }
+            if ((typeof app.isUserQualidade === 'function' && app.isUserQualidade(u)) || tipo === 'Qualidade') {
+                monitores.add(nome);
+            }
+            if (tipo === 'Operador' || /operador|atendente|agente/i.test(cargo) || u.operacao) {
+                operadores.add(nome);
+            }
+        });
+        Object.values(this.items || {}).forEach(it => {
+            if (!it) return;
+            if (it.solicitante) solicitantes.add(it.solicitante);
+            if (it.monitorResponsavel) monitores.add(it.monitorResponsavel);
+            if (it.operador) operadores.add(it.operador);
+        });
+        return {
+            solicitantes: Array.from(solicitantes).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+            monitores: Array.from(monitores).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+            operadores: Array.from(operadores).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+        };
+    },
+
+    _onOperadorInput(val) {
+        const nomeNorm = String(val || '').trim().toLowerCase();
+        if (!nomeNorm) return;
+        const userMatch = (app.users || []).find(u => u && String(u.nome || '').trim().toLowerCase() === nomeNorm);
+        if (userMatch && userMatch.operacao) {
+            const opSel = document.getElementById('laudo-atd-operacao');
+            if (opSel && !opSel.value) {
+                const targetOp = String(userMatch.operacao).trim();
+                const hasOpt = Array.from(opSel.options).some(o => o.value === targetOp);
+                if (hasOpt) {
+                    opSel.value = targetOp;
+                    this._toggleCustomSelect('laudo-atd-operacao', 'laudo-atd-operacao-outro-wrap');
+                }
+            }
+        }
+    },
+
+    _toggleCustomSelect(selectId, wrapId) {
+        const sel = document.getElementById(selectId);
+        const wrap = document.getElementById(wrapId);
+        if (!sel || !wrap) return;
+        wrap.classList.toggle('hidden', sel.value !== '__OUTRO__');
+    },
+
+    _getSelectOrCustomValue(selectId, customInputId) {
+        const selVal = String(document.getElementById(selectId)?.value || '').trim();
+        if (selVal === '__OUTRO__') {
+            return String(document.getElementById(customInputId)?.value || '').trim();
+        }
+        return selVal;
+    },
+
+    _setSelectOrCustomValue(selectId, customWrapId, customInputId, val) {
+        const sel = document.getElementById(selectId);
+        const wrap = document.getElementById(customWrapId);
+        const customInp = document.getElementById(customInputId);
+        if (!sel) return;
+        const cleanVal = String(val || '').trim();
+        if (!cleanVal) {
+            sel.value = '';
+            if (wrap) wrap.classList.add('hidden');
+            if (customInp) customInp.value = '';
+            return;
+        }
+        const matched = Array.from(sel.options).find(o => o.value.toLowerCase() === cleanVal.toLowerCase() && o.value !== '__OUTRO__');
+        if (matched) {
+            sel.value = matched.value;
+            if (wrap) wrap.classList.add('hidden');
+            if (customInp) customInp.value = '';
+        } else {
+            sel.value = '__OUTRO__';
+            if (wrap) wrap.classList.remove('hidden');
+            if (customInp) customInp.value = cleanVal;
+        }
+    },
+
+    applySuggestedOportunidade() {
+        const proc = document.querySelector('input[name="laudo-atd-procedencia"]:checked')?.value || 'Procedente';
+        const falha = this._getSelectOrCustomValue('laudo-atd-falha', 'laudo-atd-falha-outro') || 'comportamental';
+        const textarea = document.getElementById('laudo-atd-oportunidades');
+        if (!textarea) return;
+        if (proc === 'Improcedente') {
+            textarea.value = 'Após análise do setor de Qualidade da SoftMarketing, verificou-se que o atendimento seguiu os procedimentos operacionais vigentes, não sendo constatada falha do colaborador. Sugerimos registrar a conformidade na devolução ao solicitante.';
+            return;
+        }
+        const falhaTxt = falha.toLowerCase();
+        textarea.value = `Após análise do setor de Qualidade da SoftMarketing, identificamos falha ${falhaTxt}. Sugerimos feedback da gestão para reorientar o colaborador sobre a importância de manter o foco durante o atendimento, realizar a correta conferência dos dados do cliente/beneficiário, cumprir os fluxos obrigatórios e garantir o registro adequado do protocolo e das tratativas realizadas. Realizar acompanhamento do colaborador para análise evolutiva e seguir com a escala pedagógica de acordo com o seu histórico.`;
+    },
+
+    _loadLocal() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(this.STORAGE_KEY) || 'null');
+            if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                Object.keys(raw).forEach(k => {
+                    const item = raw[k];
+                    if (!item || typeof item !== 'object') return;
+                    const norm = this._normalizeItem({ ...item, id: item.id || k });
+                    const cur = this.items[norm.id];
+                    if (!cur || Number(norm.atualizadoEm || 0) >= Number(cur.atualizadoEm || 0)) {
+                        this.items[norm.id] = norm;
+                    }
+                });
+            }
+        } catch (e) {}
+    },
+
+    _saveLocal() {
+        try {
+            localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.items || {}));
+        } catch (e) {}
+    },
+
+    _notify(msg, type = 'info', ms = 2800) {
+        if (app.ui && typeof app.ui.showToast === 'function') {
+            app.ui.showToast(msg, type, ms);
+        } else if (app.ui && typeof app.ui.showNotification === 'function') {
+            app.ui.showNotification(msg, type, ms);
+        }
+    },
+
+    _updateSyncUi(customTxt = null) {
+        ['laudos-emitir-sync-status', 'laudos-gestao-sync-status'].forEach(elId => {
+            const el = document.getElementById(elId);
+            if (el) {
+                el.textContent = customTxt || (this._lastSyncLabel ? `Nuvem: ${this._lastSyncLabel}` : 'Sincronizado localmente');
+            }
+        });
+    },
+
+    async ensureLoaded(force = false) {
+        if (!this.canEmit() && !this.canManage()) return false;
+        this._loadLocal();
+        const stale = (Date.now() - Number(this._lastCloudFetchTs || 0)) > 20000;
+        if (this._loadedCloud && !force && !stale) return true;
+        if (window.__TEST_MODE__ || !app.storage || typeof app.storage._fetchFirebaseNodeFast !== 'function') {
+            this._loadedCloud = true;
+            this._updateSyncUi();
+            return false;
+        }
+        if (this._loadingCloud) return false;
+        this._loadingCloud = true;
+        this._updateSyncUi('Sincronizando...');
+        try {
+            const res = await app.storage._fetchFirebaseNodeFast(this.FIREBASE_NODE, 350, 12000);
+            if (res && res.ok) {
+                if (res.val && typeof res.val === 'object') {
+                    const nextMap = {};
+                    Object.entries(res.val).forEach(([k, v]) => {
+                        if (!v || typeof v !== 'object') return;
+                        const norm = this._normalizeItem({ ...v, id: v.id || k });
+                        nextMap[norm.id] = norm;
+                    });
+                    Object.values(this.items || {}).forEach(localIt => {
+                        if (!localIt || !localIt.id) return;
+                        const remIt = nextMap[localIt.id];
+                        if (remIt && Number(localIt.atualizadoEm || 0) > Number(remIt.atualizadoEm || 0)) {
+                            nextMap[localIt.id] = localIt;
+                        }
+                    });
+                    this.items = nextMap;
+                    this._saveLocal();
+                }
+                this._loadedCloud = true;
+                this._lastCloudFetchTs = Date.now();
+                this._lastSyncLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                if (app.currentTab === 'laudos_atendimento') this.renderViewEmitir();
+                if (app.currentTab === 'gestao_laudos') this.renderViewGestao();
+                return true;
+            }
+            this._lastSyncLabel = 'Offline (cópia local)';
+            return false;
+        } catch (e) {
+            console.warn('[Laudos Atendimento] Fallback local:', e);
+            this._lastSyncLabel = 'Offline (cópia local)';
+            return false;
+        } finally {
+            this._loadingCloud = false;
+            this._updateSyncUi();
+        }
+    },
+
+    async _saveLaudoItem(item) {
+        const clean = this._normalizeItem(item);
+        this.items[clean.id] = clean;
+        this._saveLocal();
+        if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__) return true;
+        if (app.storage && typeof app.storage._writeFirebaseNodeFast === 'function') {
+            const payload = typeof app.storage.sanitizeFirebaseObject === 'function'
+                ? app.storage.sanitizeFirebaseObject(clean)
+                : clean;
+            const ok = await app.storage._writeFirebaseNodeFast(`${this.FIREBASE_NODE}/${clean.id}`, payload, 'PUT', 12000);
+            if (ok) {
+                this._lastSyncLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                this._updateSyncUi();
+            } else {
+                this._notify('Laudo salvo localmente; falha ao sincronizar na nuvem.', 'warning', 3500);
+            }
+            return ok;
+        }
+        return false;
+    },
+
+    async _deleteLaudoItem(id) {
+        if (!id || !this.items[id]) return false;
+        delete this.items[id];
+        this._saveLocal();
+        if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__) return true;
+        if (app.storage && typeof app.storage._writeFirebaseNodeFast === 'function') {
+            return app.storage._writeFirebaseNodeFast(`${this.FIREBASE_NODE}/${id}`, undefined, 'DELETE', 12000);
+        }
+        return false;
+    },
+
+    _collectFormData() {
+        const controle = String(document.getElementById('laudo-atd-controle')?.value || '').trim();
+        const dataSolicitacao = String(document.getElementById('laudo-atd-dt-sol')?.value || '').trim();
+        const dataAvaliacao = String(document.getElementById('laudo-atd-dt-aval')?.value || '').trim();
+        const dataContatoAudio = String(document.getElementById('laudo-atd-dt-audio')?.value || '').trim();
+        const solicitante = String(document.getElementById('laudo-atd-solicitante')?.value || '').trim();
+        const monitorResponsavel = String(document.getElementById('laudo-atd-monitor')?.value || '').trim();
+        const operador = String(document.getElementById('laudo-atd-operador')?.value || '').trim();
+        const motivoLaudo = this._getSelectOrCustomValue('laudo-atd-motivo', 'laudo-atd-motivo-outro');
+        const escalaPedagogica = this._getSelectOrCustomValue('laudo-atd-escala', 'laudo-atd-escala-outro');
+        const operacao = this._getSelectOrCustomValue('laudo-atd-operacao', 'laudo-atd-operacao-outro');
+        const relatoResumo = String(document.getElementById('laudo-atd-relato-resumo')?.value || '').trim();
+        const idLigacao = String(document.getElementById('laudo-atd-id-ligacao')?.value || '').trim();
+        const dataHoraContato = String(document.getElementById('laudo-atd-dt-hora')?.value || '').trim();
+        const relatoDetalhes = String(document.getElementById('laudo-atd-relato-detalhes')?.value || '').trim();
+        const reclamacaoProcedente = document.querySelector('input[name="laudo-atd-procedencia"]:checked')?.value || 'Procedente';
+        const tipoFalha = this._getSelectOrCustomValue('laudo-atd-falha', 'laudo-atd-falha-outro');
+        const oportunidadesMelhoria = String(document.getElementById('laudo-atd-oportunidades')?.value || '').trim();
+
+        return {
+            controle,
+            dataSolicitacao,
+            dataAvaliacao,
+            dataContatoAudio,
+            solicitante,
+            monitorResponsavel,
+            operador,
+            motivoLaudo,
+            escalaPedagogica,
+            operacao,
+            relatoResumo,
+            idLigacao,
+            dataHoraContato,
+            relatoDetalhes,
+            reclamacaoProcedente,
+            tipoFalha,
+            oportunidadesMelhoria
+        };
+    },
+
+    _validateFormData(d) {
+        const missing = [];
+        if (!d.controle) missing.push('Controle Emissão de Laudo');
+        if (!d.dataSolicitacao) missing.push('Data da Solicitação do Laudo');
+        if (!d.dataAvaliacao) missing.push('Data da Avaliação do Contato');
+        if (!d.dataContatoAudio) missing.push('Data do Contato dos Áudios');
+        if (!d.solicitante) missing.push('Solicitante do Laudo');
+        if (!d.monitorResponsavel) missing.push('Monitor(a) Responsável');
+        if (!d.operador) missing.push('Operador(a)');
+        if (!d.motivoLaudo) missing.push('Motivo do Laudo');
+        if (!d.escalaPedagogica) missing.push('Escala Pedagógica');
+        if (!d.operacao) missing.push('Operação');
+        if (!d.relatoResumo && !d.relatoDetalhes) missing.push('Relato da Reclamação');
+        if (!d.tipoFalha) missing.push('Tipo da Falha');
+        if (!d.oportunidadesMelhoria) missing.push('Oportunidades de melhoria do Call Center');
+        return missing;
+    },
+
+    async submitForm(downloadPdf = true) {
+        if (!this.canEmit()) return;
+        const formData = this._collectFormData();
+        const missing = this._validateFormData(formData);
+        if (missing.length > 0) {
+            this._notify(`Preencha os campos obrigatórios: ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? '...' : ''}.`, 'warning', 4200);
+            return;
+        }
+
+        const dupControle = Object.values(this.items || {}).find(it =>
+            it && it.controle === formData.controle && it.id !== this._editingId
+        );
+        if (dupControle) {
+            this._notify(`O Controle Nº ${formData.controle} já existe no histórico. Altere ou gere um novo número.`, 'warning', 3800);
+            return;
+        }
+
+        const me = this._getMe();
+        const existing = this._editingId ? this.items[this._editingId] : null;
+        const now = Date.now();
+        const item = this._normalizeItem({
+            ...(existing || {}),
+            ...formData,
+            id: existing ? existing.id : ('laudo_' + now + '_' + Math.random().toString(36).slice(2, 6)),
+            criadoPorMat: existing ? existing.criadoPorMat : me.matricula,
+            criadoPorNome: existing ? existing.criadoPorNome : me.nome,
+            criadoPorRole: existing ? existing.criadoPorRole : me.tipoAcesso,
+            atualizadoPor: me.nome,
+            criadoEm: existing ? existing.criadoEm : now,
+            atualizadoEm: now
+        });
+
+        await this._saveLaudoItem(item);
+        const wasEdit = Boolean(existing);
+        this._editingId = null;
+
+        if (downloadPdf) {
+            this.generatePdf(item);
+        }
+        this._notify(wasEdit ? 'Laudo atualizado com sucesso.' : 'Laudo salvo e PDF gerado com sucesso.', 'success', 3400);
+
+        if (app.currentTab === 'laudos_atendimento') {
+            this.renderViewEmitir();
+        } else if (app.currentTab === 'gestao_laudos') {
+            this.renderViewGestao();
+        }
+    },
+
+    previewCurrentForm() {
+        const formData = this._collectFormData();
+        const previewItem = this._normalizeItem({
+            ...(this._editingId && this.items[this._editingId] ? this.items[this._editingId] : {}),
+            ...formData,
+            id: '__preview__'
+        });
+        this.openViewModal(previewItem, true);
+    },
+
+    startEditLaudo(id) {
+        const item = this.items[id];
+        if (!item) return;
+        const me = this._getMe();
+        if (!this.canManage() && item.criadoPorMat !== me.matricula) {
+            this._notify('Você só pode editar laudos emitidos pela sua conta.', 'warning', 3200);
+            return;
+        }
+        this._closeModal();
+        this._editingId = item.id;
+        if (app.currentTab !== 'laudos_atendimento' && app.ui && typeof app.ui.renderTab === 'function') {
+            app.ui.renderTab('laudos_atendimento', true);
+        } else {
+            this.renderViewEmitir();
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+
+    cancelEdit() {
+        this._editingId = null;
+        this.renderViewEmitir();
+    },
+
+    async quickUpdateStatus(id, nextStatus) {
+        if (!this.canManage()) return;
+        const item = this.items[id];
+        if (!item || !this.STATUS_GESTAO_META[nextStatus]) return;
+        const me = this._getMe();
+        item.statusGestao = nextStatus;
+        item.atualizadoPor = me.nome;
+        item.atualizadoEm = Date.now();
+        await this._saveLaudoItem(item);
+        this._notify(`Status alterado para ${this.STATUS_GESTAO_META[nextStatus].label}.`, 'success', 2200);
+        if (app.currentTab === 'gestao_laudos') this.renderViewGestao();
+    },
+
+    async saveGestaoParecer(id) {
+        if (!this.canManage()) return;
+        const item = this.items[id];
+        if (!item) return;
+        const statusEl = document.getElementById('laudo-modal-status');
+        const parecerEl = document.getElementById('laudo-modal-parecer');
+        const me = this._getMe();
+        if (statusEl && this.STATUS_GESTAO_META[statusEl.value]) item.statusGestao = statusEl.value;
+        if (parecerEl) item.parecerGestao = String(parecerEl.value || '').trim();
+        item.atualizadoPor = me.nome;
+        item.atualizadoEm = Date.now();
+        await this._saveLaudoItem(item);
+        this._closeModal();
+        this._notify('Tratativa da gestão salva.', 'success', 2400);
+        if (app.currentTab === 'gestao_laudos') this.renderViewGestao();
+        if (app.currentTab === 'laudos_atendimento') this.renderViewEmitir();
+    },
+
+    confirmDelete(id) {
+        const item = this.items[id];
+        if (!item) return;
+        const me = this._getMe();
+        if (!this.canManage() && item.criadoPorMat !== me.matricula) {
+            this._notify('Apenas o autor ou Gestão/Dev podem excluir este laudo.', 'warning', 3000);
+            return;
+        }
+        const esc = (v) => this._esc(v);
+        this._openModal(`
+            <div class="p-6 space-y-4 text-center">
+                <div class="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto">
+                    <i class="fa-solid fa-trash-can text-lg"></i>
+                </div>
+                <div>
+                    <h3 class="text-base font-black text-slate-800 dark:text-white">Excluir Laudo Nº ${esc(item.controle || '-')}?</h3>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Operador(a): <strong>${esc(item.operador)}</strong> · ${esc(item.operacao)}. Esta ação não pode ser desfeita.</p>
+                </div>
+                <div class="flex items-center justify-center gap-2 pt-2">
+                    <button type="button" onclick="app.laudosAtendimento._closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">Cancelar</button>
+                    <button type="button" onclick="app.laudosAtendimento.deleteItem('${esc(item.id)}')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer">Confirmar Exclusão</button>
+                </div>
+            </div>
+        `, 'max-w-md');
+    },
+
+    async deleteItem(id) {
+        const item = this.items[id];
+        if (!item) return;
+        const me = this._getMe();
+        if (!this.canManage() && item.criadoPorMat !== me.matricula) return;
+        this._closeModal();
+        if (this._editingId === id) this._editingId = null;
+        await this._deleteLaudoItem(id);
+        this._notify('Laudo removido.', 'info', 2200);
+        if (app.currentTab === 'gestao_laudos') this.renderViewGestao();
+        if (app.currentTab === 'laudos_atendimento') this.renderViewEmitir();
+    },
+
+    _openModal(innerHtml, maxW = 'max-w-3xl') {
+        this._closeModal();
+        const modal = document.createElement('div');
+        modal.id = this._modalId;
+        modal.className = 'fixed inset-0 z-[120] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto';
+        modal.innerHTML = `<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full ${maxW} my-6 overflow-hidden">${innerHtml}</div>`;
+        modal.addEventListener('click', (ev) => {
+            if (ev.target === modal) this._closeModal();
+        });
+        document.body.appendChild(modal);
+    },
+
+    _closeModal() {
+        document.getElementById(this._modalId)?.remove();
+    },
+
+    openViewModal(idOrObj, isUnsavedPreview = false) {
+        const item = typeof idOrObj === 'string' ? this.items[idOrObj] : idOrObj;
+        if (!item) return;
+        const esc = (v) => this._esc(v);
+        const procMeta = this.PROCEDENCIA_META[item.reclamacaoProcedente] || this.PROCEDENCIA_META['Procedente'];
+        const stMeta = this.STATUS_GESTAO_META[item.statusGestao] || this.STATUS_GESTAO_META.emitido;
+        const evidenciaTxt = this._buildRelatoEvidenceText(item);
+        const canEdit = !isUnsavedPreview && (this.canManage() || item.criadoPorMat === this._getMe().matricula);
+
+        this._openModal(`
+            <div class="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white px-6 py-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <div class="text-[10px] font-black uppercase tracking-[0.18em] text-sky-300">SoftMarketing · Qualidade &amp; Monitoria</div>
+                    <h3 class="text-lg sm:text-xl font-black tracking-tight mt-0.5">LAUDO DO ATENDIMENTO</h3>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="px-3 py-1 rounded-xl bg-white/15 border border-white/20 text-xs font-black tabular-nums">Controle: ${esc(item.controle || 'Prévia')}</span>
+                    <button type="button" onclick="app.laudosAtendimento._closeModal()" class="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer" title="Fechar">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="p-5 sm:p-6 space-y-4 max-h-[76vh] overflow-y-auto custom-scrollbar">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Data da Solicitação</div>
+                        <div class="text-xs font-black text-slate-800 dark:text-white mt-0.5 tabular-nums">${esc(this._fmtDateBR(item.dataSolicitacao))}</div>
+                    </div>
+                    <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Data da Avaliação</div>
+                        <div class="text-xs font-black text-slate-800 dark:text-white mt-0.5 tabular-nums">${esc(this._fmtDateBR(item.dataAvaliacao))}</div>
+                    </div>
+                    <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Data dos Áudios</div>
+                        <div class="text-xs font-black text-slate-800 dark:text-white mt-0.5 tabular-nums">${esc(this._fmtDateBR(item.dataContatoAudio))}</div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-1.5">
+                        <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Solicitante do Laudo</span><strong class="text-slate-800 dark:text-white">${esc(item.solicitante || '-')}</strong></div>
+                        <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Monitor(a) Responsável</span><strong class="text-slate-800 dark:text-white">${esc(item.monitorResponsavel || '-')}</strong></div>
+                        <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Operador(a)</span><strong class="text-slate-800 dark:text-white">${esc(item.operador || '-')}</strong></div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-1.5">
+                        <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Operação</span><strong class="text-indigo-700 dark:text-indigo-300">${esc(item.operacao || '-')}</strong></div>
+                        <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Motivo do Laudo</span><strong class="text-slate-800 dark:text-white">${esc(item.motivoLaudo || '-')}</strong></div>
+                        <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Escala Pedagógica</span><strong class="text-rose-700 dark:text-rose-300">${esc(item.escalaPedagogica || '-')}</strong></div>
+                    </div>
+                </div>
+
+                <div class="rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                    <div class="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">Relato da Reclamação</span>
+                        <span class="text-xs font-extrabold text-indigo-700 dark:text-indigo-300">${esc(item.relatoResumo || '-')}</span>
+                    </div>
+                    <div class="p-4 bg-white dark:bg-slate-900 border-l-4 border-l-blue-600 text-xs text-slate-700 dark:text-slate-200 whitespace-pre-line leading-relaxed">${esc(evidenciaTxt || 'Sem detalhamento adicional informado.')}</div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div class="p-3.5 rounded-2xl border ${procMeta.badge}">
+                        <div class="text-[10px] font-black uppercase opacity-80">Reclamação Procedente</div>
+                        <div class="text-sm font-black mt-0.5">${esc(item.reclamacaoProcedente)}</div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60">
+                        <div class="text-[10px] font-black uppercase text-slate-400">Tipo da Falha</div>
+                        <div class="text-sm font-black text-slate-800 dark:text-white mt-0.5">${esc(item.tipoFalha || '-')}</div>
+                    </div>
+                </div>
+
+                <div class="rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                    <div class="px-4 py-2.5 bg-slate-800 text-white text-[11px] font-black uppercase tracking-wider">Oportunidades de Melhoria do Call Center</div>
+                    <div class="p-4 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 whitespace-pre-line leading-relaxed">${esc(item.oportunidadesMelhoria || '-')}</div>
+                </div>
+
+                ${(!isUnsavedPreview && this.canManage()) ? `
+                    <div class="p-4 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/70 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black uppercase tracking-wider text-indigo-800 dark:text-indigo-300">Tratativa e Acompanhamento da Gestão</span>
+                            <span class="px-2.5 py-0.5 rounded-lg border text-[10px] font-extrabold ${stMeta.badge}">${esc(stMeta.label)}</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                            <div class="sm:col-span-4">
+                                <select id="laudo-modal-status" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white">
+                                    ${Object.values(this.STATUS_GESTAO_META).map(s => `<option value="${s.id}" ${item.statusGestao === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div class="sm:col-span-8">
+                                <input id="laudo-modal-parecer" type="text" value="${esc(item.parecerGestao)}" placeholder="Observação da gestão / data do feedback / escala aplicada..." class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white">
+                            </div>
+                        </div>
+                    </div>
+                ` : (item.parecerGestao ? `
+                    <div class="p-3.5 rounded-2xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800 text-xs">
+                        <span class="text-[10px] font-black uppercase text-indigo-700 dark:text-indigo-300 block mb-1">Acompanhamento da Gestão (${esc(stMeta.label)})</span>
+                        <span class="text-slate-700 dark:text-slate-200">${esc(item.parecerGestao)}</span>
+                    </div>
+                ` : '')}
+            </div>
+
+            <div class="px-5 py-4 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                <div class="text-[11px] text-slate-400 tabular-nums">
+                    ${isUnsavedPreview ? 'Pré-visualização antes de salvar' : `Registrado em ${esc(this._fmtDateTimeBR(item.criadoEm))}`}
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    ${canEdit ? `<button type="button" onclick="app.laudosAtendimento.startEditLaudo('${esc(item.id)}')" class="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"><i class="fa-solid fa-pen-to-square mr-1"></i>Editar</button>` : ''}
+                    ${(!isUnsavedPreview && this.canManage()) ? `<button type="button" onclick="app.laudosAtendimento.saveGestaoParecer('${esc(item.id)}')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-check mr-1"></i>Salvar Tratativa</button>` : ''}
+                    <button type="button" id="laudo-preview-pdf-btn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5">
+                        <i class="fa-solid fa-file-pdf"></i><span>Baixar PDF Oficial</span>
+                    </button>
+                </div>
+            </div>
+        `, 'max-w-3xl');
+
+        const pdfBtn = document.getElementById('laudo-preview-pdf-btn');
+        if (pdfBtn) {
+            pdfBtn.onclick = () => this.generatePdf(item);
+        }
+    },
+
+    generatePdf(idOrObj) {
+        const item = typeof idOrObj === 'string' ? this.items[idOrObj] : this._normalizeItem(idOrObj);
+        if (!item) return;
+        if (!window.jspdf || !window.jspdf.jsPDF) {
+            this._notify('Biblioteca de PDF (jsPDF) ainda está carregando. Tente novamente em instantes.', 'warning', 3200);
+            return;
+        }
+
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        const pageW = doc.internal.pageSize.getWidth();
+        const pageH = doc.internal.pageSize.getHeight();
+        const marginX = 14;
+        const contentW = pageW - (marginX * 2);
+
+        const cleanTxt = (v) => String(v ?? '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim();
+        const dtSol = this._fmtDateBR(item.dataSolicitacao);
+        const dtAval = this._fmtDateBR(item.dataAvaliacao);
+        const dtAudio = this._fmtDateBR(item.dataContatoAudio);
+        const procMeta = this.PROCEDENCIA_META[item.reclamacaoProcedente] || this.PROCEDENCIA_META['Procedente'];
+
+        let curY = 12;
+
+        const drawTopHeader = () => {
+            doc.setFillColor(15, 23, 42);
+            doc.roundedRect(marginX, curY, contentW, 24, 3, 3, 'F');
+            doc.setFillColor(37, 99, 235);
+            doc.rect(marginX, curY + 21.8, contentW, 2.2, 'F');
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7.5);
+            doc.setTextColor(147, 197, 253);
+            doc.text('SOFTMARKETING  •  SETOR DE QUALIDADE & MONITORIA', marginX + 6, curY + 7.2);
+
+            doc.setFontSize(16);
+            doc.setTextColor(255, 255, 255);
+            doc.text('LAUDO DO ATENDIMENTO', marginX + 6, curY + 15.8);
+
+            // Box direito do Controle & Operação
+            const boxW = 54;
+            const boxX = pageW - marginX - boxW - 5;
+            doc.setFillColor(30, 41, 59);
+            doc.setDrawColor(71, 85, 105);
+            doc.setLineWidth(0.3);
+            doc.roundedRect(boxX, curY + 3.5, boxW, 16, 2, 2, 'FD');
+
+            doc.setFontSize(6.5);
+            doc.setTextColor(148, 163, 184);
+            doc.text('CONTROLE EMISSÃO DE LAUDO', boxX + (boxW / 2), curY + 8, { align: 'center' });
+
+            doc.setFontSize(11);
+            doc.setTextColor(255, 255, 255);
+            doc.text(cleanTxt(item.controle || '-'), boxX + (boxW / 2), curY + 13.5, { align: 'center' });
+
+            doc.setFontSize(7);
+            doc.setTextColor(125, 211, 252);
+            doc.text(cleanTxt((item.operacao || '-').toUpperCase()).slice(0, 26), boxX + (boxW / 2), curY + 17.8, { align: 'center' });
+
+            curY += 29;
+        };
+
+        const ensureSpace = (neededH) => {
+            if (curY + neededH > pageH - 22) {
+                doc.addPage();
+                curY = 14;
+                doc.setFillColor(15, 23, 42);
+                doc.rect(marginX, curY, contentW, 8, 'F');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(8.5);
+                doc.setTextColor(255, 255, 255);
+                doc.text(`LAUDO DO ATENDIMENTO  •  Controle Nº ${cleanTxt(item.controle || '-')}`, marginX + 4, curY + 5.4);
+                curY += 12;
+            }
+        };
+
+        const drawInfoCell = (x, y, w, h, label, value, valueColor = [15, 23, 42], fill = [255, 255, 255]) => {
+            doc.setFillColor(fill[0], fill[1], fill[2]);
+            doc.setDrawColor(203, 213, 225);
+            doc.setLineWidth(0.25);
+            doc.rect(x, y, w, h, 'FD');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7);
+            doc.setTextColor(100, 116, 139);
+            doc.text(cleanTxt(label).toUpperCase(), x + 3, y + 4.8);
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.8);
+            doc.setTextColor(valueColor[0], valueColor[1], valueColor[2]);
+            const lines = doc.splitTextToSize(cleanTxt(value || '-'), w - 6).slice(0, 2);
+            doc.text(lines, x + 3, y + 10);
+        };
+
+        drawTopHeader();
+
+        // Bloco 1: Controle e Operação + Datas (idêntico à estrutura da planilha)
+        const c2 = contentW / 2;
+        const c3 = contentW / 3;
+        const rowH = 14.2;
+
+        drawInfoCell(marginX, curY, c2, rowH, 'Controle Emissão de Laudo', item.controle, [30, 64, 175], [248, 250, 252]);
+        drawInfoCell(marginX + c2, curY, c2, rowH, 'Operação', item.operacao, [15, 23, 42], [248, 250, 252]);
+        curY += rowH;
+
+        drawInfoCell(marginX, curY, c3, rowH, 'Data da Solicitação do Laudo', dtSol);
+        drawInfoCell(marginX + c3, curY, c3, rowH, 'Data da Avaliação do Contato', dtAval);
+        drawInfoCell(marginX + (c3 * 2), curY, c3, rowH, 'Data do Contato dos Áudios', dtAudio);
+        curY += rowH;
+
+        drawInfoCell(marginX, curY, c2, rowH, 'Solicitante do Laudo', item.solicitante, [15, 23, 42], [248, 250, 252]);
+        drawInfoCell(marginX + c2, curY, c2, rowH, 'Monitor(a) Responsável', item.monitorResponsavel, [15, 23, 42], [248, 250, 252]);
+        curY += rowH;
+
+        const isSevereEscala = /suspens|deslig|advert[eê]ncia escrita/i.test(item.escalaPedagogica || '');
+        drawInfoCell(marginX, curY, c3, rowH, 'Operador(a)', item.operador);
+        drawInfoCell(marginX + c3, curY, c3, rowH, 'Motivo do Laudo', item.motivoLaudo);
+        drawInfoCell(
+            marginX + (c3 * 2),
+            curY,
+            c3,
+            rowH,
+            'Escala pedagógica',
+            item.escalaPedagogica,
+            isSevereEscala ? [185, 28, 28] : [15, 23, 42],
+            isSevereEscala ? [254, 242, 242] : [255, 255, 255]
+        );
+        curY += rowH + 5;
+
+        // Bloco 2: Relato da Reclamação + Registro do Áudio
+        const evidenceLines = [];
+        if (item.idLigacao) evidenceLines.push(`ID da ligação : ${cleanTxt(item.idLigacao)}`);
+        if (item.dataHoraContato) evidenceLines.push(`Data/Hora: ${cleanTxt(item.dataHoraContato)}`);
+        const detalheTxt = cleanTxt(item.relatoDetalhes || '');
+        const bodySource = [evidenceLines.join('\n'), detalheTxt].filter(Boolean).join('\n\n') || 'Sem registro detalhado do contato.';
+        const wrappedRelato = doc.splitTextToSize(bodySource, contentW - 10);
+        const relatoBoxH = Math.max(20, (wrappedRelato.length * 4.5) + 8);
+
+        ensureSpace(10 + relatoBoxH);
+        doc.setFillColor(30, 41, 59);
+        doc.roundedRect(marginX, curY, contentW, 8.5, 1.8, 1.8, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.2);
+        doc.setTextColor(255, 255, 255);
+        doc.text('RELATO DA RECLAMAÇÃO', marginX + 4, curY + 5.6);
+        doc.setTextColor(191, 219, 254);
+        doc.text(cleanTxt(item.relatoResumo || '-').slice(0, 58), pageW - marginX - 4, curY + 5.6, { align: 'right' });
+        curY += 8.5;
+
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.25);
+        doc.rect(marginX, curY, contentW, relatoBoxH, 'FD');
+        doc.setFillColor(37, 99, 235);
+        doc.rect(marginX, curY, 2.2, relatoBoxH, 'F');
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.8);
+        doc.setTextColor(30, 41, 59);
+        doc.text(wrappedRelato, marginX + 5.5, curY + 6.2, { lineHeightFactor: 1.28 });
+        curY += relatoBoxH + 5;
+
+        // Bloco 3: Reclamação Procedente & Tipo da Falha
+        ensureSpace(20);
+        const cardH = 15;
+        doc.setFillColor(procMeta.pdfBg[0], procMeta.pdfBg[1], procMeta.pdfBg[2]);
+        doc.setDrawColor(procMeta.pdfBorder[0], procMeta.pdfBorder[1], procMeta.pdfBorder[2]);
+        doc.setLineWidth(0.35);
+        doc.roundedRect(marginX, curY, c2 - 2, cardH, 2, 2, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(100, 116, 139);
+        doc.text('RECLAMAÇÃO PROCEDENTE', marginX + 4, curY + 5);
+        doc.setFontSize(10.5);
+        doc.setTextColor(procMeta.pdfText[0], procMeta.pdfText[1], procMeta.pdfText[2]);
+        doc.text(cleanTxt(item.reclamacaoProcedente), marginX + 4, curY + 11.2);
+
+        const rightCardX = marginX + c2 + 2;
+        doc.setFillColor(241, 245, 249);
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(rightCardX, curY, c2 - 2, cardH, 2, 2, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(100, 116, 139);
+        doc.text('TIPO DA FALHA', rightCardX + 4, curY + 5);
+        doc.setFontSize(10.5);
+        doc.setTextColor(15, 23, 42);
+        doc.text(cleanTxt(item.tipoFalha || '-'), rightCardX + 4, curY + 11.2);
+        curY += cardH + 5;
+
+        // Bloco 4: Oportunidades de melhoria do Call Center
+        const wrappedOport = doc.splitTextToSize(cleanTxt(item.oportunidadesMelhoria || '-'), contentW - 10);
+        const oportBoxH = Math.max(24, (wrappedOport.length * 4.6) + 9);
+        ensureSpace(10 + oportBoxH);
+
+        doc.setFillColor(30, 58, 138);
+        doc.roundedRect(marginX, curY, contentW, 8.5, 1.8, 1.8, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.2);
+        doc.setTextColor(255, 255, 255);
+        doc.text('OPORTUNIDADES DE MELHORIA DO CALL CENTER', marginX + 4, curY + 5.6);
+        curY += 8.5;
+
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.25);
+        doc.rect(marginX, curY, contentW, oportBoxH, 'FD');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.9);
+        doc.setTextColor(30, 41, 59);
+        doc.text(wrappedOport, marginX + 5, curY + 6.4, { lineHeightFactor: 1.3 });
+        curY += oportBoxH + 6;
+
+        // Parecer da gestão (opcional, quando preenchido)
+        if (item.parecerGestao) {
+            const stMeta = this.STATUS_GESTAO_META[item.statusGestao] || this.STATUS_GESTAO_META.emitido;
+            const wrappedPar = doc.splitTextToSize(cleanTxt(item.parecerGestao), contentW - 10);
+            const parH = Math.max(15, (wrappedPar.length * 4.4) + 10);
+            ensureSpace(parH + 4);
+            doc.setFillColor(238, 242, 255);
+            doc.setDrawColor(165, 180, 252);
+            doc.roundedRect(marginX, curY, contentW, parH, 2, 2, 'FD');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7.2);
+            doc.setTextColor(55, 48, 163);
+            doc.text(`ACOMPANHAMENTO DA GESTÃO (${cleanTxt(stMeta.label).toUpperCase()})`, marginX + 4, curY + 5);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8.5);
+            doc.setTextColor(30, 41, 59);
+            doc.text(wrappedPar, marginX + 4, curY + 10);
+            curY += parH + 6;
+        }
+
+        // Assinaturas institucionais
+        ensureSpace(24);
+        curY = Math.max(curY + 4, pageH - 42);
+        const sigW = (contentW - 18) / 2;
+        doc.setDrawColor(148, 163, 184);
+        doc.setLineWidth(0.3);
+        doc.line(marginX, curY + 10, marginX + sigW, curY + 10);
+        doc.line(pageW - marginX - sigW, curY + 10, pageW - marginX, curY + 10);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(cleanTxt(item.monitorResponsavel || 'Monitor(a) Responsável'), marginX + (sigW / 2), curY + 14.2, { align: 'center' });
+        doc.text(cleanTxt(item.solicitante || 'Solicitante / Gestão'), pageW - marginX - (sigW / 2), curY + 14.2, { align: 'center' });
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Monitor(a) Responsável pela Análise (Qualidade)', marginX + (sigW / 2), curY + 18, { align: 'center' });
+        doc.text('Solicitante do Laudo / Gestão Operacional', pageW - marginX - (sigW / 2), curY + 18, { align: 'center' });
+
+        // Rodapé em todas as páginas
+        const totalPages = doc.getNumberOfPages();
+        const emittedAt = this._fmtDateTimeBR(Date.now());
+        for (let p = 1; p <= totalPages; p++) {
+            doc.setPage(p);
+            doc.setDrawColor(226, 232, 240);
+            doc.line(marginX, pageH - 13, pageW - marginX, pageH - 13);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7);
+            doc.setTextColor(100, 116, 139);
+            doc.text(`SoftMarketing • Portal Qualidade e Treinamento • Controle Nº ${cleanTxt(item.controle || '-')} • Emitido em ${emittedAt}`, marginX, pageH - 8.5);
+            doc.text(`Página ${p} de ${totalPages}`, pageW - marginX, pageH - 8.5, { align: 'right' });
+        }
+
+        const safeOp = String(item.operador || 'Laudo').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 28);
+        const safeCtrl = String(item.controle || 'SN').replace(/[^a-zA-Z0-9_-]+/g, '');
+        doc.save(`Laudo_Atendimento_${safeCtrl}_${safeOp}.pdf`);
+    },
+
+    exportExcel() {
+        const list = this._getFilteredGestaoItems();
+        if (list.length === 0) {
+            this._notify('Nenhum laudo encontrado para exportar.', 'warning', 2600);
+            return;
+        }
+        if (typeof XLSX === 'undefined') {
+            this._notify('Biblioteca Excel (XLSX) indisponível.', 'error', 3000);
+            return;
+        }
+        const rows = list.map(it => ({
+            'Controle Emissão de Laudo': it.controle,
+            'Data da Solicitação do Laudo': this._fmtDateBR(it.dataSolicitacao),
+            'Data da Avaliação do Contato': this._fmtDateBR(it.dataAvaliacao),
+            'Data do Contato dos Áudios': this._fmtDateBR(it.dataContatoAudio),
+            'Solicitante do Laudo': it.solicitante,
+            'Monitor(a) Responsável': it.monitorResponsavel,
+            'Operador(a)': it.operador,
+            'Motivo do Laudo': it.motivoLaudo,
+            'Escala pedagógica': it.escalaPedagogica,
+            'Operação': it.operacao,
+            'Relato da Reclamação': it.relatoResumo,
+            'Detalhamento / Evidência': this._buildRelatoEvidenceText(it),
+            'Reclamação Procedente': it.reclamacaoProcedente,
+            'Tipo da Falha': it.tipoFalha,
+            'Oportunidades de melhoria do Call Center': it.oportunidadesMelhoria,
+            'Status Gestão': (this.STATUS_GESTAO_META[it.statusGestao] || this.STATUS_GESTAO_META.emitido).label,
+            'Parecer da Gestão': it.parecerGestao || ''
+        }));
+        const ws = XLSX.utils.json_to_sheet(rows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Laudos_Atendimento');
+        XLSX.writeFile(wb, `Laudos_Atendimento_${this._todayIso()}.xlsx`);
+    },
+
+    _getAllSorted() {
+        return Object.values(this.items || {})
+            .filter(Boolean)
+            .map(x => this._normalizeItem(x))
+            .sort((a, b) => Number(b.criadoEm || 0) - Number(a.criadoEm || 0));
+    },
+
+    _getFilteredGestaoItems() {
+        const u = this._ui;
+        const q = String(u.searchGestao || '').trim().toLowerCase();
+        return this._getAllSorted().filter(it => {
+            if (u.opFilter !== 'TODAS' && it.operacao !== u.opFilter) return false;
+            if (u.monitorFilter !== 'TODOS' && it.monitorResponsavel !== u.monitorFilter) return false;
+            if (u.procFilter !== 'TODAS' && it.reclamacaoProcedente !== u.procFilter) return false;
+            if (u.escalaFilter !== 'TODAS' && it.escalaPedagogica !== u.escalaFilter) return false;
+            if (u.statusFilter !== 'TODOS' && it.statusGestao !== u.statusFilter) return false;
+            if (u.monthFilter && !String(it.dataAvaliacao || '').startsWith(u.monthFilter)) return false;
+            if (q) {
+                const hay = [it.controle, it.operador, it.solicitante, it.monitorResponsavel, it.operacao, it.motivoLaudo, it.idLigacao, it.relatoResumo, it.relatoDetalhes].join(' ').toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+    },
+
+    setGestaoFilter(patch = {}) {
+        Object.assign(this._ui, patch);
+        const activeId = document.activeElement ? document.activeElement.id : '';
+        const selStart = (activeId === 'laudos-gestao-search') ? document.activeElement.selectionStart : null;
+        const selEnd = (activeId === 'laudos-gestao-search') ? document.activeElement.selectionEnd : null;
+        this.renderViewGestao();
+        if (activeId === 'laudos-gestao-search') {
+            const inp = document.getElementById('laudos-gestao-search');
+            if (inp) {
+                inp.focus();
+                if (selStart !== null && selEnd !== null) {
+                    try { inp.setSelectionRange(selStart, selEnd); } catch (e) {}
+                }
+            }
+        }
+    },
+
+    renderViewEmitir(containerArg) {
+        const container = containerArg || document.getElementById('view-container-laudos_atendimento');
+        if (!container) return;
+        if (!this.canEmit()) {
+            container.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito</h3><p class="text-xs text-slate-500 mt-1">Esta aba é destinada à equipe de Monitoria de Qualidade e Gestão.</p></div>';
+            return;
+        }
+        this._loadLocal();
+        const esc = (v) => this._esc(v);
+        const me = this._getMe();
+        const editingItem = this._editingId ? this.items[this._editingId] : null;
+        if (this._editingId && !editingItem) this._editingId = null;
+
+        const base = editingItem ? this._normalizeItem(editingItem) : this._normalizeItem({
+            controle: this._generateControleCode(),
+            dataSolicitacao: this._todayIso(),
+            dataAvaliacao: this._todayIso(),
+            dataContatoAudio: this._todayIso(),
+            monitorResponsavel: me.nome,
+            reclamacaoProcedente: 'Procedente',
+            motivoLaudo: '',
+            escalaPedagogica: '',
+            operacao: '',
+            tipoFalha: ''
+        });
+
+        const ops = this._getOperacoesList();
+        const sug = this._buildSuggestionsLists();
+        const allItems = this._getAllSorted();
+        const myItems = this.canManage()
+            ? allItems
+            : allItems.filter(it => it.criadoPorMat === me.matricula || String(it.monitorResponsavel || '').toLowerCase() === me.nome.toLowerCase());
+        const qEmitir = String(this._ui.searchEmitir || '').trim().toLowerCase();
+        const filteredMyItems = qEmitir
+            ? myItems.filter(it => [it.controle, it.operador, it.operacao, it.solicitante, it.idLigacao, it.motivoLaudo].join(' ').toLowerCase().includes(qEmitir))
+            : myItems;
+
+        container.innerHTML = `
+            <div class="max-w-[1380px] mx-auto space-y-6">
+                <div class="rounded-3xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm">
+                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div class="flex items-start sm:items-center gap-3.5">
+                            <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-slate-900 to-indigo-700 text-white flex items-center justify-center shadow-md shrink-0">
+                                <i class="fa-solid fa-file-signature text-lg"></i>
+                            </div>
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <h2 class="text-xl sm:text-2xl font-black text-slate-800 dark:text-white tracking-tight">Laudo do Atendimento</h2>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 text-[10px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">Monitoria de Qualidade</span>
+                                    ${editingItem ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-700 text-[10px] font-black uppercase text-amber-800 dark:text-amber-300">Editando Nº ${esc(editingItem.controle)}</span>` : ''}
+                                </div>
+                                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Preencha o laudo oficial do atendimento para salvar no histórico e gerar o PDF executivo.</p>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span id="laudos-emitir-sync-status" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">${esc(this._lastSyncLabel ? `Nuvem: ${this._lastSyncLabel}` : 'Sincronizado localmente')}</span>
+                            ${this.canManage() ? `
+                                <button type="button" onclick="app.ui.renderTab('gestao_laudos', true)" class="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5">
+                                    <i class="fa-solid fa-folder-tree"></i><span>Ir para Gestão de Laudos</span>
+                                </button>
+                            ` : ''}
+                            ${editingItem ? `
+                                <button type="button" onclick="app.laudosAtendimento.cancelEdit()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer">Cancelar Edição</button>
+                            ` : ''}
+                        </div>
+                    </div>
+                </div>
+
+                <form onsubmit="event.preventDefault(); app.laudosAtendimento.submitForm(true);" class="rounded-3xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-7 shadow-sm space-y-6">
+                    <!-- Bloco 1: Controle & Datas -->
+                    <div class="space-y-4">
+                        <div class="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-2">
+                            <i class="fa-solid fa-hashtag text-indigo-600"></i>
+                            <span>Identificação e Datas do Laudo</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Controle Emissão de Laudo *</label>
+                                <input id="laudo-atd-controle" type="text" required value="${esc(base.controle)}" placeholder="Ex: 2612040001" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-black text-indigo-700 dark:text-indigo-300 tabular-nums outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Operação *</label>
+                                <select id="laudo-atd-operacao" required onchange="app.laudosAtendimento._toggleCustomSelect('laudo-atd-operacao', 'laudo-atd-operacao-outro-wrap')" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                    <option value="">Selecione...</option>
+                                    ${ops.map(op => `<option value="${esc(op)}">${esc(op)}</option>`).join('')}
+                                    <option value="__OUTRO__">Outra Operação (Digitar)...</option>
+                                </select>
+                                <div id="laudo-atd-operacao-outro-wrap" class="hidden mt-1.5">
+                                    <input id="laudo-atd-operacao-outro" type="text" placeholder="Digite a operação (ex: UNIMED)" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-xs font-bold text-slate-800 dark:text-white outline-none" />
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Data da Solicitação *</label>
+                                <input id="laudo-atd-dt-sol" type="date" required value="${esc(base.dataSolicitacao)}" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Data da Avaliação *</label>
+                                <input id="laudo-atd-dt-aval" type="date" required value="${esc(base.dataAvaliacao)}" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Data do Contato (Áudios) *</label>
+                                <input id="laudo-atd-dt-audio" type="date" required value="${esc(base.dataContatoAudio)}" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Bloco 2: Envolvidos, Motivo e Escala -->
+                    <div class="space-y-4">
+                        <div class="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-2">
+                            <i class="fa-solid fa-users text-indigo-600"></i>
+                            <span>Envolvidos e Enquadramento</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Solicitante do Laudo *</label>
+                                <input id="laudo-atd-solicitante" type="text" required list="laudo-dl-solicitantes" value="${esc(base.solicitante)}" placeholder="Ex: Supervisora GABRIELE ROCHA..." class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                                <datalist id="laudo-dl-solicitantes">${sug.solicitantes.map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Monitor(a) Responsável *</label>
+                                <input id="laudo-atd-monitor" type="text" required list="laudo-dl-monitores" value="${esc(base.monitorResponsavel)}" placeholder="Nome do monitor de qualidade..." class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                                <datalist id="laudo-dl-monitores">${sug.monitores.map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Operador(a) *</label>
+                                <input id="laudo-atd-operador" type="text" required list="laudo-dl-operadores" oninput="app.laudosAtendimento._onOperadorInput(this.value)" value="${esc(base.operador)}" placeholder="Nome completo do colaborador..." class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                                <datalist id="laudo-dl-operadores">${sug.operadores.map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
+                            </div>
+                            <div class="sm:col-span-2 lg:col-span-2">
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Motivo do Laudo *</label>
+                                <select id="laudo-atd-motivo" required onchange="app.laudosAtendimento._toggleCustomSelect('laudo-atd-motivo', 'laudo-atd-motivo-outro-wrap')" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                    <option value="">Selecione...</option>
+                                    ${this.MOTIVOS_LAUDO.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}
+                                    <option value="__OUTRO__">Outro Motivo (Digitar)...</option>
+                                </select>
+                                <div id="laudo-atd-motivo-outro-wrap" class="hidden mt-1.5">
+                                    <input id="laudo-atd-motivo-outro" type="text" placeholder="Descreva o motivo do laudo..." class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-xs font-bold text-slate-800 dark:text-white outline-none" />
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Escala Pedagógica *</label>
+                                <select id="laudo-atd-escala" required onchange="app.laudosAtendimento._toggleCustomSelect('laudo-atd-escala', 'laudo-atd-escala-outro-wrap')" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                    <option value="">Selecione...</option>
+                                    ${this.ESCALAS_PEDAGOGICAS.map(e => `<option value="${esc(e)}">${esc(e)}</option>`).join('')}
+                                    <option value="__OUTRO__">Outra Escala (Digitar)...</option>
+                                </select>
+                                <div id="laudo-atd-escala-outro-wrap" class="hidden mt-1.5">
+                                    <input id="laudo-atd-escala-outro" type="text" placeholder="Informe a escala pedagógica..." class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-xs font-bold text-slate-800 dark:text-white outline-none" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Bloco 3: Relato da Reclamação & Evidência do Áudio -->
+                    <div class="space-y-4">
+                        <div class="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-2">
+                            <i class="fa-solid fa-headphones text-indigo-600"></i>
+                            <span>Relato da Reclamação e Evidências do Contato</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                            <div class="sm:col-span-4">
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Relato da Reclamação (Título/Resumo) *</label>
+                                <input id="laudo-atd-relato-resumo" type="text" value="${esc(base.relatoResumo)}" placeholder="Ex: Atendimento inadequado" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                            </div>
+                            <div class="sm:col-span-4">
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">ID da Ligação / Protocolo</label>
+                                <input id="laudo-atd-id-ligacao" type="text" value="${esc(base.idLigacao)}" placeholder="Ex: 00001140251794390591" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                            </div>
+                            <div class="sm:col-span-4">
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Data/Hora do Contato</label>
+                                <input id="laudo-atd-dt-hora" type="text" value="${esc(base.dataHoraContato)}" placeholder="Ex: 11/11/26 06:49:54" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                            </div>
+                            <div class="sm:col-span-12">
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Descrição Detalhada / Ocorrência no Áudio *</label>
+                                <textarea id="laudo-atd-relato-detalhes" rows="4" placeholder="Ex: Ligação entra no ramal para atendimento aos 06:49:54 e operador desconecta intencionalmente aos 07:03..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40 leading-relaxed">${esc(base.relatoDetalhes)}</textarea>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Bloco 4: Parecer e Oportunidades de Melhoria -->
+                    <div class="space-y-4">
+                        <div class="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-2">
+                            <i class="fa-solid fa-gavel text-indigo-600"></i>
+                            <span>Parecer Técnico e Oportunidades de Melhoria</span>
+                        </div>
+
+                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                            <div class="lg:col-span-7">
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1.5">Reclamação Procedente *</label>
+                                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                    ${['Procedente', 'Parcialmente Procedente', 'Improcedente'].map(opt => `
+                                        <label class="cursor-pointer">
+                                            <input type="radio" name="laudo-atd-procedencia" value="${opt}" ${base.reclamacaoProcedente === opt ? 'checked' : ''} class="peer sr-only" />
+                                            <div class="p-3 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-center text-xs font-black text-slate-600 dark:text-slate-300 transition peer-checked:border-indigo-600 peer-checked:bg-indigo-50 dark:peer-checked:bg-indigo-950/50 peer-checked:text-indigo-700 dark:peer-checked:text-indigo-300">
+                                                ${esc(opt)}
+                                            </div>
+                                        </label>
+                                    `).join('')}
+                                </div>
+                            </div>
+                            <div class="lg:col-span-5">
+                                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1.5">Tipo da Falha *</label>
+                                <select id="laudo-atd-falha" required onchange="app.laudosAtendimento._toggleCustomSelect('laudo-atd-falha', 'laudo-atd-falha-outro-wrap')" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                    <option value="">Selecione...</option>
+                                    ${this.TIPOS_FALHA.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}
+                                    <option value="__OUTRO__">Outro Tipo (Digitar)...</option>
+                                </select>
+                                <div id="laudo-atd-falha-outro-wrap" class="hidden mt-1.5">
+                                    <input id="laudo-atd-falha-outro" type="text" placeholder="Especifique o tipo da falha..." class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-xs font-bold text-slate-800 dark:text-white outline-none" />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                <label class="text-[11px] font-bold uppercase text-slate-500">Oportunidades de Melhoria do Call Center *</label>
+                                <button type="button" onclick="app.laudosAtendimento.applySuggestedOportunidade()" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold cursor-pointer">
+                                    <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Inserir Texto Padrão SoftMarketing
+                                </button>
+                            </div>
+                            <textarea id="laudo-atd-oportunidades" rows="4" required placeholder="Após análise do setor de Qualidade da SoftMarketing, identificamos..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40 leading-relaxed">${esc(base.oportunidadesMelhoria)}</textarea>
+                        </div>
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                        <button type="button" onclick="app.laudosAtendimento.previewCurrentForm()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5">
+                            <i class="fa-regular fa-eye"></i><span>Pré-visualizar Laudo</span>
+                        </button>
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <button type="button" onclick="app.laudosAtendimento.submitForm(false)" class="px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-extrabold cursor-pointer">
+                                Salvar Sem Baixar PDF
+                            </button>
+                            <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md cursor-pointer inline-flex items-center gap-2">
+                                <i class="fa-solid fa-file-pdf"></i><span>${editingItem ? 'Atualizar e Baixar PDF' : 'Salvar Laudo e Gerar PDF'}</span>
+                            </button>
+                        </div>
+                    </div>
+                </form>
+
+                <!-- Histórico do Agente -->
+                <div class="rounded-3xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <h3 class="text-base font-black text-slate-800 dark:text-white">Laudos Emitidos (${filteredMyItems.length})</h3>
+                            <p class="text-[11px] text-slate-500 dark:text-slate-400">Baixe novamente o PDF ou visualize qualquer laudo emitido.</p>
+                        </div>
+                        <input id="laudos-emitir-search" type="text" value="${esc(this._ui.searchEmitir)}" oninput="app.laudosAtendimento._ui.searchEmitir = this.value; app.laudosAtendimento._renderEmitirListOnly();" placeholder="Buscar controle, operador, operação..." class="w-full sm:w-72 px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40" />
+                    </div>
+                    <div id="laudos-emitir-list-wrap">${this._buildLaudosListHtml(filteredMyItems, false)}</div>
+                </div>
+            </div>
+        `;
+
+        // Pre-popula selects respeitando valores customizados
+        this._setSelectOrCustomValue('laudo-atd-operacao', 'laudo-atd-operacao-outro-wrap', 'laudo-atd-operacao-outro', base.operacao);
+        this._setSelectOrCustomValue('laudo-atd-motivo', 'laudo-atd-motivo-outro-wrap', 'laudo-atd-motivo-outro', base.motivoLaudo);
+        this._setSelectOrCustomValue('laudo-atd-escala', 'laudo-atd-escala-outro-wrap', 'laudo-atd-escala-outro', base.escalaPedagogica);
+        this._setSelectOrCustomValue('laudo-atd-falha', 'laudo-atd-falha-outro-wrap', 'laudo-atd-falha-outro', base.tipoFalha);
+    },
+
+    _renderEmitirListOnly() {
+        const wrap = document.getElementById('laudos-emitir-list-wrap');
+        if (!wrap) return;
+        const me = this._getMe();
+        const allItems = this._getAllSorted();
+        const myItems = this.canManage()
+            ? allItems
+            : allItems.filter(it => it.criadoPorMat === me.matricula || String(it.monitorResponsavel || '').toLowerCase() === me.nome.toLowerCase());
+        const q = String(this._ui.searchEmitir || '').trim().toLowerCase();
+        const filtered = q
+            ? myItems.filter(it => [it.controle, it.operador, it.operacao, it.solicitante, it.idLigacao, it.motivoLaudo].join(' ').toLowerCase().includes(q))
+            : myItems;
+        wrap.innerHTML = this._buildLaudosListHtml(filtered, false);
+    },
+
+    _buildLaudosListHtml(list, isGestaoMode = false) {
+        const esc = (v) => this._esc(v);
+        const me = this._getMe();
+        if (!Array.isArray(list) || list.length === 0) {
+            return `<div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">Nenhum laudo encontrado com os filtros atuais.</div>`;
+        }
+        return `<div class="space-y-3">
+            ${list.map(it => {
+                const procMeta = this.PROCEDENCIA_META[it.reclamacaoProcedente] || this.PROCEDENCIA_META['Procedente'];
+                const stMeta = this.STATUS_GESTAO_META[it.statusGestao] || this.STATUS_GESTAO_META.emitido;
+                const canEdit = this.canManage() || it.criadoPorMat === me.matricula;
+                return `
+                    <div class="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/90 dark:border-slate-700/80 hover:border-indigo-300 dark:hover:border-indigo-700 transition">
+                        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                            <div class="min-w-0 flex-1 space-y-1.5">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="px-2.5 py-0.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-black tabular-nums">#${esc(it.controle || '-')}</span>
+                                    <span class="px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold ${procMeta.badge}">${esc(it.reclamacaoProcedente)}</span>
+                                    <span class="px-2.5 py-0.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 ${stMeta.badge}">
+                                        <span class="w-1.5 h-1.5 rounded-full ${stMeta.dot}"></span>${esc(stMeta.label)}
+                                    </span>
+                                    ${it.operacao ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">${esc(it.operacao)}</span>` : ''}
+                                    ${it.escalaPedagogica ? `<span class="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold">${esc(it.escalaPedagogica)}</span>` : ''}
+                                </div>
+                                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                                    <span class="font-black text-slate-800 dark:text-white">${esc(it.operador)}</span>
+                                    <span class="text-slate-500 dark:text-slate-400">Motivo: <strong class="text-slate-700 dark:text-slate-200">${esc(it.motivoLaudo)}</strong></span>
+                                    <span class="text-slate-500 dark:text-slate-400">Falha: <strong class="text-slate-700 dark:text-slate-200">${esc(it.tipoFalha)}</strong></span>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                    <span><strong>Solicitante:</strong> ${esc(it.solicitante)}</span>
+                                    <span><strong>Monitor(a):</strong> ${esc(it.monitorResponsavel)}</span>
+                                    <span><strong>Avaliação:</strong> ${esc(this._fmtDateBR(it.dataAvaliacao))}</span>
+                                    ${it.idLigacao ? `<span><strong>ID Ligação:</strong> ${esc(it.idLigacao)}</span>` : ''}
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-200/70 dark:border-slate-700/70">
+                                ${(isGestaoMode && this.canManage()) ? `
+                                    <select onchange="app.laudosAtendimento.quickUpdateStatus('${esc(it.id)}', this.value)" class="px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer" title="Atualizar status de tratativa">
+                                        ${Object.values(this.STATUS_GESTAO_META).map(s => `<option value="${s.id}" ${it.statusGestao === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+                                    </select>
+                                ` : ''}
+                                <button type="button" onclick="app.laudosAtendimento.openViewModal('${esc(it.id)}')" class="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1.5">
+                                    <i class="fa-regular fa-eye"></i><span>Visualizar</span>
+                                </button>
+                                <button type="button" onclick="app.laudosAtendimento.generatePdf('${esc(it.id)}')" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5">
+                                    <i class="fa-solid fa-file-pdf"></i><span>PDF</span>
+                                </button>
+                                ${canEdit ? `
+                                    <button type="button" onclick="app.laudosAtendimento.startEditLaudo('${esc(it.id)}')" class="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-indigo-600 flex items-center justify-center cursor-pointer" title="Editar laudo">
+                                        <i class="fa-solid fa-pen-to-square text-xs"></i>
+                                    </button>
+                                    <button type="button" onclick="app.laudosAtendimento.confirmDelete('${esc(it.id)}')" class="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 hover:bg-rose-100 flex items-center justify-center cursor-pointer" title="Excluir laudo">
+                                        <i class="fa-regular fa-trash-can text-xs"></i>
+                                    </button>
+                                ` : ''}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('')}
+        </div>`;
+    },
+
+    renderViewGestao(containerArg) {
+        const container = containerArg || document.getElementById('view-container-gestao_laudos');
+        if (!container) return;
+        if (!this.canManage()) {
+            container.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito a Gestores, Gerência e Dev</h3><p class="text-xs text-slate-500 mt-1">Somente liderança e equipe Dev podem gerenciar todos os laudos.</p></div>';
+            return;
+        }
+        this._loadLocal();
+        const esc = (v) => this._esc(v);
+        const all = this._getAllSorted();
+        const filtered = this._getFilteredGestaoItems();
+        const total = all.length;
+        const procedentes = all.filter(i => i.reclamacaoProcedente === 'Procedente').length;
+        const emAberto = all.filter(i => i.statusGestao === 'emitido' || i.statusGestao === 'em_tratativa').length;
+        const concluidos = all.filter(i => i.statusGestao === 'concluido').length;
+        const pctProc = total > 0 ? Math.round((procedentes / total) * 100) : 0;
+
+        const ops = Array.from(new Set(all.map(i => i.operacao).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        const monitors = Array.from(new Set(all.map(i => i.monitorResponsavel).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        const escalas = Array.from(new Set(all.map(i => i.escalaPedagogica).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+        const buildRanking = (field) => {
+            const counts = {};
+            filtered.forEach(it => {
+                const v = String(it[field] || 'Não informado').trim();
+                counts[v] = (counts[v] || 0) + 1;
+            });
+            const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
+            if (entries.length === 0) return '<div class="text-[11px] text-slate-400">Sem registros</div>';
+            return entries.map(([k, v]) => {
+                const pct = filtered.length > 0 ? Math.round((v / filtered.length) * 100) : 0;
+                return `
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300 gap-2">
+                            <span class="truncate">${esc(k)}</span>
+                            <span class="shrink-0 tabular-nums text-indigo-600 dark:text-indigo-400">${v} (${pct}%)</span>
+                        </div>
+                        <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                            <div class="h-full bg-indigo-500 rounded-full" style="width: ${pct}%"></div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        };
+
+        container.innerHTML = `
+            <div class="max-w-[1440px] mx-auto space-y-5">
+                <div class="rounded-3xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm">
+                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div class="flex items-start sm:items-center gap-3.5">
+                            <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-700 to-slate-900 text-white flex items-center justify-center shadow-md shrink-0">
+                                <i class="fa-solid fa-folder-open text-lg"></i>
+                            </div>
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <h2 class="text-xl sm:text-2xl font-black text-slate-800 dark:text-white tracking-tight">Gestão de Laudos de Atendimento</h2>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 text-[10px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">Gestor · Gerência · Dev</span>
+                                </div>
+                                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Acompanhe todos os laudos emitidos pela Qualidade, atualize tratativas, baixe PDFs oficiais e exporte relatórios.</p>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span id="laudos-gestao-sync-status" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">${esc(this._lastSyncLabel ? `Nuvem: ${this._lastSyncLabel}` : 'Sincronizado localmente')}</span>
+                            <button type="button" onclick="app.laudosAtendimento.ensureLoaded(true)" class="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer inline-flex items-center gap-1.5">
+                                <i class="fa-solid fa-arrows-rotate"></i><span>Atualizar</span>
+                            </button>
+                            <button type="button" onclick="app.laudosAtendimento.exportExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5">
+                                <i class="fa-solid fa-file-excel"></i><span>Exportar Excel</span>
+                            </button>
+                            <button type="button" onclick="app.ui.renderTab('laudos_atendimento', true)" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5">
+                                <i class="fa-solid fa-plus"></i><span>Novo Laudo</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- KPIs -->
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <button type="button" onclick="app.laudosAtendimento.setGestaoFilter({procFilter:'TODAS', statusFilter:'TODOS'})" class="text-left p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 transition cursor-pointer">
+                        <div class="text-[10px] font-black uppercase text-slate-400">Total de Laudos</div>
+                        <div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums mt-1">${total}</div>
+                        <div class="text-[11px] text-slate-500 mt-0.5 tabular-nums">${filtered.length} no filtro atual</div>
+                    </button>
+                    <button type="button" onclick="app.laudosAtendimento.setGestaoFilter({procFilter:'Procedente', statusFilter:'TODOS'})" class="text-left p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-rose-200 dark:border-rose-900/50 hover:border-rose-400 transition cursor-pointer">
+                        <div class="text-[10px] font-black uppercase text-rose-500">Procedentes</div>
+                        <div class="text-2xl font-black text-rose-700 dark:text-rose-400 tabular-nums mt-1">${procedentes}</div>
+                        <div class="text-[11px] text-slate-500 mt-0.5 tabular-nums">${pctProc}% de procedência</div>
+                    </button>
+                    <button type="button" onclick="app.laudosAtendimento.setGestaoFilter({statusFilter:'emitido', procFilter:'TODAS'})" class="text-left p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-amber-200 dark:border-amber-900/50 hover:border-amber-400 transition cursor-pointer">
+                        <div class="text-[10px] font-black uppercase text-amber-600">Pendentes / Em Tratativa</div>
+                        <div class="text-2xl font-black text-amber-700 dark:text-amber-300 tabular-nums mt-1">${emAberto}</div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">Aguardando retorno da gestão</div>
+                    </button>
+                    <button type="button" onclick="app.laudosAtendimento.setGestaoFilter({statusFilter:'concluido', procFilter:'TODAS'})" class="text-left p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-emerald-200 dark:border-emerald-900/50 hover:border-emerald-400 transition cursor-pointer">
+                        <div class="text-[10px] font-black uppercase text-emerald-600">Aplicados / Concluídos</div>
+                        <div class="text-2xl font-black text-emerald-700 dark:text-emerald-300 tabular-nums mt-1">${concluidos}</div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">Escala / feedback concluído</div>
+                    </button>
+                </div>
+
+                <!-- Mini Painel Analítico -->
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <div class="p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                        <div class="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">Por Operação</div>
+                        ${buildRanking('operacao')}
+                    </div>
+                    <div class="p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                        <div class="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">Escala Pedagógica</div>
+                        ${buildRanking('escalaPedagogica')}
+                    </div>
+                    <div class="p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                        <div class="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">Tipo da Falha</div>
+                        ${buildRanking('tipoFalha')}
+                    </div>
+                    <div class="p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                        <div class="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">Por Monitor(a)</div>
+                        ${buildRanking('monitorResponsavel')}
+                    </div>
+                </div>
+
+                <!-- Filtros -->
+                <div class="rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-sm">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+                        <div class="lg:col-span-4 relative">
+                            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                            <input id="laudos-gestao-search" type="text" value="${esc(this._ui.searchGestao)}" oninput="app.laudosAtendimento.setGestaoFilter({searchGestao: this.value})" placeholder="Buscar controle, operador, solicitante, ID..." class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none" />
+                        </div>
+                        <div class="lg:col-span-2">
+                            <select onchange="app.laudosAtendimento.setGestaoFilter({opFilter: this.value})" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                <option value="TODAS">Todas Operações</option>
+                                ${ops.map(o => `<option value="${esc(o)}" ${this._ui.opFilter === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div class="lg:col-span-2">
+                            <select onchange="app.laudosAtendimento.setGestaoFilter({monitorFilter: this.value})" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                <option value="TODOS">Todos Monitores</option>
+                                ${monitors.map(m => `<option value="${esc(m)}" ${this._ui.monitorFilter === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div class="lg:col-span-2">
+                            <select onchange="app.laudosAtendimento.setGestaoFilter({procFilter: this.value})" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                <option value="TODAS">Todas Procedências</option>
+                                ${Object.keys(this.PROCEDENCIA_META).map(p => `<option value="${esc(p)}" ${this._ui.procFilter === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div class="lg:col-span-2">
+                            <select onchange="app.laudosAtendimento.setGestaoFilter({escalaFilter: this.value})" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                <option value="TODAS">Todas Escalas</option>
+                                ${escalas.map(e => `<option value="${esc(e)}" ${this._ui.escalaFilter === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}
+                            </select>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            ${[{ id: 'TODOS', label: 'Todos Status' }, ...Object.values(this.STATUS_GESTAO_META)].map(s => `
+                                <button type="button" onclick="app.laudosAtendimento.setGestaoFilter({statusFilter: '${s.id}'})" class="px-3 py-1 rounded-xl text-xs font-bold border cursor-pointer ${this._ui.statusFilter === s.id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}">${esc(s.label)}</button>
+                            `).join('')}
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <input type="month" value="${esc(this._ui.monthFilter)}" onchange="app.laudosAtendimento.setGestaoFilter({monthFilter: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums" title="Filtrar por mês da avaliação" />
+                            <button type="button" onclick="app.laudosAtendimento.setGestaoFilter({searchGestao:'', opFilter:'TODAS', monitorFilter:'TODOS', procFilter:'TODAS', escalaFilter:'TODAS', statusFilter:'TODOS', monthFilter:''})" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">Limpar</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Lista Completa -->
+                <div>${this._buildLaudosListHtml(filtered, true)}</div>
             </div>
         `;
     }
