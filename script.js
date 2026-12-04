@@ -701,7 +701,12 @@ storage: {
                                 });
                         };
 
-                        fallbackTimer = setTimeout(triggerRest, 3500);
+                        let approxSize = 0;
+                        try {
+                            if (payload && typeof payload === 'object') approxSize = JSON.stringify(payload).length;
+                        } catch (eSz) {}
+                        const restFallbackDelay = approxSize > 250000 ? 10000 : 3500;
+                        fallbackTimer = setTimeout(triggerRest, restFallbackDelay);
 
                         try {
                             const ref = firebase.database().ref(cleanPath);
@@ -4971,7 +4976,7 @@ storage: {
                             // Correção Premium: O createObjectURL é instantâneo e não trava o navegador!
                             const objectUrl = URL.createObjectURL(file); 
                             div.innerHTML = `
-                                <img src="${objectUrl}" class="w-full h-full object-cover" onload="URL.revokeObjectURL(this.src)">
+                                <img src="${objectUrl}" class="w-full h-full object-cover" onload="try{(window.URL||window.webkitURL).revokeObjectURL(this.src)}catch(e){}">
                                 <button type="button" onclick="app.actions.removeFile('${fileId}')" class="absolute top-1 right-1 bg-red-600/90 text-white rounded-full w-5 h-5 flex items-center justify-center text-[10px] shadow-lg hover:scale-110 transition-transform"><i class="fa-solid fa-xmark"></i></button>
                             `;
                         } else {
@@ -5266,28 +5271,40 @@ storage: {
                         ? dataAcaoVal.substring(0, 7)
                         : (app.currentMonth || '');
 
+                    const acaoHtml = document.getElementById('act-acao').value;
+                    const acaoPlain = (richText ? (richText.innerText || richText.textContent || '') : String(acaoHtml || '').replace(/<[^>]+>/g, '')).trim();
+
                     const payload = {
                         id: evtEditId || ('act_' + Date.now()),
                         matricula: String(app.currentUser.matricula || '').trim(),
                         nome: app.currentUser.nome || 'Colaborador',
-                        tipoAcesso: String(app.currentUser.tipoAcesso || '').trim(),
+                        tipoAcesso: String(app.currentUser.tipoAcesso || 'Qualidade').trim(),
                         subclasse: String(app.currentUser.subclasse || '').trim(),
                         month: targetMonth,
                         dataAcao: dataAcaoVal,
-                        codigoOpe: document.getElementById('act-codigo').value,
-                        objetivo: document.getElementById('act-objetivo').value,
-                        acaoRealizada: document.getElementById('act-acao').value,
-                        operadores: document.getElementById('act-qtd').value,
-                        gestor: document.getElementById('act-gestor').value,
-                        ofensor: document.getElementById('act-ofensor').value,
+                        codigoOpe: String(document.getElementById('act-codigo').value || '').trim(),
+                        objetivo: String(document.getElementById('act-objetivo').value || '').trim(),
+                        acaoRealizada: acaoHtml,
+                        operadores: String(document.getElementById('act-qtd').value || '').trim(),
+                        gestor: String(document.getElementById('act-gestor').value || '').trim(),
+                        ofensor: String(document.getElementById('act-ofensor').value || '').trim(),
                         brindes: "0", // Temporário, será tratado abaixo
                         status: 'pendente',
                         timestamp: Date.now(),
                         photos: []
                     };
 
-                    for (let key in payload) {
-                        if (payload[key] === '' || payload[key] === null) return app.ui.showAlert("Aviso", "Preencha todos os campos corretamente antes de enviar.", "error");
+                    const missingFields = [];
+                    if (!payload.dataAcao) missingFields.push('Data da Ação');
+                    if (!payload.codigoOpe) missingFields.push('Nome da Operação');
+                    if (!payload.objetivo) missingFields.push('Objetivo');
+                    if (!acaoPlain) missingFields.push('Ação Realizada Detalhada');
+                    if (!payload.operadores || parseInt(payload.operadores, 10) < 1) missingFields.push('Operadores Envolvidos');
+                    if (!payload.gestor) missingFields.push('Gestor Alinhado');
+                    if (!payload.ofensor) missingFields.push('Ofensor Alvo');
+                    if (!payload.matricula) missingFields.push('Matrícula da Sessão');
+                    if (missingFields.length > 0) {
+                        return app.ui.showAlert("Campos Obrigatórios", `Preencha corretamente: <b>${missingFields.join(', ')}</b>.`, "error");
                     }
                     if (!app.actionsList || typeof app.actionsList !== 'object' || Array.isArray(app.actionsList)) {
                         app.actionsList = {};
@@ -23424,7 +23441,11 @@ storage: {
                             else if(tabId === 'registrar_acao') {
                                 this.renderView_RegistrarAcao(viewDiv);
                                 if (!app._actionsLoadedFromCloud && app.storage && typeof app.storage.ensureActionsLoaded === 'function') {
-                                    app.storage.ensureActionsLoaded(() => { if (app.currentTab === 'registrar_acao') this.renderTab('registrar_acao', true, { silent: true }); });
+                                    app.storage.ensureActionsLoaded(() => {
+                                        if (app.currentTab === 'registrar_acao' && typeof this._refreshRegistrarAcaoHistoryOnly === 'function') {
+                                            this._refreshRegistrarAcaoHistoryOnly();
+                                        }
+                                    });
                                 }
                             }
                             else if(tabId === 'validar_acoes') {
@@ -23876,6 +23897,134 @@ storage: {
                     container.innerHTML = html;
                 },
 
+                _buildRegistrarAcaoHistoryHtml() {
+                    const monthLabel = this.formatMonthLabel(app.currentMonth);
+                    const myMat = app.storage._normalizeMat(app.currentUser?.matricula);
+                    const getActMonth = (a) => (app.calc && typeof app.calc.getActionMonthKey === 'function')
+                        ? (app.calc.getActionMonthKey(a) || app.currentMonth)
+                        : (a.dataAcao ? String(a.dataAcao).substring(0, 7) : (a.month || app.currentMonth));
+                    const myAllActions = Object.values(app.actionsList || {}).filter(a => a && app.storage._normalizeMat(a.matricula) === myMat);
+                    const myActions = myAllActions.filter(a => getActMonth(a) === app.currentMonth).sort((a,b) => (b.timestamp || 0) - (a.timestamp || 0));
+                    const myOtherMonthActs = myAllActions.filter(a => getActMonth(a) && getActMonth(a) !== app.currentMonth);
+
+                    return `
+                        <div class="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800 mb-6">
+                            <div>
+                                <h3 class="font-extrabold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+                                    <i class="fa-solid fa-clock-rotate-left text-blue-600"></i> Histórico / Devolutivas
+                                </h3>
+                                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Acompanhe suas ações de ${monthLabel}</p>
+                            </div>
+                            <span class="px-3 py-1 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-200 text-xs font-bold">
+                                ${myActions.length} ${myActions.length === 1 ? 'Ação' : 'Ações'}
+                            </span>
+                        </div>
+
+                        <div class="space-y-4 max-h-[850px] overflow-y-auto pr-1 custom-scrollbar">
+                            ${myOtherMonthActs.length > 0 ? (() => {
+                                const sortedOther = myOtherMonthActs.slice().sort((a,b) => (b.timestamp || 0) - (a.timestamp || 0));
+                                const latestOtherM = getActMonth(sortedOther[0]);
+                                const otherLabels = [...new Set(sortedOther.map(a => this.formatMonthLabel(getActMonth(a))))].join(', ');
+                                return `
+                                    <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                        <span class="font-bold text-amber-800 dark:text-amber-300"><i class="fa-solid fa-calendar-days mr-1.5"></i> Você tem <strong>${myOtherMonthActs.length}</strong> ação(ões) registrada(s) em outro(s) mês(es) (${otherLabels}).</span>
+                                        <button type="button" onclick="const m = '${latestOtherM}'; const sel = document.getElementById('global-month'); if(sel) sel.value = m; app.changeMonth(m);" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-black transition-colors whitespace-nowrap">Ver ${this.formatMonthLabel(latestOtherM)}</button>
+                                    </div>
+                                `;
+                            })() : ''}
+                            ${myActions.length === 0 ? `
+                                <div class="p-8 text-center text-slate-400 dark:text-slate-500 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40">
+                                    <i class="fa-solid fa-folder-open text-3xl mb-2 text-slate-300 dark:text-slate-600 block"></i>
+                                    <p class="text-xs font-bold text-slate-600 dark:text-slate-400">Nenhum histórico encontrado para ${monthLabel}.</p>
+                                    <p class="text-[11px] text-slate-400 mt-1">Preencha o formulário ao lado para registrar sua primeira ação presencial.</p>
+                                </div>
+                            ` : myActions.map(act => {
+                                let statusBadge = act.status === 'pendente' ? `<span class="bg-orange-100 text-orange-600 px-2.5 py-1 rounded-md font-black uppercase tracking-widest text-[9px] shadow-xs">Pendente</span>` : 
+                                                  act.status === 'aprovado' ? `<span class="bg-green-100 text-green-700 px-2.5 py-1 rounded-md font-black uppercase tracking-widest text-[9px] shadow-xs">Aprovado</span>` : 
+                                                  `<span class="bg-red-100 text-red-700 px-2.5 py-1 rounded-md font-black uppercase tracking-widest text-[9px] shadow-xs">Reprovado</span>`;
+
+                                const photoThumb = act.photos && act.photos.length > 0 ? act.photos[0] : (act.photo || '');
+                                const dataAcaoFmt = act.dataAcao ? String(act.dataAcao).split('-').reverse().join('/') : '-';
+                                const acaoRealizadaSafe = String(act.acaoRealizada || '');
+
+                                return `
+                                    <div class="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200 dark:border-slate-700/80 overflow-hidden shadow-xs hover:shadow-md transition-shadow">
+                                        <div class="flex flex-col sm:flex-row">
+                                            ${photoThumb ? `
+                                                <div class="sm:w-32 h-32 sm:h-auto bg-slate-100 dark:bg-slate-900 relative group cursor-pointer shrink-0" onclick="app.actions.showImageFull('${act.id}')">
+                                                    ${photoThumb.startsWith('data:application/pdf') ? `
+                                                        <div class="w-full h-full flex flex-col items-center justify-center text-slate-400 p-2">
+                                                            <i class="fa-solid fa-file-pdf text-3xl mb-1 text-red-500"></i>
+                                                            <span class="text-[9px] font-bold">PDF</span>
+                                                        </div>
+                                                    ` : `
+                                                        <img src="${photoThumb}" class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105">
+                                                    `}
+                                                </div>
+                                            ` : ''}
+                                            <div class="p-4 flex-1 min-w-0 flex flex-col justify-between">
+                                                <div>
+                                                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                                                        <span class="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider">${act.codigoOpe || 'Operação'}</span>
+                                                        ${statusBadge}
+                                                    </div>
+                                                    <h4 class="font-extrabold text-sm text-slate-800 dark:text-white leading-tight truncate mb-1" title="${act.objetivo || ''}">
+                                                        ${act.objetivo || '-'}
+                                                    </h4>
+                                                    <div class="text-[10px] text-slate-400 font-semibold mb-2">
+                                                        Data: ${dataAcaoFmt} | Gestor: ${act.gestor || '-'}
+                                                    </div>
+                                                </div>
+
+                                                <div class="grid grid-cols-2 gap-1.5 mb-2.5">
+                                                    <div class="bg-slate-50 dark:bg-slate-900/60 p-1.5 rounded-lg border border-slate-100 dark:border-slate-800 text-center">
+                                                        <div class="text-[9px] uppercase font-bold text-slate-400">Operadores</div>
+                                                        <div class="text-xs font-bold text-slate-700 dark:text-slate-200">${act.operadores || '0'}</div>
+                                                    </div>
+                                                    <div class="bg-slate-50 dark:bg-slate-900/60 p-1.5 rounded-lg border border-slate-100 dark:border-slate-800 text-center">
+                                                        <div class="text-[9px] uppercase font-bold text-slate-400">Brindes</div>
+                                                        <div class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate" title="${act.brindes || '0'}">${act.brindes || '0'}</div>
+                                                    </div>
+                                                </div>
+
+                                                <div class="bg-slate-50 dark:bg-slate-900/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 mb-3 text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
+                                                    ${acaoRealizadaSafe}
+                                                </div>
+
+                                                ${act.comentario ? `
+                                                    <div class="mb-3 p-2 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-[11px] text-red-600 dark:text-red-400 font-semibold">
+                                                        <i class="fa-solid fa-reply mr-1"></i> Devolutiva ADM: ${act.comentario}
+                                                    </div>
+                                                ` : ''}
+
+                                                <div class="flex flex-wrap items-center gap-2 justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
+                                                    <button onclick="app.actions.exportActionsEmail('${act.id}')" class="text-blue-600 bg-blue-50 dark:bg-blue-950/40 dark:text-blue-300 hover:bg-blue-100 border border-blue-200 dark:border-blue-800 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1" title="Gerar texto pronto p/ e-mail desta ação">
+                                                        <i class="fa-solid fa-envelope-open-text text-[10px]"></i> E-mail
+                                                    </button>
+                                                    <button onclick="app.actions.exportActionsPDF('${act.id}')" class="text-rose-600 bg-rose-50 dark:bg-rose-950/40 dark:text-rose-300 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1" title="Baixar PDF executivo desta ação">
+                                                        <i class="fa-solid fa-file-pdf text-[10px]"></i> PDF
+                                                    </button>
+                                                    <button onclick="app.actions.editAction('${act.id}')" class="text-blue-600 bg-blue-50 dark:bg-blue-950/40 dark:text-blue-300 hover:bg-blue-100 border border-blue-200 dark:border-blue-800 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1">
+                                                        <i class="fa-solid fa-pen text-[10px]"></i> Corrigir / Editar
+                                                    </button>
+                                                    <button onclick="app.actions.deleteAction('${act.id}')" class="text-red-600 bg-red-50 dark:bg-red-950/40 dark:text-red-300 hover:bg-red-100 border border-red-200 dark:border-red-800 p-1.5 rounded-xl text-xs font-bold transition-colors" title="Excluir ação">
+                                                        <i class="fa-solid fa-trash text-[10px]"></i>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    `;
+                },
+
+                _refreshRegistrarAcaoHistoryOnly() {
+                    const col = document.getElementById('registrar-acao-history-col');
+                    if (col) col.innerHTML = this._buildRegistrarAcaoHistoryHtml();
+                },
+
                 renderView_RegistrarAcao(container) {
                     if(app.isAdmin && !app.currentUser) return;
                     const monthLabel = this.formatMonthLabel(app.currentMonth);
@@ -23885,13 +24034,6 @@ storage: {
                     const todayIso = (draftData && draftData.startsWith(app.currentMonth || ''))
                         ? draftData
                         : (realToday.startsWith(app.currentMonth || '') ? realToday : `${app.currentMonth}-01`);
-                    const myMat = app.storage._normalizeMat(app.currentUser?.matricula);
-                    const getActMonth = (a) => (app.calc && typeof app.calc.getActionMonthKey === 'function')
-                        ? (app.calc.getActionMonthKey(a) || app.currentMonth)
-                        : (a.dataAcao ? String(a.dataAcao).substring(0, 7) : (a.month || app.currentMonth));
-                    const myAllActions = Object.values(app.actionsList || {}).filter(a => a && app.storage._normalizeMat(a.matricula) === myMat);
-                    const myActions = myAllActions.filter(a => getActMonth(a) === app.currentMonth).sort((a,b) => (b.timestamp || 0) - (a.timestamp || 0));
-                    const myOtherMonthActs = myAllActions.filter(a => getActMonth(a) && getActMonth(a) !== app.currentMonth);
 
                     let html = `
                         <div class="mb-6">
@@ -24017,116 +24159,8 @@ storage: {
                             </div>
 
                             <!-- COLUNA 2: HISTÓRICO / DEVOLUTIVAS DAS AÇÕES (xl:col-span-6) -->
-                            <div class="xl:col-span-6 glass-card p-6 md:p-8 rounded-3xl shadow-sm flex flex-col">
-                                <div class="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800 mb-6">
-                                    <div>
-                                        <h3 class="font-extrabold text-lg text-slate-800 dark:text-white flex items-center gap-2">
-                                            <i class="fa-solid fa-clock-rotate-left text-blue-600"></i> Histórico / Devolutivas
-                                        </h3>
-                                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Acompanhe suas ações de ${monthLabel}</p>
-                                    </div>
-                                    <span class="px-3 py-1 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-200 text-xs font-bold">
-                                        ${myActions.length} ${myActions.length === 1 ? 'Ação' : 'Ações'}
-                                    </span>
-                                </div>
-
-                                <div class="space-y-4 max-h-[850px] overflow-y-auto pr-1 custom-scrollbar">
-                                    ${myOtherMonthActs.length > 0 ? (() => {
-                                        const sortedOther = myOtherMonthActs.slice().sort((a,b) => (b.timestamp || 0) - (a.timestamp || 0));
-                                        const latestOtherM = getActMonth(sortedOther[0]);
-                                        const otherLabels = [...new Set(sortedOther.map(a => this.formatMonthLabel(getActMonth(a))))].join(', ');
-                                        return `
-                                            <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                                <span class="font-bold text-amber-800 dark:text-amber-300"><i class="fa-solid fa-calendar-days mr-1.5"></i> Você tem <strong>${myOtherMonthActs.length}</strong> ação(ões) registrada(s) em outro(s) mês(es) (${otherLabels}).</span>
-                                                <button type="button" onclick="const m = '${latestOtherM}'; const sel = document.getElementById('global-month'); if(sel) sel.value = m; app.changeMonth(m);" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-black transition-colors whitespace-nowrap">Ver ${this.formatMonthLabel(latestOtherM)}</button>
-                                            </div>
-                                        `;
-                                    })() : ''}
-                                    ${myActions.length === 0 ? `
-                                        <div class="p-8 text-center text-slate-400 dark:text-slate-500 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40">
-                                            <i class="fa-solid fa-folder-open text-3xl mb-2 text-slate-300 dark:text-slate-600 block"></i>
-                                            <p class="text-xs font-bold text-slate-600 dark:text-slate-400">Nenhum histórico encontrado para ${monthLabel}.</p>
-                                            <p class="text-[11px] text-slate-400 mt-1">Preencha o formulário ao lado para registrar sua primeira ação presencial.</p>
-                                        </div>
-                                    ` : myActions.map(act => {
-                                        let statusBadge = act.status === 'pendente' ? `<span class="bg-orange-100 text-orange-600 px-2.5 py-1 rounded-md font-black uppercase tracking-widest text-[9px] shadow-xs">Pendente</span>` : 
-                                                          act.status === 'aprovado' ? `<span class="bg-green-100 text-green-700 px-2.5 py-1 rounded-md font-black uppercase tracking-widest text-[9px] shadow-xs">Aprovado</span>` : 
-                                                          `<span class="bg-red-100 text-red-700 px-2.5 py-1 rounded-md font-black uppercase tracking-widest text-[9px] shadow-xs">Reprovado</span>`;
-
-                                        const photoThumb = act.photos && act.photos.length > 0 ? act.photos[0] : (act.photo || '');
-                                        const dataAcaoFmt = act.dataAcao ? String(act.dataAcao).split('-').reverse().join('/') : '-';
-                                        const acaoRealizadaSafe = String(act.acaoRealizada || '');
-
-                                        return `
-                                            <div class="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200 dark:border-slate-700/80 overflow-hidden shadow-xs hover:shadow-md transition-shadow">
-                                                <div class="flex flex-col sm:flex-row">
-                                                    ${photoThumb ? `
-                                                        <div class="sm:w-32 h-32 sm:h-auto bg-slate-100 dark:bg-slate-900 relative group cursor-pointer shrink-0" onclick="app.actions.showImageFull('${act.id}')">
-                                                            ${photoThumb.startsWith('data:application/pdf') ? `
-                                                                <div class="w-full h-full flex flex-col items-center justify-center text-slate-400 p-2">
-                                                                    <i class="fa-solid fa-file-pdf text-3xl mb-1 text-red-500"></i>
-                                                                    <span class="text-[9px] font-bold">PDF</span>
-                                                                </div>
-                                                            ` : `
-                                                                <img src="${photoThumb}" class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105">
-                                                            `}
-                                                        </div>
-                                                    ` : ''}
-                                                    <div class="p-4 flex-1 min-w-0 flex flex-col justify-between">
-                                                        <div>
-                                                            <div class="flex items-center justify-between gap-2 mb-1.5">
-                                                                <span class="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider">${act.codigoOpe || 'Operação'}</span>
-                                                                ${statusBadge}
-                                                            </div>
-                                                            <h4 class="font-extrabold text-sm text-slate-800 dark:text-white leading-tight truncate mb-1" title="${act.objetivo || ''}">
-                                                                ${act.objetivo || '-'}
-                                                            </h4>
-                                                            <div class="text-[10px] text-slate-400 font-semibold mb-2">
-                                                                Data: ${dataAcaoFmt} | Gestor: ${act.gestor || '-'}
-                                                            </div>
-                                                        </div>
-
-                                                        <div class="grid grid-cols-2 gap-1.5 mb-2.5">
-                                                            <div class="bg-slate-50 dark:bg-slate-900/60 p-1.5 rounded-lg border border-slate-100 dark:border-slate-800 text-center">
-                                                                <div class="text-[9px] uppercase font-bold text-slate-400">Operadores</div>
-                                                                <div class="text-xs font-bold text-slate-700 dark:text-slate-200">${act.operadores || '0'}</div>
-                                                            </div>
-                                                            <div class="bg-slate-50 dark:bg-slate-900/60 p-1.5 rounded-lg border border-slate-100 dark:border-slate-800 text-center">
-                                                                <div class="text-[9px] uppercase font-bold text-slate-400">Brindes</div>
-                                                                <div class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate" title="${act.brindes || '0'}">${act.brindes || '0'}</div>
-                                                            </div>
-                                                        </div>
-
-                                                        <div class="bg-slate-50 dark:bg-slate-900/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 mb-3 text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
-                                                            ${acaoRealizadaSafe}
-                                                        </div>
-
-                                                        ${act.comentario ? `
-                                                            <div class="mb-3 p-2 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-[11px] text-red-600 dark:text-red-400 font-semibold">
-                                                                <i class="fa-solid fa-reply mr-1"></i> Devolutiva ADM: ${act.comentario}
-                                                            </div>
-                                                        ` : ''}
-
-                                                        <div class="flex flex-wrap items-center gap-2 justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
-                                                            <button onclick="app.actions.exportActionsEmail('${act.id}')" class="text-blue-600 bg-blue-50 dark:bg-blue-950/40 dark:text-blue-300 hover:bg-blue-100 border border-blue-200 dark:border-blue-800 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1" title="Gerar texto pronto p/ e-mail desta ação">
-                                                                <i class="fa-solid fa-envelope-open-text text-[10px]"></i> E-mail
-                                                            </button>
-                                                            <button onclick="app.actions.exportActionsPDF('${act.id}')" class="text-rose-600 bg-rose-50 dark:bg-rose-950/40 dark:text-rose-300 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1" title="Baixar PDF executivo desta ação">
-                                                                <i class="fa-solid fa-file-pdf text-[10px]"></i> PDF
-                                                            </button>
-                                                            <button onclick="app.actions.editAction('${act.id}')" class="text-blue-600 bg-blue-50 dark:bg-blue-950/40 dark:text-blue-300 hover:bg-blue-100 border border-blue-200 dark:border-blue-800 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1">
-                                                                <i class="fa-solid fa-pen text-[10px]"></i> Corrigir / Editar
-                                                            </button>
-                                                            <button onclick="app.actions.deleteAction('${act.id}')" class="text-red-600 bg-red-50 dark:bg-red-950/40 dark:text-red-300 hover:bg-red-100 border border-red-200 dark:border-red-800 p-1.5 rounded-xl text-xs font-bold transition-colors" title="Excluir ação">
-                                                                <i class="fa-solid fa-trash text-[10px]"></i>
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        `;
-                                    }).join('')}
-                                </div>
+                            <div id="registrar-acao-history-col" class="xl:col-span-6 glass-card p-6 md:p-8 rounded-3xl shadow-sm flex flex-col">
+                                ${this._buildRegistrarAcaoHistoryHtml()}
                             </div>
                         </div>
                     `;
