@@ -4087,7 +4087,7 @@ storage: {
                 },
 
                 getWorkingDays(yearMonthStr) {
-                    if(!yearMonthStr) return { total: 22, passed: 11 };
+                    if(!yearMonthStr) return { total: 22, passed: 11, isPastMonth: false, isFutureMonth: false, isCurrentMonth: true };
                     const [year, month] = yearMonthStr.split('-').map(Number);
                     const totalDaysInMonth = new Date(year, month, 0).getDate();
                     let totalWorkingDays = 0;
@@ -4096,6 +4096,9 @@ storage: {
                     const currentYear = today.getFullYear();
                     const currentMonth = today.getMonth() + 1;
                     const currentDay = today.getDate();
+                    const isCurrentMonth = (year === currentYear && month === currentMonth);
+                    const isPastMonth = (year < currentYear || (year === currentYear && month < currentMonth));
+                    const isFutureMonth = !isCurrentMonth && !isPastMonth;
                     
                     for(let d = 1; d <= totalDaysInMonth; d++) {
                         const date = new Date(year, month - 1, d);
@@ -4103,15 +4106,123 @@ storage: {
                         // 0 = Domingo, 6 = Sábado
                         if(dayOfWeek !== 0 && dayOfWeek !== 6) {
                             totalWorkingDays++;
-                            if(year === currentYear && month === currentMonth) {
+                            if(isCurrentMonth) {
                                 if(d <= currentDay) passedWorkingDays++;
-                            } else if (year < currentYear || (year === currentYear && month < currentMonth)) {
+                            } else if (isPastMonth) {
                                 passedWorkingDays++;
                             }
                         }
                     }
-                    if(passedWorkingDays === 0) passedWorkingDays = 1;
-                    return { total: totalWorkingDays, passed: passedWorkingDays };
+                    return { total: totalWorkingDays, passed: passedWorkingDays, isPastMonth, isFutureMonth, isCurrentMonth };
+                },
+
+                getMonitoriaProjectionContext(yearMonthStr, state = null) {
+                    const ym = String(yearMonthStr || '').trim();
+                    const wd = this.getWorkingDays(ym);
+                    const totalWorkingDays = Math.max(1, wd.total || 22);
+                    const today = new Date();
+                    const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+                    const ymMatch = ym.match(/^(\d{4})-(\d{2})$/);
+                    const year = ymMatch ? Number(ymMatch[1]) : today.getFullYear();
+                    const month = ymMatch ? Number(ymMatch[2]) : (today.getMonth() + 1);
+                    const daysInMonth = new Date(year, month, 0).getDate();
+
+                    const countWorkingDaysUpTo = (maxDay) => {
+                        let c = 0;
+                        const lim = Math.min(Math.max(0, maxDay), daysInMonth);
+                        for (let d = 1; d <= lim; d++) {
+                            const dow = new Date(year, month - 1, d).getDay();
+                            if (dow !== 0 && dow !== 6) c++;
+                        }
+                        return c;
+                    };
+
+                    const parseRowIso = (raw) => {
+                        const s = String(raw || '').trim();
+                        if (!s) return '';
+                        const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+                        if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+                        const brMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+                        if (brMatch) {
+                            const dd = brMatch[1].padStart(2, '0');
+                            const mm = brMatch[2].padStart(2, '0');
+                            const yy = brMatch[3].length === 2 ? ('20' + brMatch[3]) : brMatch[3];
+                            return `${yy}-${mm}-${dd}`;
+                        }
+                        return '';
+                    };
+
+                    let maxDataIso = '';
+                    const linhas = (state && state.detalhes && Array.isArray(state.detalhes.linhas)) ? state.detalhes.linhas : [];
+                    for (let i = 0; i < linhas.length; i++) {
+                        const iso = parseRowIso(linhas[i] && linhas[i].data);
+                        if (!iso || (ym && !iso.startsWith(ym + '-'))) continue;
+                        if (wd.isCurrentMonth && iso > todayIso) continue;
+                        if (!maxDataIso || iso > maxDataIso) maxDataIso = iso;
+                    }
+
+                    let effectivePassedDays = 0;
+                    let remainingWorkingDays = totalWorkingDays;
+                    let basisLabel = '';
+
+                    if (wd.isPastMonth) {
+                        effectivePassedDays = totalWorkingDays;
+                        remainingWorkingDays = 0;
+                        basisLabel = `Mês encerrado (${totalWorkingDays}/${totalWorkingDays} dias úteis)`;
+                    } else if (wd.isFutureMonth) {
+                        effectivePassedDays = 0;
+                        remainingWorkingDays = totalWorkingDays;
+                        basisLabel = `Mês futuro (${totalWorkingDays} dias úteis previstos)`;
+                    } else {
+                        const todayDow = today.getDay();
+                        const isWeekend = (todayDow === 0 || todayDow === 6);
+                        if (maxDataIso) {
+                            const maxDayNum = Number(maxDataIso.slice(8, 10));
+                            effectivePassedDays = Math.max(1, countWorkingDaysUpTo(maxDayNum));
+                            const brData = `${maxDataIso.slice(8, 10)}/${maxDataIso.slice(5, 7)}`;
+                            basisLabel = `Base: ${effectivePassedDays}/${totalWorkingDays} dias úteis (dados até ${brData})`;
+                        } else {
+                            effectivePassedDays = isWeekend
+                                ? Math.max(1, wd.passed)
+                                : Math.max(1, (wd.passed || 1) - 1);
+                            basisLabel = `Base: ${effectivePassedDays}/${totalWorkingDays} dias úteis`;
+                        }
+                        remainingWorkingDays = Math.max(0, totalWorkingDays - effectivePassedDays);
+                    }
+
+                    return {
+                        totalWorkingDays,
+                        passedWorkingDays: wd.passed,
+                        effectivePassedDays,
+                        remainingWorkingDays,
+                        isPastMonth: wd.isPastMonth,
+                        isFutureMonth: wd.isFutureMonth,
+                        isCurrentMonth: wd.isCurrentMonth,
+                        maxDataIso,
+                        basisLabel
+                    };
+                },
+
+                calcMonitoriaProjection(totalRealizado = 0, metaBase = 400, isIsento = false, ctx = null) {
+                    const total = Math.max(0, Number(totalRealizado) || 0);
+                    const c = ctx || this.getMonitoriaProjectionContext('');
+                    const metaAtual = isIsento ? 0 : Math.max(0, Number(metaBase) || 400);
+                    const faltaReal = isIsento ? 0 : Math.max(0, metaAtual - total);
+                    const projecao = c.isFutureMonth
+                        ? 0
+                        : (c.isPastMonth
+                            ? Math.round(total)
+                            : Math.round((total / Math.max(1, c.effectivePassedDays)) * c.totalWorkingDays));
+                    const mediaDiaria = c.effectivePassedDays > 0
+                        ? (total / c.effectivePassedDays).toFixed(1)
+                        : '0.0';
+                    const metaDiariaRes = (faltaReal > 0 && !c.isPastMonth)
+                        ? Math.ceil(faltaReal / Math.max(1, c.remainingWorkingDays))
+                        : 0;
+                    const pct = metaAtual > 0
+                        ? Math.min(100, (total / metaAtual) * 100).toFixed(1)
+                        : (total > 0 || isIsento ? '100.0' : '0.0');
+                    return { metaAtual, faltaReal, projecao, mediaDiaria, metaDiariaRes, pct };
                 }
             },
             
@@ -8449,21 +8560,252 @@ storage: {
                 return list;
             },
 
-            canEditTurma(t) {
-                if (!t) return false;
-                if (this.canManageAll()) return true;
-                const cur = app.currentUser || {};
-                const curMat = this._normMatDb(cur.matricula);
-                const curNomes = [cur.nome, cur.nomeCompleto, cur.usuario].map(x => this._normNomeDb(x)).filter(Boolean);
+            _getUserOperacoesSet(user = app.currentUser) {
+                const opsSet = new Set();
+                if (!user) return opsSet;
+                const pushOps = (rawOps) => {
+                    if (!rawOps) return;
+                    const arr = Array.isArray(rawOps)
+                        ? rawOps
+                        : (typeof rawOps === 'string' ? rawOps.split(/[,;|]/) : Object.values(rawOps));
+                    arr.forEach(o => {
+                        const n = this._normNomeDb(o);
+                        if (n) opsSet.add(n);
+                    });
+                };
+                pushOps(user.operacoes);
+                pushOps(user.operacao);
+                const uMat = this._normMatDb(user.matricula);
+                if (uMat && Array.isArray(app.users)) {
+                    const liveU = app.users.find(x => x && this._normMatDb(x.matricula) === uMat);
+                    if (liveU && liveU !== user) {
+                        pushOps(liveU.operacoes);
+                        pushOps(liveU.operacao);
+                    }
+                }
+                return opsSet;
+            },
 
+            isUserLinkedToOperacao(opNome, user = app.currentUser) {
+                if (!user || (typeof app.isUserOperador === 'function' && app.isUserOperador(user))) return false;
+                const opNorm = this._normNomeDb(opNome);
+                if (!opNorm) return false;
+                return this._getUserOperacoesSet(user).has(opNorm);
+            },
+
+            isConvidadoTurma(alvo, user = app.currentUser) {
+                if (!alvo || !user) return false;
+                const convs = this._toArray(alvo.convidados);
+                if (convs.length === 0) return false;
+                const curMat = this._normMatDb(user.matricula);
+                const curNomes = [user.nome, user.nomeCompleto, user.usuario].map(x => this._normNomeDb(x)).filter(Boolean);
+                return convs.some(c => {
+                    if (!c || typeof c !== 'object') return false;
+                    if (curMat && this._normMatDb(c.matricula) === curMat) return true;
+                    const cn = this._normNomeDb(c.nome);
+                    return Boolean(cn && curNomes.includes(cn));
+                });
+            },
+
+            isPrimaryOwnerItem(item, user = app.currentUser) {
+                if (!item || !user) return false;
+                const curMat = this._normMatDb(user.matricula);
+                const curNomes = [user.nome, user.nomeCompleto, user.usuario].map(x => this._normNomeDb(x)).filter(Boolean);
                 const matchMat = (v) => Boolean(curMat && this._normMatDb(v) === curMat);
                 const matchNome = (v) => {
                     const nv = this._normNomeDb(v);
                     return Boolean(nv && curNomes.includes(nv));
                 };
+                if (matchMat(item.treinadorMatricula) || matchMat(item.criadoPor) || matchMat(item.criadoPorMatricula) || matchMat(item.responsavelIntegracaoMatricula) || matchMat(item.analistaMatricula) || matchMat(item.responsavelMatricula) || matchMat(item.atualizadoPorMatricula)) return true;
+                if (matchNome(item.treinadorNome) || matchNome(item.criadoPor) || matchNome(item.criadoPorNome) || matchNome(item.responsavelIntegracaoNome) || matchNome(item.analistaNome) || matchNome(item.responsavelNome)) return true;
+                return false;
+            },
 
-                if (matchMat(t.treinadorMatricula) || matchMat(t.criadoPor) || matchMat(t.responsavelIntegracaoMatricula)) return true;
-                if (matchNome(t.treinadorNome) || matchNome(t.responsavelIntegracaoNome)) return true;
+            _getAccessOriginForCurrentUser(alvo, user = app.currentUser) {
+                if (!user && app.isAdmin) return 'Gestão / Admin';
+                if (alvo && this.isPrimaryOwnerItem(alvo, user)) return 'Responsável Principal';
+                if (alvo && this.isConvidadoTurma(alvo, user)) return 'Convidado';
+                if (alvo && this.isUserLinkedToOperacao(alvo.operacao || '', user)) return 'Time da Operação';
+                if (this.canManageAll()) return 'Gestão / Dev';
+                return 'Colaborador';
+            },
+
+            _registrarAcessoOutroUsuario(tipoAlvo, alvoObj, acaoLabel, opcoes = {}) {
+                if (!alvoObj || typeof alvoObj !== 'object') return false;
+                const persist = opcoes.persist !== false;
+                const force = opcoes.force === true;
+                const cur = app.currentUser;
+                if (!cur && !app.isAdmin) return false;
+
+                if (!opcoes.evenIfOwner && cur && this.isPrimaryOwnerItem(alvoObj, cur)) {
+                    if (opcoes.turmaVinculada && opcoes.turmaVinculada !== alvoObj) {
+                        this._registrarAcessoOutroUsuario('turma', opcoes.turmaVinculada, acaoLabel, {
+                            persist: opcoes.persistTurma !== false,
+                            force: force
+                        });
+                    }
+                    return false;
+                }
+
+                const matRaw = String((cur && cur.matricula) || (app.isAdmin ? 'ADMIN' : '')).trim().toUpperCase();
+                const nomeRaw = String((cur && (cur.nome || cur.nomeCompleto || cur.usuario)) || (app.isAdmin ? 'Administração Softmarketing' : 'Colaborador')).trim();
+                const cargoRaw = String((cur && (cur.subclasse ? `${cur.tipoAcesso || 'Equipe'} (${cur.subclasse})` : (cur.cargo || cur.tipoAcesso))) || 'Gestão').trim();
+                const origem = this._getAccessOriginForCurrentUser(alvoObj, cur);
+                const now = Date.now();
+
+                const hist = this._toArray(alvoObj.historicoAcessos);
+                const last = hist.length > 0 ? hist[0] : null;
+                const sameRecent = !force && last &&
+                    this._normMatDb(last.matricula) === this._normMatDb(matRaw) &&
+                    String(last.acao || '') === String(acaoLabel || '') &&
+                    (now - Number(last.timestamp || 0) < 15 * 60 * 1000);
+
+                if (!sameRecent) {
+                    const entry = {
+                        matricula: matRaw,
+                        nome: nomeRaw,
+                        cargo: cargoRaw,
+                        acao: acaoLabel,
+                        origemAcesso: origem,
+                        timestamp: now
+                    };
+                    hist.unshift(entry);
+                    if (hist.length > 50) hist.length = 50;
+                    alvoObj.historicoAcessos = hist;
+                    alvoObj.ultimoAcessoPor = entry;
+                }
+
+                if (opcoes.turmaVinculada && opcoes.turmaVinculada !== alvoObj) {
+                    const turmaAction = alvoObj.data ? `${acaoLabel} (${this._formatDataBr(alvoObj.data)})` : acaoLabel;
+                    this._registrarAcessoOutroUsuario('turma', opcoes.turmaVinculada, turmaAction, {
+                        persist: opcoes.persistTurma !== false,
+                        force: force
+                    });
+                }
+
+                if (sameRecent) return false;
+
+                if (persist && alvoObj.id && app.storage) {
+                    if (tipoAlvo === 'turma' && app.turmasTreinamentoList && app.turmasTreinamentoList[alvoObj.id]) {
+                        app.turmasTreinamentoList[alvoObj.id].historicoAcessos = alvoObj.historicoAcessos;
+                        app.turmasTreinamentoList[alvoObj.id].ultimoAcessoPor = alvoObj.ultimoAcessoPor;
+                        if (typeof app.storage.saveTurmasTreinamento === 'function') {
+                            app.storage.saveTurmasTreinamento(alvoObj.id).catch(() => {});
+                        }
+                    } else if (tipoAlvo === 'diario' && app.diarioBordoList && app.diarioBordoList[alvoObj.id]) {
+                        app.diarioBordoList[alvoObj.id].historicoAcessos = alvoObj.historicoAcessos;
+                        app.diarioBordoList[alvoObj.id].ultimoAcessoPor = alvoObj.ultimoAcessoPor;
+                        if (typeof app.storage.saveDiarioBordo === 'function') {
+                            app.storage.saveDiarioBordo(alvoObj.id).catch(() => {});
+                        }
+                    }
+                }
+                return true;
+            },
+
+            _renderHistoricoAcessosCardHtml(alvo, titulo = 'Colaboração & Registro de Acessos da Equipe') {
+                if (!alvo) return '';
+                const esc = (v) => this._escapeDbHtml(v);
+                const convidList = this._toArray(alvo.convidados);
+                const histList = this._toArray(alvo.historicoAcessos);
+                if (convidList.length === 0 && histList.length === 0) return '';
+
+                const fmtTs = (ts) => {
+                    if (!ts) return '-';
+                    const dt = new Date(Number(ts));
+                    if (isNaN(dt.getTime())) return '-';
+                    return dt.toLocaleDateString('pt-BR') + ' às ' + dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                };
+
+                return `
+                    <details class="bg-white dark:bg-slate-800 rounded-3xl p-5 sm:p-6 shadow-sm border border-slate-200 dark:border-slate-700 group">
+                        <summary class="cursor-pointer flex flex-wrap items-center justify-between gap-3 outline-none list-none [&::-webkit-details-marker]:hidden">
+                            <div class="flex items-center gap-3">
+                                <div class="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-800/60 flex items-center justify-center text-sm shrink-0">
+                                    <i class="fa-solid fa-user-shield"></i>
+                                </div>
+                                <div>
+                                    <h3 class="text-sm font-black text-slate-800 dark:text-white">${esc(titulo)}</h3>
+                                    <p class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                        ${convidList.length > 0 ? `${convidList.length} convidado(s) • ` : ''}${histList.length} registro(s) de entrada/edição por outros colaboradores
+                                    </p>
+                                </div>
+                            </div>
+                            <span class="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                                <span class="group-open:hidden">Ver registros</span>
+                                <span class="hidden group-open:inline">Ocultar</span>
+                                <i class="fa-solid fa-chevron-down group-open:rotate-180 transition-transform"></i>
+                            </span>
+                        </summary>
+
+                        <div class="mt-4 pt-4 border-t border-slate-100 dark:border-slate-700 space-y-4">
+                            ${convidList.length > 0 ? `
+                                <div>
+                                    <div class="text-[10px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400 mb-2">Convidados / Co-participantes com Acesso</div>
+                                    <div class="flex flex-wrap gap-2">
+                                        ${convidList.map(c => `
+                                            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-50 dark:bg-violet-950/40 border border-violet-200 dark:border-violet-800 text-xs font-bold text-violet-800 dark:text-violet-200">
+                                                <i class="fa-solid fa-user-check text-[10px]"></i>
+                                                <span>${esc(c.nome || '-')}</span>
+                                                ${c.matricula ? `<span class="text-[10px] opacity-70">(${esc(c.matricula)})</span>` : ''}
+                                            </span>
+                                        `).join('')}
+                                    </div>
+                                </div>
+                            ` : ''}
+
+                            ${histList.length > 0 ? `
+                                <div class="overflow-x-auto rounded-2xl border border-slate-100 dark:border-slate-700/80">
+                                    <table class="w-full text-left border-collapse text-xs">
+                                        <thead>
+                                            <tr class="bg-slate-50 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 text-[10px] font-black uppercase tracking-wider border-b border-slate-200 dark:border-slate-700">
+                                                <th class="p-2.5">Colaborador</th>
+                                                <th class="p-2.5">Perfil / Vínculo</th>
+                                                <th class="p-2.5">Atividade Realizada</th>
+                                                <th class="p-2.5 text-right">Data e Hora</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+                                            ${histList.map(h => `
+                                                <tr>
+                                                    <td class="p-2.5 font-bold text-slate-800 dark:text-slate-200">
+                                                        ${esc(h.nome || '-')}
+                                                        ${h.matricula ? `<span class="text-[10px] font-semibold text-slate-400 ml-1">(${esc(h.matricula)})</span>` : ''}
+                                                    </td>
+                                                    <td class="p-2.5">
+                                                        <span class="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 text-[10px] font-bold">${esc(h.origemAcesso || 'Equipe')}</span>
+                                                    </td>
+                                                    <td class="p-2.5 font-semibold text-slate-700 dark:text-slate-300">${esc(h.acao || '-')}</td>
+                                                    <td class="p-2.5 text-right text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">${esc(fmtTs(h.timestamp))}</td>
+                                                </tr>
+                                            `).join('')}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            ` : '<p class="text-xs text-slate-400 italic">Nenhum acesso de outro colaborador registrado até o momento.</p>'}
+                        </div>
+                    </details>
+                `;
+            },
+
+            canEditTurma(t) {
+                if (!t) return false;
+                if (this.canManageAll()) return true;
+                const cur = app.currentUser || {};
+                if (typeof app.isUserOperador === 'function' && app.isUserOperador(cur)) return false;
+
+                if (this.isPrimaryOwnerItem(t, cur)) return true;
+                if (this.isConvidadoTurma(t, cur)) return true;
+                if (this.isUserLinkedToOperacao(t.operacao, cur)) return true;
+                if (t.tipoTurma === 'integracao' && Array.isArray(t.colaboradores) && t.colaboradores.some(c => c && c.operacao && this.isUserLinkedToOperacao(c.operacao, cur))) return true;
+
+                const curMat = this._normMatDb(cur.matricula);
+                const curNomes = [cur.nome, cur.nomeCompleto, cur.usuario].map(x => this._normNomeDb(x)).filter(Boolean);
+                const matchMat = (v) => Boolean(curMat && this._normMatDb(v) === curMat);
+                const matchNome = (v) => {
+                    const nv = this._normNomeDb(v);
+                    return Boolean(nv && curNomes.includes(nv));
+                };
 
                 // Recupera vínculo caso um gestor/dev tenha editado a turma, se este treinador já lançou diário nela
                 const tOp = this._normNomeDb(t.operacao);
@@ -8497,11 +8839,9 @@ storage: {
                 }
 
                 const minhas = all.filter(t => this.canEditTurma(t));
-                const curOps = Array.isArray(app.currentUser?.operacoes)
-                    ? app.currentUser.operacoes.map(o => this._normNomeDb(o)).filter(Boolean)
-                    : [];
-                const daOperacao = curOps.length > 0
-                    ? all.filter(t => !minhas.includes(t) && curOps.includes(this._normNomeDb(t.operacao)))
+                const curOpsSet = this._getUserOperacoesSet(app.currentUser);
+                const daOperacao = curOpsSet.size > 0
+                    ? all.filter(t => !minhas.includes(t) && curOpsSet.has(this._normNomeDb(t.operacao)))
                     : [];
 
                 const merged = [];
@@ -9089,6 +9429,7 @@ storage: {
                 if (!this.canViewAll() && !this.canEditTurma(t)) {
                     return app.ui.showAlert("Acesso Restrito", "Você não possui permissão para visualizar esta turma.", "warning");
                 }
+                this._registrarAcessoOutroUsuario('turma', t, 'Entrou na turma', { persist: true });
                 this.turmaDetalhesId = t.id;
                 this.turmaDetalhesBusca = '';
                 this.turmaDetalhesFaseFiltro = 'todas';
@@ -9390,6 +9731,17 @@ storage: {
                                 </div>
 
                                 <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                    ${t.status !== 'Entregue' && t.status !== 'Integrados' && this.canEditTurma(t) ? `
+                                        ${resumo.isIntegracao ? `
+                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.finalizarComoIntegrados(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
+                                                <i class="fa-solid fa-user-check"></i> Finalizar como Integrados
+                                            </button>
+                                        ` : `
+                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95" title="Concluir entrega da turma e gerar relatório final">
+                                                <i class="fa-solid fa-flag-checkered"></i> Finalizar Turma
+                                            </button>
+                                        `}
+                                    ` : ''}
                                     <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.copiarResumoTurma(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
                                         <i class="fa-regular fa-copy"></i> Copiar Resumo
                                     </button>
@@ -9654,9 +10006,12 @@ storage: {
                     consideracoesFinais: '',
                     dataEntregaEfetiva: '',
                     colaboradores: [],
+                    convidados: [],
+                    historicoAcessos: [],
                     criadoEm: Date.now(),
                     atualizadoEm: Date.now(),
-                    criadoPor: curUser.matricula || 'admin'
+                    criadoPor: curUser.matricula || 'admin',
+                    criadoPorNome: curUser.nome || (app.isAdmin ? 'Administração Softmarketing' : '')
                 };
                 this.viewMode = 'turma_form';
                 app.ui.renderTab('diario_bordo', true);
@@ -9679,8 +10034,10 @@ storage: {
                 if (item.travada && !this.canManageAll()) {
                     return app.ui.showAlert("Turma Travada", "Esta turma foi bloqueada após a criação para garantir a fidedignidade dos relatórios e não pode ser editada manualmente.", "warning");
                 }
+                this._registrarAcessoOutroUsuario('turma', item, 'Abriu edição da turma', { persist: true });
                 this.turmaEmEdicao = JSON.parse(JSON.stringify(item));
                 if (!Array.isArray(this.turmaEmEdicao.colaboradores)) this.turmaEmEdicao.colaboradores = [];
+                this.turmaEmEdicao.convidados = this._toArray(this.turmaEmEdicao.convidados);
                 this.viewMode = 'turma_form';
                 app.ui.renderTab('diario_bordo', true);
             },
@@ -9808,6 +10165,7 @@ storage: {
                 }
 
                 t.colaboradores = [];
+                t.convidados = this._toArray(t.convidados);
                 t.dataInicioOperacao = t.dataInicio;
                 t.diasAloAcompanhado = 0;
 
@@ -9816,11 +10174,13 @@ storage: {
                 }
 
                 const qtdAnexos = this.getAnexosTurma(t).length;
+                const qtdConvidados = t.convidados.length;
                 app.ui.showConfirm(
                     "Salvar Turma de Reciclagem",
                     `Deseja registrar a turma de reciclagem <strong>"${t.numeroTurma}"</strong> (${t.operacao}) com <strong>${t.quantidadeAlunos} colaborador(es)</strong>?<br><br>
                     <div class="p-3 rounded-xl bg-violet-50 dark:bg-violet-950/40 border border-violet-200 dark:border-violet-800 text-xs text-violet-900 dark:text-violet-200 space-y-1">
                         <div><strong>Quantidade Informada:</strong> ${t.quantidadeAlunos} colaborador(es)</div>
+                        <div><strong>Convidados com Acesso:</strong> ${qtdConvidados > 0 ? `<span class="text-violet-700 dark:text-violet-300 font-bold">${t.convidados.map(c => this._escapeDbHtml(c.nome)).join(', ')}</span>` : 'Nenhum convidado adicionado'}</div>
                         <div><strong>Lista de Presença Anexada:</strong> ${qtdAnexos > 0 ? `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-check"></i> ${qtdAnexos} arquivo(s) anexado(s)</span>` : '<span class="text-slate-600 dark:text-slate-300">Nenhum anexo ainda (você pode anexar depois no Diário de Bordo)</span>'}</div>
                     </div>`,
                     () => {
@@ -9828,6 +10188,114 @@ storage: {
                     },
                     false
                 );
+            },
+
+            _getElegiveisConvidadosReciclagem() {
+                const users = Array.isArray(app.users) ? app.users : [];
+                return users
+                    .filter(u => u && (u.matricula || u.nome) && !(typeof app.isUserOperador === 'function' && app.isUserOperador(u)) && String(u.tipoAcesso || '').trim() !== 'Operador')
+                    .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' }));
+            },
+
+            _getConvidadosDatalistHtml() {
+                const esc = (v) => this._escapeDbHtml(v || '');
+                const opts = this._getElegiveisConvidadosReciclagem().map(u => {
+                    const mat = String(u.matricula || '').trim().toUpperCase();
+                    const nome = String(u.nome || '').trim().toUpperCase();
+                    const label = mat ? `${mat} - ${nome}` : nome;
+                    return `<option value="${esc(label)}">${esc(u.cargo || u.tipoAcesso || 'Equipe')}</option>`;
+                }).join('');
+                return `<datalist id="rec-convidados-datalist">${opts}</datalist>`;
+            },
+
+            renderConvidadosReciclagemHtml(t) {
+                const esc = (v) => this._escapeDbHtml(v || '');
+                const list = this._toArray(t?.convidados);
+                if (list.length === 0) {
+                    return `<span class="text-xs text-slate-400 italic">Nenhum convidado adicionado. Selecione alguém acima caso outro integrante tenha conduzido ou participado desta reciclagem.</span>`;
+                }
+                return `
+                    <div class="flex flex-wrap gap-2">
+                        ${list.map(c => `
+                            <span class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-xs font-bold text-violet-900 dark:text-violet-200">
+                                <i class="fa-solid fa-user-check text-violet-600 dark:text-violet-400 text-[11px]"></i>
+                                <span>${esc(c.nome || c.matricula)}</span>
+                                ${c.matricula ? `<span class="text-[10px] opacity-70">(${esc(c.matricula)})</span>` : ''}
+                                <button type="button" data-mat="${esc(c.matricula || c.nome)}" onclick="app.diarioBordo.removerConvidadoReciclagem(this.dataset.mat)" class="w-4 h-4 rounded-full bg-violet-200/70 hover:bg-rose-500 text-violet-700 hover:text-white dark:bg-violet-900 dark:text-violet-300 flex items-center justify-center text-[10px] transition cursor-pointer" title="Remover convidado">
+                                    <i class="fa-solid fa-xmark"></i>
+                                </button>
+                            </span>
+                        `).join('')}
+                    </div>
+                `;
+            },
+
+            adicionarConvidadoReciclagem() {
+                const t = this.turmaEmEdicao;
+                if (!t) return;
+                const inp = document.getElementById('rec-input-convidado');
+                const raw = String(inp ? inp.value : '').trim();
+                if (!raw) return app.ui.showAlert("Atenção", "Selecione ou digite o nome/matrícula do usuário convidado.", "warning");
+
+                const mSplit = raw.match(/^([A-Za-z0-9#]+)\s*[-–—]\s*(.+)$/);
+                const matSearch = mSplit ? this._normMatDb(mSplit[1]) : this._normMatDb(raw);
+                const nomeSearch = mSplit ? this._normNomeDb(mSplit[2]) : this._normNomeDb(raw);
+
+                const elegiveis = this._getElegiveisConvidadosReciclagem();
+                const found = elegiveis.find(u => {
+                    if (matSearch && this._normMatDb(u.matricula) === matSearch) return true;
+                    const uNome = this._normNomeDb(u.nome);
+                    return Boolean(nomeSearch && uNome && (uNome === nomeSearch || uNome.includes(nomeSearch)));
+                });
+
+                if (!found) {
+                    return app.ui.showAlert("Usuário Não Encontrado", "Selecione um usuário válido na lista sugerida (por nome ou matrícula).", "warning");
+                }
+
+                const foundMat = String(found.matricula || '').trim().toUpperCase();
+                const foundNome = String(found.nome || '').trim().toUpperCase();
+                if (this._normMatDb(foundMat) === this._normMatDb(t.treinadorMatricula)) {
+                    if (inp) inp.value = '';
+                    return app.ui.showAlert("Já é Responsável", `${foundNome} já está definido(a) como responsável principal desta reciclagem.`, "info");
+                }
+
+                t.convidados = this._toArray(t.convidados);
+                const jaExiste = t.convidados.some(c =>
+                    (foundMat && this._normMatDb(c.matricula) === this._normMatDb(foundMat)) ||
+                    (foundNome && this._normNomeDb(c.nome) === this._normNomeDb(foundNome))
+                );
+                if (jaExiste) {
+                    if (inp) inp.value = '';
+                    return app.ui.showAlert("Convidado Já Adicionado", `${foundNome} já possui acesso compartilhado nesta reciclagem.`, "info");
+                }
+
+                t.convidados.push({
+                    matricula: foundMat,
+                    nome: foundNome,
+                    cargo: String(found.cargo || found.tipoAcesso || '').trim(),
+                    tipoAcesso: String(found.tipoAcesso || '').trim(),
+                    adicionadoEm: Date.now(),
+                    adicionadoPor: String(app.currentUser?.nome || app.currentUser?.matricula || 'Equipe').trim()
+                });
+                if (inp) inp.value = '';
+                const chipsEl = document.getElementById('rec-convidados-chips');
+                if (chipsEl) chipsEl.innerHTML = this.renderConvidadosReciclagemHtml(t);
+            },
+
+            removerConvidadoReciclagem(matOrName) {
+                const t = this.turmaEmEdicao;
+                if (!t) return;
+                const matNorm = this._normMatDb(matOrName);
+                const nomeNorm = this._normNomeDb(matOrName);
+                t.convidados = this._toArray(t.convidados).filter(c => {
+                    const cMat = this._normMatDb(c.matricula);
+                    const cNome = this._normNomeDb(c.nome);
+                    if (matNorm && cMat && cMat === matNorm) return false;
+                    if (nomeNorm && cNome && cNome === nomeNorm) return false;
+                    return true;
+                });
+                const chipsEl = document.getElementById('rec-convidados-chips');
+                if (chipsEl) chipsEl.innerHTML = this.renderConvidadosReciclagemHtml(t);
             },
 
             sincronizarLoginsAlunosTurma(t, persistirNaNuvem = true) {
@@ -9948,6 +10416,25 @@ storage: {
                 else if (t.tipoTurma === 'integracao') t.travada = false;
                 if (!t.status) t.status = 'Em Andamento';
                 t.atualizadoEm = Date.now();
+                const oldTurma = (app.turmasTreinamentoList && app.turmasTreinamentoList[t.id]) ? app.turmasTreinamentoList[t.id] : null;
+                if (oldTurma) {
+                    this._registrarAcessoOutroUsuario('turma', t, 'Salvou alterações na turma', { persist: false, force: true });
+                }
+                if (t.tipoTurma === 'reciclagem') {
+                    t.convidados = this._toArray(t.convidados);
+                    const prevMats = new Set(this._toArray(oldTurma?.convidados).map(c => this._normMatDb(c.matricula)).filter(Boolean));
+                    t.convidados.forEach(c => {
+                        const cm = this._normMatDb(c.matricula);
+                        if (cm && !prevMats.has(cm) && app.notifications && typeof app.notifications.notify === 'function') {
+                            app.notifications.notify(
+                                c.matricula,
+                                'Convite em Reciclagem',
+                                `${app.currentUser?.nome || 'Um colega'} marcou você como convidado(a) na reciclagem "${t.numeroTurma}" (${t.operacao}). O acesso já está liberado no Diário de Bordo.`,
+                                'info'
+                            );
+                        }
+                    });
+                }
                 if (!app.turmasTreinamentoList) app.turmasTreinamentoList = {};
                 app.turmasTreinamentoList[t.id] = t;
 
@@ -10283,35 +10770,47 @@ storage: {
                 if (dtInput) dtInput.value = new Date().toISOString().split('T')[0];
                 if (parecerEl) parecerEl.value = t.consideracoesFinais || '';
 
+                const isRec = t.tipoTurma === 'reciclagem';
                 const colabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
-                const ativos = colabs.filter(c => c.statusGeral !== 'T.O' && c.statusGeral !== 'Declínio').length;
-                const toCount = colabs.length - ativos;
+                const totalQtd = isRec ? (parseInt(t.quantidadeAlunos, 10) || colabs.length || 0) : colabs.length;
+                const ativos = isRec ? totalQtd : colabs.filter(c => c.statusGeral !== 'T.O' && c.statusGeral !== 'Declínio').length;
+                const toCount = isRec ? 0 : (colabs.length - ativos);
                 
                 const todosDiarios = Object.values(app.diarioBordoList || {}).filter(Boolean);
                 const diariosDaTurma = todosDiarios.filter(d => d && (d.turmaBaseId === turmaId || (d.operacao === t.operacao && d.turma === t.numeroTurma))).sort((a,b) => String(a.data||'').localeCompare(String(b.data||'')));
                 const diasSala = diariosDaTurma.filter(d => (d.faseDoDia || 'sala') === 'sala').length;
                 const diasAlo = diariosDaTurma.filter(d => d.faseDoDia === 'alo_acompanhado').length;
+                const esc = (v) => this._escapeDbHtml(v);
 
                 if (resumoEl) {
                     resumoEl.innerHTML = `
-                        <div class="font-black text-slate-800 dark:text-white text-sm mb-1">${t.operacao} • ${t.numeroTurma}</div>
+                        <div class="font-black text-slate-800 dark:text-white text-sm mb-1">${esc(t.operacao)} • ${esc(t.numeroTurma)}</div>
                         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                             <div>• Início: <strong>${t.dataInicio ? t.dataInicio.split('-').reverse().join('/') : '-'}</strong></div>
                             <div>• Prev. Entrega: <strong>${t.previsaoEntrega ? t.previsaoEntrega.split('-').reverse().join('/') : '-'}</strong></div>
-                            <div>• Total Inicial: <strong>${colabs.length} alunos</strong></div>
-                            <div>• Formados: <strong class="text-emerald-600 font-black">${ativos} ativos</strong></div>
-                            <div>• Evasões / T.O: <strong class="text-rose-600 font-black">${toCount}</strong></div>
+                            <div>• ${isRec ? 'Participantes' : 'Total Inicial'}: <strong>${totalQtd} ${isRec ? 'colaboradores' : 'alunos'}</strong></div>
+                            ${isRec ? `
+                                <div>• Modalidade: <strong class="text-violet-600 font-black">Reciclagem</strong></div>
+                                <div>• Anexos: <strong>${this.getAnexosTurma(t).length} arquivo(s)</strong></div>
+                            ` : `
+                                <div>• Formados: <strong class="text-emerald-600 font-black">${ativos} ativos</strong></div>
+                                <div>• Evasões / T.O: <strong class="text-rose-600 font-black">${toCount}</strong></div>
+                            `}
                             <div>• Diários Registrados: <strong>${diariosDaTurma.length} dias (${diasSala} sala / ${diasAlo} alô)</strong></div>
                         </div>
                     `;
                 }
 
                 if (badgeOpsEl) {
-                    badgeOpsEl.textContent = `${colabs.length} operadores • ${diariosDaTurma.length} dias de diário`;
+                    badgeOpsEl.textContent = isRec
+                        ? `${totalQtd} participantes • Reciclagem`
+                        : `${colabs.length} operadores • ${diariosDaTurma.length} dias de diário`;
                 }
 
                 if (timelineEl) {
-                    if (colabs.length === 0) {
+                    if (isRec) {
+                        timelineEl.innerHTML = `<div class="p-4 text-center text-xs text-slate-500 dark:text-slate-400">Turma de reciclagem controlada por quantidade (${totalQtd} participantes previstos). Confira os anexos de lista de presença e registre o parecer final abaixo.</div>`;
+                    } else if (colabs.length === 0) {
                         timelineEl.innerHTML = `<div class="p-4 text-center text-xs text-slate-400 italic">Nenhum colaborador cadastrado nesta turma.</div>`;
                     } else if (diariosDaTurma.length === 0) {
                         timelineEl.innerHTML = colabs.map((c, idx) => `
@@ -10394,15 +10893,18 @@ storage: {
                 const turmaId = idInput?.value;
                 const t = app.turmasTreinamentoList && app.turmasTreinamentoList[turmaId];
                 if (!t) return;
+                if (!this.canEditTurma(t)) return app.ui.showAlert("Acesso Restrito", "Você não possui permissão para finalizar esta turma.", "warning");
 
                 t.status = 'Entregue';
                 t.dataEntregaEfetiva = dtInput?.value || new Date().toISOString().split('T')[0];
                 t.consideracoesFinais = parecerEl?.value?.trim() || '';
                 t.entreguePor = (app.currentUser?.nome || 'Instrutor');
                 t.atualizadoEm = Date.now();
+                this._registrarAcessoOutroUsuario('turma', t, 'Finalizou turma como Entregue', { persist: false, force: true });
 
                 const modal = document.getElementById('finalizar-turma-modal');
                 if (modal) modal.classList.add('hidden');
+                if (this.turmaEmEdicao && this.turmaEmEdicao.id === turmaId) this.turmaEmEdicao = null;
 
                 app.storage.saveTurmasTreinamento(turmaId).then(() => {
                     app.ui.showAlert("Turma Entregue com Sucesso!", `A turma "${t.numeroTurma}" foi marcada como Entregue à Operação! Gerando Relatório Final Consolidado...`, "success");
@@ -10627,6 +11129,11 @@ storage: {
                     carregados.forEach(item => anexosAtuais.push(item));
                     t.anexosListaPresenca = anexosAtuais;
                     t.anexoListaPresenca = anexosAtuais[0] || null;
+                    if (t.id && app.turmasTreinamentoList && app.turmasTreinamentoList[t.id]) {
+                        this._registrarAcessoOutroUsuario('turma', t, `Anexou ${carregados.length} arquivo(s)`, { persist: false, force: true });
+                    } else if (t.id && app.diarioBordoList && app.diarioBordoList[t.id]) {
+                        this._registrarAcessoOutroUsuario('diario', t, `Anexou ${carregados.length} arquivo(s) no diário`, { persist: false, force: true });
+                    }
                     if (inputEl) inputEl.value = '';
                     this.atualizarAnexosIntegracaoUI(targetKind);
 
@@ -10664,6 +11171,11 @@ storage: {
                     carregados.forEach(item => anexosAtuais.push(item));
                     t.anexosListaPresenca = anexosAtuais;
                     t.anexoListaPresenca = anexosAtuais[0] || null;
+                    if (t.id && app.turmasTreinamentoList && app.turmasTreinamentoList[t.id]) {
+                        this._registrarAcessoOutroUsuario('turma', t, `Anexou ${carregados.length} arquivo(s)`, { persist: false, force: true });
+                    } else if (t.id && app.diarioBordoList && app.diarioBordoList[t.id]) {
+                        this._registrarAcessoOutroUsuario('diario', t, `Anexou ${carregados.length} arquivo(s) no diário`, { persist: false, force: true });
+                    }
                     t.atualizadoEm = Date.now();
                     if (inputEl) inputEl.value = '';
 
@@ -10820,6 +11332,7 @@ storage: {
                 presentes.forEach(c => { c.statusGeral = 'Integrado'; });
                 t.status = 'Integrados';
                 t.atualizadoEm = Date.now();
+                this._registrarAcessoOutroUsuario('turma', t, 'Finalizou integração como Integrados', { persist: false, force: true });
 
                 app.storage.saveTurmasTreinamento(turmaId).then(() => {
                     const faltasInt = app.faltasIntegracao ? app.faltasIntegracao.sinalizarFaltasTurma(t) : [];
@@ -12027,6 +12540,47 @@ storage: {
                 app.ui.renderTab('diario_bordo', true);
             },
 
+            toggleNovoRegistroMenu(forceState = null, event = null) {
+                if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+                const menu = document.getElementById('db-novo-registro-menu');
+                if (!menu) return;
+                const willOpen = forceState !== null ? Boolean(forceState) : menu.classList.contains('hidden');
+                menu.classList.toggle('hidden', !willOpen);
+                if (willOpen && !this._novoRegOutsideBound) {
+                    this._novoRegOutsideBound = true;
+                    document.addEventListener('click', (ev) => {
+                        const wrap = document.getElementById('db-novo-registro-wrap');
+                        const m = document.getElementById('db-novo-registro-menu');
+                        if (m && !m.classList.contains('hidden') && wrap && !wrap.contains(ev.target)) {
+                            m.classList.add('hidden');
+                        }
+                    });
+                }
+            },
+
+            toggleTurmaCardMenu(tid, event = null) {
+                if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+                const menus = document.querySelectorAll('.db-turma-card-menu');
+                let targetMenu = null;
+                menus.forEach(m => {
+                    if (m.getAttribute('data-tid') === String(tid)) {
+                        targetMenu = m;
+                    } else {
+                        m.classList.add('hidden');
+                    }
+                });
+                if (!targetMenu) return;
+                const willOpen = targetMenu.classList.contains('hidden');
+                targetMenu.classList.toggle('hidden', !willOpen);
+                if (willOpen && !this._turmaCardMenuOutsideBound) {
+                    this._turmaCardMenuOutsideBound = true;
+                    document.addEventListener('click', (ev) => {
+                        if (ev.target && ev.target.closest && ev.target.closest('.db-turma-card-menu-wrap')) return;
+                        document.querySelectorAll('.db-turma-card-menu').forEach(m => m.classList.add('hidden'));
+                    });
+                }
+            },
+
             verDashboard() {
                 this.viewMode = 'dashboard';
                 app.ui.renderTab('diario_bordo', true);
@@ -12077,11 +12631,11 @@ storage: {
                 if (!d) return false;
                 if (this.canManageAll()) return true;
                 const cur = app.currentUser || {};
-                const curMat = this._normMatDb(cur.matricula);
-                const curNomes = [cur.nome, cur.nomeCompleto, cur.usuario].map(x => this._normNomeDb(x)).filter(Boolean);
-                if (curMat && (this._normMatDb(d.treinadorMatricula) === curMat || this._normMatDb(d.criadoPor) === curMat)) return true;
-                if (curNomes.length > 0 && curNomes.includes(this._normNomeDb(d.treinadorNome))) return true;
-                const tVinc = d.turmaBaseId ? this.getTurmaById(d.turmaBaseId) : null;
+                if (typeof app.isUserOperador === 'function' && app.isUserOperador(cur)) return false;
+                if (this.isPrimaryOwnerItem(d, cur)) return true;
+                if (this.isConvidadoTurma(d, cur)) return true;
+                if (this.isUserLinkedToOperacao(d.operacao, cur)) return true;
+                const tVinc = d.turmaBaseId ? this.getTurmaById(d.turmaBaseId) : this.findTurmaForDiario(d);
                 if (tVinc && this.canEditTurma(tVinc)) return true;
                 return false;
             },
@@ -12195,10 +12749,15 @@ storage: {
                     desligamentos: [],
                     alteracoesQuadro: [],
                     abs: [],
+                    convidados: tBase ? JSON.parse(JSON.stringify(this._toArray(tBase.convidados))) : [],
                     criadoEm: Date.now(),
                     atualizadoEm: Date.now(),
-                    criadoPor: curUser.matricula || 'admin'
+                    criadoPor: curUser.matricula || 'admin',
+                    criadoPorNome: curUser.nome || (app.isAdmin ? 'Administração Softmarketing' : '')
                 };
+                if (tBase) {
+                    this._registrarAcessoOutroUsuario('turma', tBase, 'Iniciou novo diário na turma', { persist: true, force: true });
+                }
                 if (this.diarioEmEdicao.anexosListaPresenca.length > 0) {
                     this.diarioEmEdicao.anexoListaPresenca = this.diarioEmEdicao.anexosListaPresenca[0];
                 }
@@ -12262,10 +12821,17 @@ storage: {
                     desligamentos: [],
                     alteracoesQuadro: [],
                     abs: [],
+                    convidados: tBase ? JSON.parse(JSON.stringify(this._toArray(tBase.convidados))) : this._toArray(item.convidados),
                     criadoEm: Date.now(),
                     atualizadoEm: Date.now(),
-                    criadoPor: curUser.matricula || 'admin'
+                    criadoPor: curUser.matricula || 'admin',
+                    criadoPorNome: curUser.nome || (app.isAdmin ? 'Administração Softmarketing' : '')
                 };
+                if (tBase) {
+                    this._registrarAcessoOutroUsuario('turma', tBase, 'Iniciou continuação de diário na turma', { persist: true, force: true });
+                } else {
+                    this._registrarAcessoOutroUsuario('diario', item, 'Continuou turma a partir deste diário', { persist: true, force: true });
+                }
                 this.sincronizarChamadaComMetricas();
                 this.viewMode = 'form';
                 app.ui.renderTab('diario_bordo', true);
@@ -12643,6 +13209,7 @@ storage: {
                     if (!this.diarioEmEdicao.operacao && tBaseEdit.operacao) this.diarioEmEdicao.operacao = tBaseEdit.operacao;
                     if (!this.diarioEmEdicao.turma && tBaseEdit.numeroTurma) this.diarioEmEdicao.turma = tBaseEdit.numeroTurma;
                 }
+                this._registrarAcessoOutroUsuario('diario', item, 'Abriu diário de bordo', { persist: true, turmaVinculada: tBaseEdit });
                 if (tBaseEdit && this.diarioEmEdicao.tipoTurma !== 'reciclagem' && tBaseEdit.tipoTurma !== 'reciclagem' && this.diarioEmEdicao.chamada.length === 0) {
                     const baseColabs = this._toArray(tBaseEdit.colaboradores);
                     if (baseColabs.length > 0) {
@@ -12811,6 +13378,21 @@ storage: {
                         tVinc.atualizadoEm = Date.now();
                     }
                 }
+
+                const isNewDiario = !(app.diarioBordoList && app.diarioBordoList[d.id]);
+                const curUserSave = app.currentUser || {};
+                if (!d.criadoPorNome && curUserSave.nome) d.criadoPorNome = curUserSave.nome;
+                d.atualizadoPorMatricula = curUserSave.matricula || (app.isAdmin ? 'admin' : '');
+                d.atualizadoPorNome = curUserSave.nome || (app.isAdmin ? 'Administração' : '');
+                if (tVinculadaForm && this._toArray(tVinculadaForm.convidados).length > 0) {
+                    d.convidados = JSON.parse(JSON.stringify(this._toArray(tVinculadaForm.convidados)));
+                }
+                this._registrarAcessoOutroUsuario(
+                    'diario',
+                    d,
+                    isNewDiario ? 'Lançou diário de bordo' : 'Editou diário de bordo',
+                    { persist: false, force: true, turmaVinculada: tVinculadaForm, persistTurma: false }
+                );
 
                 d.atualizadoEm = Date.now();
                 if (!app.diarioBordoList) app.diarioBordoList = {};
@@ -28952,92 +29534,56 @@ storage: {
                     const isEtapa2Ativa = (mode === 'turmas' && filtroTipoAtual !== 'integracao') || mode === 'turma_detalhes';
                     const isEtapa3Ativa = mode === 'lista';
 
-                    // Barra Fixa Única do Processo (1. Integração -> 2. Turmas -> 3. Diário de Bordo) — compacta, visual e sem redundância
+                    const escNav = (v) => app.diarioBordo._escapeDbHtml(v);
+                    // Navegação enxuta em faixa única + botão primário único "+ Novo Registro"
+                    const navTabCls = (active) => active
+                        ? 'bg-slate-900 dark:bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/70';
                     const navSubTabsHtml = `
-                        <div class="bg-white dark:bg-slate-800 rounded-2xl p-2.5 sm:p-3 border border-slate-200 dark:border-slate-700 shadow-sm space-y-2.5">
-                            <!-- Linha Superior: Visões Complementares & Atalhos -->
-                            <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700/80">
-                                <div class="flex flex-wrap items-center gap-1.5">
-                                    <span class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                                        <i class="fa-solid fa-route text-emerald-600"></i> Fluxo (1 → 2 → 3)
-                                    </span>
-                                    <button type="button" onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.abrirResumoRapido();" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1.5 cursor-pointer ${mode === 'resumo_rapido' ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700 dark:text-slate-400'}">
-                                        <i class="fa-solid fa-bolt"></i> Resumo Rápido
+                        <div class="bg-white dark:bg-slate-800 rounded-2xl px-3 py-2 border border-slate-200 dark:border-slate-700 shadow-xs flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-1">
+                                ${canView ? `
+                                    <button type="button" onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.viewMode = 'dashboard'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${navTabCls(mode === 'dashboard')}">
+                                        <i class="fa-solid fa-chart-pie text-[11px]"></i> Dashboard
                                     </button>
-                                    ${canView ? `
-                                        <button type="button" onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.viewMode = 'dashboard'; app.ui.renderTab('diario_bordo', true);" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1.5 cursor-pointer ${mode === 'dashboard' ? 'bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700 dark:text-slate-400'}">
-                                            <i class="fa-solid fa-chart-pie"></i> Dashboard
-                                        </button>
-                                    ` : ''}
-                                </div>
-                                <div class="flex flex-wrap items-center gap-1.5">
-                                    <button type="button" onclick="app.diarioBordo.novaReciclagem()" class="px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 font-extrabold text-[11px] transition flex items-center gap-1 cursor-pointer">
-                                        <i class="fa-solid fa-rotate"></i> + Reciclagem
-                                    </button>
-                                    <button type="button" onclick="app.ui.openDiarioTutorialModal(0, false)" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700 font-extrabold text-[11px] transition flex items-center gap-1 cursor-pointer">
-                                        <i class="fa-solid fa-graduation-cap"></i> Tutorial
-                                    </button>
-                                </div>
+                                ` : ''}
+                                <button type="button" onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.filtroTurmaTipo = 'integracao'; app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${navTabCls(isEtapa1Ativa)}" title="${integracoesAbertas.length} integração(ões) em aberto">
+                                    <i class="fa-solid fa-handshake text-[11px]"></i> Integrações <span class="opacity-75 tabular-nums">(${integracoesLista.length})</span>
+                                </button>
+                                <button type="button" onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.filtroTurmaTipo = 'formacao'; app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${navTabCls(isEtapa2Ativa)}" title="${formacoesAbertas.length} turma(s) ativa(s)">
+                                    <i class="fa-solid fa-graduation-cap text-[11px]"></i> Turmas <span class="opacity-75 tabular-nums">(${formacoesLista.length})</span>
+                                </button>
+                                <button type="button" onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.viewMode = 'lista'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${navTabCls(isEtapa3Ativa)}">
+                                    <i class="fa-solid fa-list-check text-[11px]"></i> Diários <span class="opacity-75 tabular-nums">(${diariosVisiveisCount})</span>
+                                </button>
+                                <button type="button" onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.abrirResumoRapido();" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${navTabCls(mode === 'resumo_rapido')}">
+                                    <i class="fa-solid fa-bolt text-[11px]"></i> Resumo Rápido
+                                </button>
                             </div>
 
-                            <!-- Fluxo Principal Fixo em 3 Etapas -->
-                            <div class="flex flex-col md:flex-row items-stretch md:items-center gap-1.5 sm:gap-2">
-                                <!-- Etapa 1: Integração -->
-                                <div onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.filtroTurmaTipo = 'integracao'; app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="flex-1 cursor-pointer rounded-xl px-3 py-2 border transition-all flex items-center justify-between gap-2 ${isEtapa1Ativa ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-400 dark:border-sky-600 ring-2 ring-sky-500/20 shadow-xs' : 'bg-slate-50/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 hover:border-sky-300'}">
-                                    <div class="flex items-center gap-2.5 min-w-0">
-                                        <div class="w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${isEtapa1Ativa ? 'bg-sky-600 text-white' : 'bg-sky-100 dark:bg-sky-900/60 text-sky-700 dark:text-sky-300'}">1</div>
-                                        <div class="min-w-0">
-                                            <div class="text-xs font-black ${isEtapa1Ativa ? 'text-sky-800 dark:text-sky-200' : 'text-slate-700 dark:text-slate-200'} truncate">
-                                                Integração <span class="font-bold opacity-75">(${integracoesLista.length})</span>
-                                            </div>
-                                            <div class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                                                PDF &amp; Foto Assinada • ${integracoesAbertas.length} aberta(s)
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <button type="button" onclick="event.stopPropagation(); app.diarioBordo.novaIntegracao();" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-[11px] shrink-0 shadow-xs transition cursor-pointer active:scale-95">
-                                        + Nova
+                            <div class="flex items-center gap-2 shrink-0">
+                                <button type="button" onclick="app.ui.openDiarioTutorialModal(0, false)" class="px-2.5 py-1.5 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Abrir guia do Diário de Bordo">
+                                    <i class="fa-regular fa-circle-question"></i> Tutorial
+                                </button>
+                                <div id="db-novo-registro-wrap" class="relative">
+                                    <button type="button" onclick="app.diarioBordo.toggleNovoRegistroMenu(null, event)" class="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-2 cursor-pointer whitespace-nowrap active:scale-95">
+                                        <i class="fa-solid fa-plus text-[11px]"></i> Novo Registro <i class="fa-solid fa-chevron-down text-[10px] opacity-80"></i>
                                     </button>
-                                </div>
-
-                                <i class="fa-solid fa-chevron-right hidden md:block text-slate-300 dark:text-slate-600 text-[11px] shrink-0"></i>
-
-                                <!-- Etapa 2: Cadastrar Turma -->
-                                <div onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.filtroTurmaTipo = 'formacao'; app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="flex-1 cursor-pointer rounded-xl px-3 py-2 border transition-all flex items-center justify-between gap-2 ${isEtapa2Ativa ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-600 ring-2 ring-indigo-500/20 shadow-xs' : 'bg-slate-50/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 hover:border-indigo-300'}">
-                                    <div class="flex items-center gap-2.5 min-w-0">
-                                        <div class="w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${isEtapa2Ativa ? 'bg-indigo-600 text-white' : 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300'}">2</div>
-                                        <div class="min-w-0">
-                                            <div class="text-xs font-black ${isEtapa2Ativa ? 'text-indigo-800 dark:text-indigo-200' : 'text-slate-700 dark:text-slate-200'} truncate">
-                                                Turmas <span class="font-bold opacity-75">(${formacoesLista.length})</span>
-                                            </div>
-                                            <div class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                                                Operação &amp; Treinador • ${formacoesAbertas.length} ativa(s)
-                                            </div>
-                                        </div>
+                                    <div id="db-novo-registro-menu" class="hidden absolute right-0 mt-1.5 w-52 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-50">
+                                        <button type="button" onclick="app.diarioBordo.toggleNovoRegistroMenu(false); app.diarioBordo.novaIntegracao();" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                            <i class="fa-solid fa-handshake text-slate-500 w-4 text-center"></i> Nova Integração
+                                        </button>
+                                        <button type="button" onclick="app.diarioBordo.toggleNovoRegistroMenu(false); app.diarioBordo.novaTurma();" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                            <i class="fa-solid fa-graduation-cap text-slate-500 w-4 text-center"></i> Nova Turma
+                                        </button>
+                                        <button type="button" onclick="app.diarioBordo.toggleNovoRegistroMenu(false); app.diarioBordo.novaReciclagem();" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                            <i class="fa-solid fa-rotate text-slate-500 w-4 text-center"></i> Nova Reciclagem
+                                        </button>
+                                        <div class="my-1 border-t border-slate-100 dark:border-slate-700"></div>
+                                        <button type="button" onclick="app.diarioBordo.toggleNovoRegistroMenu(false); app.diarioBordo.novoDiario();" class="w-full text-left px-3.5 py-2 text-xs font-extrabold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2.5 cursor-pointer">
+                                            <i class="fa-solid fa-book-open w-4 text-center"></i> Novo Diário de Bordo
+                                        </button>
                                     </div>
-                                    <button type="button" onclick="event.stopPropagation(); app.diarioBordo.novaTurma();" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[11px] shrink-0 shadow-xs transition cursor-pointer active:scale-95">
-                                        + Nova
-                                    </button>
-                                </div>
-
-                                <i class="fa-solid fa-chevron-right hidden md:block text-slate-300 dark:text-slate-600 text-[11px] shrink-0"></i>
-
-                                <!-- Etapa 3: Diário de Bordo -->
-                                <div onclick="app.diarioBordo._returnViewMode = null; app.diarioBordo.viewMode = 'lista'; app.ui.renderTab('diario_bordo', true);" class="flex-1 cursor-pointer rounded-xl px-3 py-2 border transition-all flex items-center justify-between gap-2 ${isEtapa3Ativa ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 dark:border-emerald-600 ring-2 ring-emerald-500/20 shadow-xs' : 'bg-slate-50/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 hover:border-emerald-300'}">
-                                    <div class="flex items-center gap-2.5 min-w-0">
-                                        <div class="w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${isEtapa3Ativa ? 'bg-emerald-600 text-white' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300'}">3</div>
-                                        <div class="min-w-0">
-                                            <div class="text-xs font-black ${isEtapa3Ativa ? 'text-emerald-800 dark:text-emerald-200' : 'text-slate-700 dark:text-slate-200'} truncate">
-                                                Diário de Bordo <span class="font-bold opacity-75">(${diariosVisiveisCount})</span>
-                                            </div>
-                                            <div class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                                                Chamada &amp; PDF do Dia
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <button type="button" onclick="event.stopPropagation(); app.diarioBordo.novoDiario();" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] shrink-0 shadow-xs transition cursor-pointer active:scale-95">
-                                        + Novo
-                                    </button>
                                 </div>
                             </div>
                         </div>
@@ -29077,7 +29623,8 @@ storage: {
                             opsMap[op] = initOpBucket(op);
                         });
 
-                        // Agrupa por turma distinta (para NÃO somar previstos de vários dias da mesma turma!)
+                        const escDash = escNav;
+                        // Agrupa por turma distinta em ordem cronológica (mantém último snapshot da turma no período)
                         const diariosOrdenadosDash = [...diariosPeriodo].sort((a, b) => {
                             const da = String(a.data || '');
                             const db = String(b.data || '');
@@ -29095,7 +29642,7 @@ storage: {
                             opsMap[op].turmas.push(d);
                             opsMap[op].diariosCount += 1;
                             opsMap[op].alteracoes += AQ;
-                            opsMap[op].turmasMap[turmaKey] = d; // último snapshot da turma no período
+                            opsMap[op].turmasMap[turmaKey] = d;
                             if (d.treinadorNome) opsMap[op].treinadores.add(d.treinadorNome);
                             if (!opsMap[op].ultimaData || String(d.data || '') > opsMap[op].ultimaData) opsMap[op].ultimaData = d.data;
                         });
@@ -29116,9 +29663,30 @@ storage: {
                                 o.abs += c.A;
                                 o.desligamentos += c.D;
                             });
+                            o.hasTurmas = o.turmas.length > 0;
+                            o.pctPresNum = o.previstos > 0 ? (o.presentes / o.previstos) * 100 : 0;
+                            o.pctAbsNum = o.previstos > 0 ? (o.abs / o.previstos) * 100 : 0;
+                            o.pctDeslNum = o.previstos > 0 ? (o.desligamentos / o.previstos) * 100 : 0;
+                            o.pctPres = o.pctPresNum.toFixed(1);
+                            o.pctAbs = o.pctAbsNum.toFixed(1);
+                            o.pctDesl = o.pctDeslNum.toFixed(1);
+                            if (!o.hasTurmas) {
+                                o.statusKey = 'sem_turmas';
+                                o.severityRank = 3;
+                            } else if (o.pctPresNum < 80) {
+                                o.statusKey = 'atencao';
+                                o.severityRank = 0;
+                            } else if (o.pctPresNum < 90) {
+                                o.statusKey = 'estavel';
+                                o.severityRank = 1;
+                            } else {
+                                o.statusKey = 'excelente';
+                                o.severityRank = 2;
+                            }
                         });
 
-                        const opsComTurmas = opsList.filter(o => o.turmasDistintas > 0);
+                        const opsComTurmas = opsList.filter(o => o.hasTurmas);
+                        const opsSemTurmas = opsList.filter(o => !o.hasTurmas).sort((a, b) => a.nome.localeCompare(b.nome));
 
                         opsComTurmas.forEach(o => {
                             globTurmasDistintas += o.turmasDistintas;
@@ -29129,216 +29697,288 @@ storage: {
                             globAlt += o.alteracoes;
                         });
 
-                        const globPctPres = globPrev > 0 ? ((globPres / globPrev) * 100).toFixed(1) : '0.0';
-                        const globPctAbs = globPrev > 0 ? ((globAbs / globPrev) * 100).toFixed(1) : '0.0';
-                        const globPctDesl = globPrev > 0 ? ((globDesl / globPrev) * 100).toFixed(1) : '0.0';
+                        const globPctPresNum = globPrev > 0 ? (globPres / globPrev) * 100 : 0;
+                        const globPctAbsNum = globPrev > 0 ? (globAbs / globPrev) * 100 : 0;
+                        const globPctDeslNum = globPrev > 0 ? (globDesl / globPrev) * 100 : 0;
+                        const globPctPres = globPctPresNum.toFixed(1);
+                        const globPctAbs = globPctAbsNum.toFixed(1);
+                        const globPctDesl = globPctDeslNum.toFixed(1);
 
-                        // Ordena: Operações com turmas primeiro (por maior previstos), depois as demais
-                        opsList.sort((a, b) => {
-                            if (b.turmasDistintas !== a.turmasDistintas) return b.turmasDistintas - a.turmasDistintas;
+                        // Ordenação padrão por criticidade: Atenção primeiro, depois Estável, depois Excelente
+                        opsComTurmas.sort((a, b) => {
+                            if (a.severityRank !== b.severityRank) return a.severityRank - b.severityRank;
+                            if (a.pctPresNum !== b.pctPresNum) return a.pctPresNum - b.pctPresNum;
                             return b.previstos - a.previstos;
                         });
 
+                        const cntAtencao = opsComTurmas.filter(o => o.statusKey === 'atencao').length;
+                        const cntEstavel = opsComTurmas.filter(o => o.statusKey === 'estavel').length;
+                        const cntExcelente = opsComTurmas.filter(o => o.statusKey === 'excelente').length;
+
+                        const dashStatusFilter = app.diarioBordo.dashStatusFilter || 'todos';
+                        const dashViewLayout = app.diarioBordo.dashViewLayout || 'cards';
+                        const dashShowEmptyOps = !!app.diarioBordo.dashShowEmptyOps;
+
+                        let opsExibidas = opsComTurmas;
+                        if (dashStatusFilter !== 'todos') {
+                            opsExibidas = opsComTurmas.filter(o => o.statusKey === dashStatusFilter);
+                        } else if (dashShowEmptyOps && opsSemTurmas.length > 0) {
+                            opsExibidas = [...opsComTurmas, ...opsSemTurmas];
+                        }
+
+                        const periodoLabelMap = {
+                            todos: 'Histórico Completo dos Diários',
+                            hoje: `Hoje (${hojeStr.split('-').reverse().join('/')})`,
+                            '7d': 'Últimos 7 dias',
+                            mes: 'Mês Atual'
+                        };
+                        const periodoCtxLabel = periodoLabelMap[periodo] || 'Histórico Completo';
+
+                        const presValCls = globPrev === 0
+                            ? 'text-slate-800 dark:text-white'
+                            : (globPctPresNum >= 80 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400');
+                        const absValCls = globPctAbsNum >= 20
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : (globPctAbsNum >= 10 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-800 dark:text-white');
+                        const deslValCls = globPctDeslNum > 0
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-800 dark:text-white';
+
+                        const renderStatusBadge = (o) => {
+                            if (!o.hasTurmas) return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300">Sem Turmas</span>';
+                            if (o.statusKey === 'excelente') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/40">Excelente</span>';
+                            if (o.statusKey === 'estavel') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/40">Estável</span>';
+                            return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800/40">Atenção</span>';
+                        };
+
+                        const filterPillCls = (active) => active
+                            ? 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900 dark:border-emerald-600 shadow-xs'
+                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60';
+
                         container.innerHTML = `
                             <div class="max-w-[1920px] mx-auto pb-16 space-y-4 animate-fade-in">
-                                <!-- Sub-navegação Fixa no Topo -->
                                 ${navSubTabsHtml}
 
-                                <!-- Cabeçalho Executivo Compacto (sem botão duplicado e baixo perfil vertical) -->
-                                <div class="bg-gradient-to-r from-emerald-600 via-teal-700 to-slate-900 rounded-2xl px-5 py-3.5 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                    <div class="flex items-center gap-3 min-w-0">
-                                        <div class="w-9 h-9 rounded-xl bg-white/15 border border-white/15 flex items-center justify-center text-emerald-200 shrink-0">
-                                            <i class="fa-solid fa-chart-pie"></i>
-                                        </div>
-                                        <div class="min-w-0">
-                                            <h2 class="text-lg sm:text-xl font-extrabold tracking-tight leading-tight">Dashboard de Diários de Bordo</h2>
-                                            <p class="text-emerald-100/85 text-xs truncate">Frequência em sala, absenteísmo e desligamentos das turmas em formação.</p>
-                                        </div>
+                                <!-- Cabeçalho Limpo + Filtro de Período na Mesma Linha -->
+                                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                                    <div>
+                                        <h2 class="text-xl font-black text-slate-800 dark:text-white tracking-tight">Dashboard de Diários de Bordo</h2>
+                                        <p class="text-xs text-slate-500 dark:text-slate-400">
+                                            Escopo ativo: <strong class="text-slate-700 dark:text-slate-200">${escDash(periodoCtxLabel)}</strong> · ${opsComTurmas.length} de ${operacoesCadastradas.length} operações com registro no período
+                                        </p>
                                     </div>
-                                    <span class="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-emerald-100 shrink-0 self-start sm:self-center">
-                                        Painel Executivo
-                                    </span>
+                                    <div class="inline-flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700 self-start sm:self-center">
+                                        <button type="button" onclick="app.diarioBordo.filtroPeriodoDash='todos'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${periodo === 'todos' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800'}">Histórico</button>
+                                        <button type="button" onclick="app.diarioBordo.filtroPeriodoDash='hoje'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${periodo === 'hoje' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800'}">Hoje</button>
+                                        <button type="button" onclick="app.diarioBordo.filtroPeriodoDash='7d'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${periodo === '7d' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800'}">7 dias</button>
+                                        <button type="button" onclick="app.diarioBordo.filtroPeriodoDash='mes'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${periodo === 'mes' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800'}">Mês</button>
+                                    </div>
                                 </div>
 
-                                <!-- Barra de Filtro de Período -->
-                                <div class="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                                <!-- Faixa Única de KPIs Neutros com Cor Semântica nos Números -->
+                                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                                    <div class="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Operações</div>
+                                        <div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums mt-0.5">${opsComTurmas.length} <span class="text-xs font-semibold text-slate-400">/ ${operacoesCadastradas.length}</span></div>
+                                        <div class="text-[11px] text-slate-400 mt-0.5">Com turmas no período</div>
+                                    </div>
+
+                                    <div class="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Turmas c/ Diário</div>
+                                        <div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums mt-0.5">${globTurmasDistintas}</div>
+                                        <div class="text-[11px] text-slate-400 mt-0.5 tabular-nums">${diariosPeriodo.length} diário${diariosPeriodo.length === 1 ? '' : 's'} · ${formacoesLista.length} cad.</div>
+                                    </div>
+
+                                    <div class="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Previstos</div>
+                                        <div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums mt-0.5">${globPrev}</div>
+                                        <div class="text-[11px] text-slate-400 mt-0.5">Headcount em turma</div>
+                                    </div>
+
+                                    <div class="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Presentes</div>
+                                        <div class="flex items-baseline justify-between gap-2 mt-0.5">
+                                            <span class="text-2xl font-black ${presValCls} tabular-nums">${globPctPres}%</span>
+                                            <span class="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">${globPres}</span>
+                                        </div>
+                                        <div class="text-[11px] text-slate-400 mt-0.5">Taxa de presença</div>
+                                    </div>
+
+                                    <div class="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">ABS (Faltas)</div>
+                                        <div class="flex items-baseline justify-between gap-2 mt-0.5">
+                                            <span class="text-2xl font-black ${absValCls} tabular-nums">${globPctAbs}%</span>
+                                            <span class="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">${globAbs}</span>
+                                        </div>
+                                        <div class="text-[11px] text-slate-400 mt-0.5">Absenteísmo</div>
+                                    </div>
+
+                                    <div class="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Desligamentos</div>
+                                        <div class="flex items-baseline justify-between gap-2 mt-0.5">
+                                            <span class="text-2xl font-black ${deslValCls} tabular-nums">${globPctDesl}%</span>
+                                            <span class="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">${globDesl}</span>
+                                        </div>
+                                        <div class="text-[11px] text-slate-400 mt-0.5">Turnover em turma</div>
+                                    </div>
+                                </div>
+
+                                <!-- Barra da Seção: Gestão por Exceção + Alternância Sem Redundância (Cards | Tabela) -->
+                                <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <button type="button" onclick="app.diarioBordo.dashStatusFilter='todos'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer tabular-nums ${filterPillCls(dashStatusFilter === 'todos')}">
+                                            Todos (${opsComTurmas.length})
+                                        </button>
+                                        <button type="button" onclick="app.diarioBordo.dashStatusFilter='atencao'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer tabular-nums ${filterPillCls(dashStatusFilter === 'atencao')}">
+                                            <span class="inline-block w-1.5 h-1.5 rounded-full bg-rose-500 mr-1"></span>Atenção (${cntAtencao})
+                                        </button>
+                                        <button type="button" onclick="app.diarioBordo.dashStatusFilter='estavel'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer tabular-nums ${filterPillCls(dashStatusFilter === 'estavel')}">
+                                            <span class="inline-block w-1.5 h-1.5 rounded-full bg-blue-500 mr-1"></span>Estável (${cntEstavel})
+                                        </button>
+                                        <button type="button" onclick="app.diarioBordo.dashStatusFilter='excelente'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer tabular-nums ${filterPillCls(dashStatusFilter === 'excelente')}">
+                                            <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1"></span>Excelente (${cntExcelente})
+                                        </button>
+                                    </div>
+
                                     <div class="flex flex-wrap items-center gap-2">
-                                        <span class="text-xs font-bold text-slate-500 uppercase tracking-wider"><i class="fa-regular fa-calendar mr-1"></i> Período:</span>
-                                        <div class="flex flex-wrap gap-1.5">
-                                            <button type="button" onclick="app.diarioBordo.filtroPeriodoDash='todos'; app.ui.renderTab('diario_bordo', true);" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${periodo === 'todos' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'}">Histórico Completo</button>
-                                            <button type="button" onclick="app.diarioBordo.filtroPeriodoDash='hoje'; app.ui.renderTab('diario_bordo', true);" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${periodo === 'hoje' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'}">Hoje</button>
-                                            <button type="button" onclick="app.diarioBordo.filtroPeriodoDash='7d'; app.ui.renderTab('diario_bordo', true);" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${periodo === '7d' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'}">Últimos 7 dias</button>
-                                            <button type="button" onclick="app.diarioBordo.filtroPeriodoDash='mes'; app.ui.renderTab('diario_bordo', true);" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${periodo === 'mes' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'}">Mês Atual</button>
+                                        ${opsSemTurmas.length > 0 && dashStatusFilter === 'todos' ? `
+                                            <button type="button" onclick="app.diarioBordo.dashShowEmptyOps = !app.diarioBordo.dashShowEmptyOps; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 transition cursor-pointer">
+                                                ${dashShowEmptyOps ? `Ocultar ${opsSemTurmas.length} sem turmas` : `Exibir ${opsSemTurmas.length} operações sem turmas`}
+                                            </button>
+                                        ` : ''}
+                                        <div class="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700">
+                                            <button type="button" onclick="app.diarioBordo.dashViewLayout='cards'; app.ui.renderTab('diario_bordo', true);" class="px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${dashViewLayout === 'cards' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'}">
+                                                <i class="fa-solid fa-grip text-[11px]"></i> Cards
+                                            </button>
+                                            <button type="button" onclick="app.diarioBordo.dashViewLayout='tabela'; app.ui.renderTab('diario_bordo', true);" class="px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${dashViewLayout === 'tabela' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'}">
+                                                <i class="fa-solid fa-table-list text-[11px]"></i> Tabela
+                                            </button>
                                         </div>
-                                    </div>
-                                    <div class="text-xs text-slate-500 font-semibold">
-                                        <i class="fa-solid fa-layer-group text-emerald-500 mr-1"></i> <strong>${opsComTurmas.length}</strong> de <strong>${operacoesCadastradas.length}</strong> operações com turmas ativas
                                     </div>
                                 </div>
 
-                                <!-- Macro KPIs Globais (Hierarquia visual: informativos vs indicadores críticos %) -->
-                                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-                                    <!-- Informativos -->
-                                    <div class="bg-white dark:bg-slate-800 px-4 py-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
-                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-between">
-                                            <span>Operações</span> <i class="fa-solid fa-building text-slate-400"></i>
-                                        </div>
-                                        <div class="text-xl font-extrabold text-slate-700 dark:text-slate-100 tabular-nums">${opsComTurmas.length} <span class="text-xs font-semibold text-slate-400">/ ${operacoesCadastradas.length}</span></div>
-                                        <div class="text-[11px] text-slate-400 font-medium mt-0.5">Com turmas ativas</div>
+                                ${opsExibidas.length === 0 ? `
+                                    <div class="bg-white dark:bg-slate-800 rounded-2xl p-10 text-center border border-slate-200 dark:border-slate-700">
+                                        <p class="text-sm font-bold text-slate-600 dark:text-slate-300">Nenhuma operação encontrada neste filtro ou período.</p>
                                     </div>
-
-                                    <div class="bg-white dark:bg-slate-800 px-4 py-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
-                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-between">
-                                            <span>Turmas</span> <i class="fa-solid fa-chalkboard text-slate-400"></i>
-                                        </div>
-                                        <div class="text-xl font-extrabold text-slate-700 dark:text-slate-100 tabular-nums">${globTurmasDistintas}</div>
-                                        <div class="text-[11px] text-slate-400 font-medium mt-0.5">${diariosPeriodo.length} diário${diariosPeriodo.length === 1 ? '' : 's'} lançado${diariosPeriodo.length === 1 ? '' : 's'}</div>
-                                    </div>
-
-                                    <div class="bg-white dark:bg-slate-800 px-4 py-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
-                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-between">
-                                            <span>Previstos</span> <i class="fa-solid fa-users text-slate-400"></i>
-                                        </div>
-                                        <div class="text-xl font-extrabold text-slate-700 dark:text-slate-100 tabular-nums">${globPrev}</div>
-                                        <div class="text-[11px] text-slate-400 font-medium mt-0.5">Headcount único em turma</div>
-                                    </div>
-
-                                    <!-- Críticos de Performance (Taxa % em destaque máximo) -->
-                                    <div class="bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-3.5 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 border-l-4 border-l-emerald-500 shadow-sm flex flex-col justify-between">
-                                        <div class="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider mb-1 flex items-center justify-between">
-                                            <span>Presentes</span> <i class="fa-solid fa-user-check text-emerald-600 dark:text-emerald-400"></i>
-                                        </div>
-                                        <div class="flex items-baseline justify-between gap-2">
-                                            <span class="text-3xl font-black text-emerald-700 dark:text-emerald-300 tabular-nums leading-none">${globPctPres}%</span>
-                                            <span class="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-xs font-extrabold tabular-nums">${globPres}</span>
-                                        </div>
-                                        <div class="text-[11px] text-emerald-700/80 dark:text-emerald-400 font-semibold mt-1">Taxa de presença</div>
-                                    </div>
-
-                                    <div class="bg-amber-50/70 dark:bg-amber-950/30 px-4 py-3.5 rounded-2xl border border-amber-200 dark:border-amber-800/60 border-l-4 border-l-amber-500 shadow-sm flex flex-col justify-between">
-                                        <div class="text-[11px] font-extrabold text-amber-700 dark:text-amber-300 uppercase tracking-wider mb-1 flex items-center justify-between">
-                                            <span>ABS (Faltas)</span> <i class="fa-solid fa-user-xmark text-amber-600 dark:text-amber-400"></i>
-                                        </div>
-                                        <div class="flex items-baseline justify-between gap-2">
-                                            <span class="text-3xl font-black text-amber-700 dark:text-amber-300 tabular-nums leading-none">${globPctAbs}%</span>
-                                            <span class="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 text-xs font-extrabold tabular-nums">${globAbs}</span>
-                                        </div>
-                                        <div class="text-[11px] text-amber-700/80 dark:text-amber-400 font-semibold mt-1">Taxa de absenteísmo</div>
-                                    </div>
-
-                                    <div class="bg-rose-50/70 dark:bg-rose-950/30 px-4 py-3.5 rounded-2xl border border-rose-200 dark:border-rose-800/60 border-l-4 border-l-rose-500 shadow-sm flex flex-col justify-between">
-                                        <div class="text-[11px] font-extrabold text-rose-700 dark:text-rose-300 uppercase tracking-wider mb-1 flex items-center justify-between">
-                                            <span>Desligamentos</span> <i class="fa-solid fa-user-minus text-rose-600 dark:text-rose-400"></i>
-                                        </div>
-                                        <div class="flex items-baseline justify-between gap-2">
-                                            <span class="text-3xl font-black text-rose-700 dark:text-rose-300 tabular-nums leading-none">${globPctDesl}%</span>
-                                            <span class="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-800 dark:text-rose-200 text-xs font-extrabold tabular-nums">${globDesl}</span>
-                                        </div>
-                                        <div class="text-[11px] text-rose-700/80 dark:text-rose-400 font-semibold mt-1">Turnover em turma</div>
-                                    </div>
-                                </div>
-
-                                <!-- Cards das Operações (Bater o Olho) -->
-                                <div>
-                                    <div class="flex items-center justify-between mb-3">
-                                        <div>
-                                            <h3 class="text-base sm:text-lg font-black text-slate-800 dark:text-white flex items-center gap-2">
-                                                <i class="fa-solid fa-chart-simple text-emerald-500"></i> Visão Rápida por Operação
-                                            </h3>
-                                            <p class="text-xs text-slate-500 dark:text-slate-400">Resumo imediato de frequência, faltas e turnover por operação.</p>
+                                ` : (dashViewLayout === 'tabela' ? `
+                                    <!-- Visão Única em Tabela Consolidada -->
+                                    <div class="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs overflow-hidden">
+                                        <div class="overflow-x-auto">
+                                            <table class="w-full text-left border-collapse">
+                                                <thead>
+                                                    <tr class="border-b border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/50 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                                        <th class="py-3 px-4">Operação</th>
+                                                        <th class="py-3 px-3 text-center">Turmas (Diários)</th>
+                                                        <th class="py-3 px-3 text-center">Previstos</th>
+                                                        <th class="py-3 px-3 text-center">Presentes</th>
+                                                        <th class="py-3 px-3 text-center">% Presença</th>
+                                                        <th class="py-3 px-3 text-center">ABS</th>
+                                                        <th class="py-3 px-3 text-center">Deslig. (T.O)</th>
+                                                        <th class="py-3 px-3 text-center">Remanej.</th>
+                                                        <th class="py-3 px-3 text-center">Status</th>
+                                                        <th class="py-3 px-4 text-right">Ação</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60 text-xs tabular-nums">
+                                                    ${opsExibidas.map(op => {
+                                                        const pctPresCls = !op.hasTurmas ? 'text-slate-400' : (op.statusKey === 'excelente' ? 'text-emerald-600 dark:text-emerald-400' : (op.statusKey === 'estavel' ? 'text-blue-600 dark:text-blue-400' : 'text-rose-600 dark:text-rose-400'));
+                                                        const safeOpName = escDash(op.nome);
+                                                        return `
+                                                            <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition">
+                                                                <td class="py-3 px-4 font-bold text-slate-800 dark:text-white">${safeOpName}</td>
+                                                                <td class="py-3 px-3 text-center font-bold">${op.turmasDistintas} <span class="text-[10px] font-normal text-slate-400">(${op.diariosCount}d)</span></td>
+                                                                <td class="py-3 px-3 text-center">${op.previstos}</td>
+                                                                <td class="py-3 px-3 text-center font-bold text-slate-700 dark:text-slate-200">${op.presentes}</td>
+                                                                <td class="py-3 px-3 text-center font-black ${pctPresCls}">${op.hasTurmas ? op.pctPres + '%' : '-'}</td>
+                                                                <td class="py-3 px-3 text-center ${op.abs > 0 ? 'text-amber-600 dark:text-amber-400 font-bold' : ''}">${op.abs} ${op.hasTurmas ? `(${op.pctAbs}%)` : ''}</td>
+                                                                <td class="py-3 px-3 text-center ${op.desligamentos > 0 ? 'text-rose-600 dark:text-rose-400 font-bold' : ''}">${op.desligamentos} ${op.hasTurmas ? `(${op.pctDesl}%)` : ''}</td>
+                                                                <td class="py-3 px-3 text-center text-slate-600 dark:text-slate-300">${op.alteracoes}</td>
+                                                                <td class="py-3 px-3 text-center">${renderStatusBadge(op)}</td>
+                                                                <td class="py-3 px-4 text-right">
+                                                                    ${op.hasTurmas ? `
+                                                                        <button type="button" data-op="${safeOpName}" onclick="app.diarioBordo.filtrarPorOperacao(this.dataset.op)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">
+                                                                            Ver Turmas
+                                                                        </button>
+                                                                    ` : '<span class="text-slate-400 text-xs">-</span>'}
+                                                                </td>
+                                                            </tr>
+                                                        `;
+                                                    }).join('')}
+                                                </tbody>
+                                            </table>
                                         </div>
                                     </div>
-
-                                    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                                        ${opsList.map(op => {
-                                            const hasTurmas = op.turmas.length > 0;
-                                            const pctPres = op.previstos > 0 ? ((op.presentes / op.previstos) * 100).toFixed(1) : '0.0';
-                                            const pctAbs = op.previstos > 0 ? ((op.abs / op.previstos) * 100).toFixed(1) : '0.0';
-                                            const pctDesl = op.previstos > 0 ? ((op.desligamentos / op.previstos) * 100).toFixed(1) : '0.0';
-                                            
-                                            let statusBadge = '';
-                                            if (!hasTurmas) {
-                                                statusBadge = '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300">Sem Turmas</span>';
-                                            } else if (parseFloat(pctPres) >= 90) {
-                                                statusBadge = '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40"><i class="fa-solid fa-circle-check mr-1 text-emerald-600"></i> Excelente</span>';
-                                            } else if (parseFloat(pctPres) >= 80) {
-                                                statusBadge = '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800/40"><i class="fa-solid fa-circle-info mr-1 text-blue-600"></i> Estável</span>';
-                                            } else {
-                                                statusBadge = '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/40"><i class="fa-solid fa-triangle-exclamation mr-1 text-rose-600"></i> Atenção</span>';
-                                            }
-
+                                ` : `
+                                    <!-- Visão Única em Cards Limpos (ordenados por criticidade, sem barra redundante) -->
+                                    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                                        ${opsExibidas.map(op => {
                                             const ultDataFmt = op.ultimaData ? op.ultimaData.split('-').reverse().join('/') : '--/--/----';
                                             const treinadoresArr = Array.from(op.treinadores);
+                                            const treinadoresShort = treinadoresArr.map(n => String(n || '').trim().split(/\s+/)[0]).filter(Boolean);
+                                            const safeOpName = escDash(op.nome);
+                                            const safeTrainTooltip = escDash(treinadoresArr.join(', '));
+                                            const presColor = op.statusKey === 'atencao' ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400';
 
                                             return `
-                                                <div class="bg-white dark:bg-slate-800 rounded-3xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition flex flex-col justify-between group ${!hasTurmas ? 'opacity-70 hover:opacity-100' : ''}">
+                                                <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-700 shadow-xs hover:shadow-md transition flex flex-col justify-between gap-3 ${!op.hasTurmas ? 'opacity-70 hover:opacity-100' : ''}">
                                                     <div>
                                                         <div class="flex items-start justify-between gap-3 mb-3">
                                                             <div class="flex-1 min-w-0">
-                                                                <h4 class="text-base font-black text-slate-800 dark:text-white truncate" title="${op.nome}">
-                                                                    ${op.nome}
+                                                                <h4 class="text-sm sm:text-base font-black text-slate-800 dark:text-white truncate" title="${safeOpName}">
+                                                                    ${safeOpName}
                                                                 </h4>
-                                                                <div class="text-xs font-semibold text-slate-400 mt-0.5">
-                                                                    ${op.turmasDistintas} turma${op.turmasDistintas === 1 ? '' : 's'} • ${op.diariosCount} diário${op.diariosCount === 1 ? '' : 's'}
+                                                                <div class="text-xs font-semibold text-slate-400 mt-0.5 tabular-nums">
+                                                                    ${op.turmasDistintas} turma${op.turmasDistintas === 1 ? '' : 's'} · ${op.diariosCount} diário${op.diariosCount === 1 ? '' : 's'}
                                                                 </div>
                                                             </div>
-                                                            <div class="shrink-0">
-                                                                ${statusBadge}
-                                                            </div>
+                                                            <div class="shrink-0">${renderStatusBadge(op)}</div>
                                                         </div>
 
-                                                        ${hasTurmas ? `
-                                                            <!-- Grid Métricas da Operação (Mais legibilidade e respiro) -->
-                                                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 my-3.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-700/70">
-                                                                <div class="text-center py-1 px-1">
-                                                                    <div class="text-[11px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Prev.</div>
-                                                                    <div class="text-base sm:text-lg font-black text-slate-800 dark:text-slate-100 tabular-nums leading-tight">${op.previstos}</div>
-                                                                    <div class="text-[11px] font-semibold text-slate-400 mt-0.5">colab.</div>
+                                                        ${op.hasTurmas ? `
+                                                            <div class="grid grid-cols-4 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-700/70 text-center tabular-nums">
+                                                                <div>
+                                                                    <div class="text-[10px] font-bold text-slate-400 uppercase">Prev.</div>
+                                                                    <div class="text-base font-black text-slate-800 dark:text-slate-100 leading-tight mt-0.5">${op.previstos}</div>
+                                                                    <div class="text-[10px] text-slate-400">colab.</div>
                                                                 </div>
-                                                                <div class="text-center py-1 px-1">
-                                                                    <div class="text-[11px] font-extrabold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-1">Pres.</div>
-                                                                    <div class="text-base sm:text-lg font-black text-emerald-700 dark:text-emerald-300 tabular-nums leading-tight">${op.presentes}</div>
-                                                                    <div class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">${pctPres}%</div>
+                                                                <div>
+                                                                    <div class="text-[10px] font-bold text-slate-400 uppercase">Pres.</div>
+                                                                    <div class="text-base font-black text-slate-800 dark:text-slate-100 leading-tight mt-0.5">${op.presentes}</div>
+                                                                    <div class="text-[11px] font-extrabold ${presColor}">${op.pctPres}%</div>
                                                                 </div>
-                                                                <div class="text-center py-1 px-1">
-                                                                    <div class="text-[11px] font-extrabold text-amber-600 dark:text-amber-400 uppercase tracking-wider mb-1">ABS</div>
-                                                                    <div class="text-base sm:text-lg font-black text-amber-700 dark:text-amber-300 tabular-nums leading-tight">${op.abs}</div>
-                                                                    <div class="text-[11px] font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-0.5">${pctAbs}%</div>
+                                                                <div>
+                                                                    <div class="text-[10px] font-bold text-slate-400 uppercase">ABS</div>
+                                                                    <div class="text-base font-black text-slate-800 dark:text-slate-100 leading-tight mt-0.5">${op.abs}</div>
+                                                                    <div class="text-[11px] font-bold ${op.pctAbsNum >= 10 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500'}">${op.pctAbs}%</div>
                                                                 </div>
-                                                                <div class="text-center py-1 px-1">
-                                                                    <div class="text-[11px] font-extrabold text-rose-600 dark:text-rose-400 uppercase tracking-wider mb-1">T.O</div>
-                                                                    <div class="text-base sm:text-lg font-black text-rose-700 dark:text-rose-300 tabular-nums leading-tight">${op.desligamentos}</div>
-                                                                    <div class="text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">${pctDesl}%</div>
+                                                                <div>
+                                                                    <div class="text-[10px] font-bold text-slate-400 uppercase">T.O</div>
+                                                                    <div class="text-base font-black text-slate-800 dark:text-slate-100 leading-tight mt-0.5">${op.desligamentos}</div>
+                                                                    <div class="text-[11px] font-bold ${op.desligamentos > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}">${op.pctDesl}%</div>
                                                                 </div>
                                                             </div>
 
-                                                            <!-- Barra de Proporção -->
-                                                            <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-700 flex overflow-hidden mb-3">
-                                                                <div style="width: ${pctPres}%" class="h-full bg-emerald-500" title="Presentes: ${pctPres}%"></div>
-                                                                <div style="width: ${pctAbs}%" class="h-full bg-amber-500" title="ABS: ${pctAbs}%"></div>
-                                                                <div style="width: ${pctDesl}%" class="h-full bg-rose-500" title="T.O: ${pctDesl}%"></div>
-                                                            </div>
-
-                                                            <div class="text-[11px] text-slate-500 dark:text-slate-400 mb-3 flex flex-wrap items-center justify-between gap-2">
-                                                                <span><i class="fa-regular fa-calendar-check mr-1 text-emerald-500"></i> Último registro: <strong>${ultDataFmt}</strong></span>
-                                                                ${treinadoresArr.length > 0 ? `<span><i class="fa-solid fa-chalkboard-user mr-1 text-slate-400"></i> ${treinadoresArr.slice(0, 2).join(', ')}${treinadoresArr.length > 2 ? ' +' + (treinadoresArr.length - 2) : ''}</span>` : ''}
+                                                            <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-3 flex flex-wrap items-center justify-between gap-2">
+                                                                <span class="tabular-nums"><i class="fa-regular fa-calendar-check mr-1 text-slate-400"></i>Último: <strong class="text-slate-700 dark:text-slate-200">${ultDataFmt}</strong></span>
+                                                                ${treinadoresShort.length > 0 ? `<span class="truncate max-w-[160px]" title="${safeTrainTooltip}"><i class="fa-solid fa-chalkboard-user mr-1 text-slate-400"></i>${escDash(treinadoresShort.slice(0, 2).join(', '))}${treinadoresShort.length > 2 ? ' +' + (treinadoresShort.length - 2) : ''}</span>` : ''}
                                                             </div>
                                                         ` : `
-                                                            <div class="py-6 text-center text-xs text-slate-400 italic">
+                                                            <div class="py-4 text-center text-xs text-slate-400 italic">
                                                                 Nenhuma turma registrada nesta operação no período selecionado.
                                                             </div>
                                                         `}
                                                     </div>
 
-                                                    <div class="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between">
-                                                        ${hasTurmas ? `
-                                                            <button type="button" onclick="app.diarioBordo.filtrarPorOperacao('${op.nome}')" class="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
-                                                                <i class="fa-solid fa-arrow-right text-emerald-600 text-xs"></i> Ver ${op.turmasDistintas} Turma${op.turmasDistintas === 1 ? '' : 's'}
+                                                    <div class="pt-2.5 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between">
+                                                        ${op.hasTurmas ? `
+                                                            <button type="button" data-op="${safeOpName}" onclick="app.diarioBordo.filtrarPorOperacao(this.dataset.op)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
+                                                                <i class="fa-solid fa-arrow-right text-[10px]"></i> Ver ${op.turmasDistintas} Turma${op.turmasDistintas === 1 ? '' : 's'}
                                                             </button>
-                                                            <span class="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">${op.alteracoes > 0 ? op.alteracoes + ' remanejamento(s)' : ''}</span>
+                                                            <span class="text-[11px] font-bold text-slate-400 tabular-nums">${op.alteracoes > 0 ? op.alteracoes + ' remanej.' : ''}</span>
                                                         ` : `
-                                                            <button type="button" onclick="app.diarioBordo.novoDiario(); setTimeout(() => { const el = document.getElementById('db-input-op'); if(el) el.value = '${op.nome}'; }, 100);" class="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
-                                                                <i class="fa-solid fa-plus text-xs"></i> Abrir Turma
+                                                            <button type="button" data-op="${safeOpName}" onclick="const opTarget = this.dataset.op; app.diarioBordo.novoDiario(); setTimeout(() => { const el = document.getElementById('db-input-op'); if(el) el.value = opTarget; }, 100);" class="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
+                                                                <i class="fa-solid fa-plus text-[10px]"></i> Abrir Turma
                                                             </button>
                                                         `}
                                                     </div>
@@ -29346,76 +29986,7 @@ storage: {
                                             `;
                                         }).join('')}
                                     </div>
-                                </div>
-
-                                <!-- Matriz Comparativa Consolidada -->
-                                <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
-                                    <div class="flex items-center justify-between mb-4">
-                                        <div>
-                                            <h3 class="text-base font-black text-slate-800 dark:text-white flex items-center gap-2">
-                                                <i class="fa-solid fa-table-list text-indigo-500"></i> Matriz Consolidada de Todas as Operações
-                                            </h3>
-                                            <p class="text-xs text-slate-400">Comparativo direto de headcount, frequência em treinamento e desligamentos por operação.</p>
-                                        </div>
-                                    </div>
-
-                                    <div class="overflow-x-auto">
-                                        <table class="w-full text-left border-collapse text-xs">
-                                            <thead>
-                                                <tr class="border-b border-slate-200 dark:border-slate-700 text-slate-400 uppercase text-[10px] font-black tracking-wider">
-                                                    <th class="py-3 px-3">Operação</th>
-                                                    <th class="py-3 px-3 text-center">Turmas</th>
-                                                    <th class="py-3 px-3 text-center">Previstos</th>
-                                                    <th class="py-3 px-3 text-center">Presentes</th>
-                                                    <th class="py-3 px-3 text-center">Taxa Presença</th>
-                                                    <th class="py-3 px-3 text-center">ABS (Faltas)</th>
-                                                    <th class="py-3 px-3 text-center">T.O (Evasão)</th>
-                                                    <th class="py-3 px-3 text-center">Remanejamentos (Op.)</th>
-                                                    <th class="py-3 px-3 text-center">Status</th>
-                                                    <th class="py-3 px-3 text-right">Ação</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60 font-semibold text-slate-700 dark:text-slate-300">
-                                                ${opsList.map(op => {
-                                                    const hasTurmas = op.turmas.length > 0;
-                                                    const pctPres = op.previstos > 0 ? ((op.presentes / op.previstos) * 100).toFixed(1) : '0.0';
-                                                    const pctAbs = op.previstos > 0 ? ((op.abs / op.previstos) * 100).toFixed(1) : '0.0';
-                                                    const pctDesl = op.previstos > 0 ? ((op.desligamentos / op.previstos) * 100).toFixed(1) : '0.0';
-
-                                                    let statusBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300">Sem Turmas</span>';
-                                                    if (hasTurmas) {
-                                                        if (parseFloat(pctPres) >= 90) statusBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">Excelente</span>';
-                                                        else if (parseFloat(pctPres) >= 80) statusBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">Estável</span>';
-                                                        else statusBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">Atenção</span>';
-                                                    }
-
-                                                    return `
-                                                        <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition">
-                                                            <td class="py-3 px-3 font-bold text-slate-800 dark:text-white">${op.nome}</td>
-                                                            <td class="py-3 px-3 text-center font-bold">${op.turmasDistintas} <span class="text-[10px] font-normal text-slate-400">(${op.diariosCount}d)</span></td>
-                                                            <td class="py-3 px-3 text-center">${op.previstos}</td>
-                                                            <td class="py-3 px-3 text-center text-emerald-600 font-bold">${op.presentes}</td>
-                                                            <td class="py-3 px-3 text-center font-black ${parseFloat(pctPres) >= 90 ? 'text-emerald-600' : (parseFloat(pctPres) >= 80 ? 'text-blue-600' : 'text-rose-600')}">${hasTurmas ? pctPres + '%' : '-'}</td>
-                                                            <td class="py-3 px-3 text-center ${op.abs > 0 ? 'text-amber-600 font-bold' : ''}">${op.abs} ${hasTurmas ? `(${pctAbs}%)` : ''}</td>
-                                                            <td class="py-3 px-3 text-center ${op.desligamentos > 0 ? 'text-rose-600 font-bold' : ''}">${op.desligamentos} ${hasTurmas ? `(${pctDesl}%)` : ''}</td>
-                                                            <td class="py-3 px-3 text-center text-indigo-600">${op.alteracoes}</td>
-                                                            <td class="py-3 px-3 text-center">${statusBadge}</td>
-                                                            <td class="py-3 px-3 text-right">
-                                                                ${hasTurmas ? `
-                                                                    <button type="button" onclick="app.diarioBordo.filtrarPorOperacao('${op.nome}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">
-                                                                        Ver Turmas
-                                                                    </button>
-                                                                ` : `
-                                                                    <span class="text-slate-400 text-xs">-</span>
-                                                                `}
-                                                            </td>
-                                                        </tr>
-                                                    `;
-                                                }).join('')}
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </div>
+                                `)}
                             </div>
                         `;
                     } else if (mode === 'turmas') {
@@ -29646,7 +30217,13 @@ storage: {
                                                                                     <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.anexarFotoAssinaturaDireto(event, '${tidEsc}')" class="hidden">
                                                                                 </label>
                                                                             ` : ''}
-                                                                        ` : (d.podeEditar ? `<button type="button" onclick="app.diarioBordo.novoDiarioComTurma('${tidEsc}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer">+ Diário</button>` : '')}
+                                                                            ${!d.concluida && d.podeEditar ? `
+                                                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.finalizarComoIntegrados(this.dataset.tid)" class="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px] cursor-pointer" title="Concluir Integração"><i class="fa-solid fa-user-check mr-1"></i>Finalizar</button>
+                                                                            ` : ''}
+                                                                        ` : `
+                                                                            ${d.podeEditar ? `<button type="button" onclick="app.diarioBordo.novoDiarioComTurma('${tidEsc}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer">+ Diário</button>` : ''}
+                                                                            ${!d.concluida && d.podeEditar ? `<button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] cursor-pointer" title="Finalizar e Entregar Turma"><i class="fa-solid fa-flag-checkered mr-1"></i>Finalizar</button>` : ''}
+                                                                        `}
                                                                         <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold text-[11px] cursor-pointer">Abrir</button>
                                                                         ${d.podeEditar && (!t.travada || canManage) ? `<button type="button" onclick="app.diarioBordo.editarTurma('${tidEsc}')" class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200 flex items-center justify-center cursor-pointer" title="${t.travada ? 'Editar Turma (Dev/Gestão)' : 'Editar Turma'}"><i class="fa-solid fa-pen-to-square text-[11px]"></i></button>` : ''}
                                                                         <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="w-7 h-7 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center cursor-pointer" title="Resumo Rápido"><i class="fa-solid fa-bolt text-[11px]"></i></button>
@@ -29683,7 +30260,7 @@ storage: {
                                                             </span>
                                                         </div>
 
-                                                        <!-- Linha 2: Título & Instrutor -->
+                                                            <!-- Título & Instrutor -->
                                                         <div>
                                                             <h3 data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="text-base font-black text-slate-800 dark:text-white leading-snug hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer truncate" title="${esc(t.numeroTurma)}">
                                                                 ${esc(t.numeroTurma)}
@@ -29691,6 +30268,22 @@ storage: {
                                                             <p class="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
                                                                 <i class="fa-solid fa-chalkboard-user text-emerald-600 mr-1"></i> ${esc(d.responsavel)} • ${esc(t.horario || '08:00 às 17:00')}
                                                             </p>
+                                                            ${(() => {
+                                                                const convs = app.diarioBordo._toArray(t.convidados);
+                                                                const hists = app.diarioBordo._toArray(t.historicoAcessos);
+                                                                const isOwner = app.diarioBordo.isPrimaryOwnerItem(t);
+                                                                const isConv = !isOwner && app.diarioBordo.isConvidadoTurma(t);
+                                                                const isOpTeam = !isOwner && !isConv && app.diarioBordo.isUserLinkedToOperacao(t.operacao);
+                                                                const chips = [];
+                                                                if (isConv) chips.push(`<span class="px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 text-[9px] font-extrabold">Convidado</span>`);
+                                                                else if (isOpTeam) chips.push(`<span class="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[9px] font-extrabold">Time Operação</span>`);
+                                                                if (convs.length > 0) chips.push(`<span class="px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200/80 dark:border-violet-800/60 text-[9px] font-bold" title="${esc(convs.map(c => c.nome).join(', '))}">${convs.length} convidado(s)</span>`);
+                                                                if (hists.length > 0) {
+                                                                    const ult = hists[0];
+                                                                    chips.push(`<span class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600 text-[9px] font-bold" title="Último acesso: ${esc(ult.nome)} (${esc(ult.acao)})">${hists.length} acesso(s) equipe · ${esc(String(ult.nome || '').split(' ')[0])}</span>`);
+                                                                }
+                                                                return chips.length > 0 ? `<div class="flex flex-wrap items-center gap-1 mt-1.5">${chips.join('')}</div>` : '';
+                                                            })()}
                                                         </div>
 
                                                         <!-- Linha 3: 3 Dados Limpos -->
@@ -29713,53 +30306,73 @@ storage: {
                                                         </div>
                                                     </div>
 
-                                                    <!-- Linha 4: Ações Limpas -->
-                                                    <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-700">
-                                                        <div class="flex flex-wrap items-center gap-1.5 flex-1">
+                                                    <!-- Linha 4: Ações Limpas e Uniformes (altura fixa h-9 + menu "...") -->
+                                                    <div class="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-700">
+                                                        <div class="flex items-center gap-1.5 flex-1 min-w-0">
                                                             ${d.isInt ? `
-                                                                <button type="button" onclick="app.diarioBordo.gerarListaAssinaturaIntegracaoPDF('${tidEsc}')" class="py-2 px-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/50 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 font-extrabold text-xs border border-sky-200 dark:border-sky-800 transition flex items-center justify-center gap-1.5 cursor-pointer" title="Baixar Lista com Nome, Matrícula e Assinatura (PDF)">
-                                                                    <i class="fa-solid fa-file-pdf text-rose-500"></i> Lista PDF
+                                                                <button type="button" onclick="app.diarioBordo.gerarListaAssinaturaIntegracaoPDF('${tidEsc}')" class="h-9 px-2.5 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs border border-slate-200 dark:border-slate-600 transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Baixar Lista com Nome, Matrícula e Assinatura (PDF)">
+                                                                    <i class="fa-solid fa-file-pdf text-slate-500"></i> Lista PDF
                                                                 </button>
                                                                 ${d.podeEditar ? `
-                                                                    <label class="py-2 px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-extrabold text-xs border border-emerald-200 dark:border-emerald-800 transition flex items-center justify-center gap-1.5 cursor-pointer" title="Anexar Foto da Lista Assinada">
-                                                                        <i class="fa-solid fa-camera"></i> + Foto
+                                                                    <label class="h-9 px-2.5 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs border border-slate-200 dark:border-slate-600 transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Anexar Foto da Lista Assinada">
+                                                                        <i class="fa-solid fa-camera text-slate-500"></i> + Foto
                                                                         <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.anexarFotoAssinaturaDireto(event, '${tidEsc}')" class="hidden">
                                                                     </label>
                                                                 ` : ''}
                                                                 ${!d.concluida && d.podeEditar ? `
-                                                                    <button type="button" onclick="app.diarioBordo.finalizarComoIntegrados('${tidEsc}')" class="py-2 px-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer" title="Concluir Integração">
+                                                                    <button type="button" onclick="app.diarioBordo.finalizarComoIntegrados('${tidEsc}')" class="flex-1 h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-700 text-white font-extrabold text-xs transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Concluir Integração">
                                                                         <i class="fa-solid fa-user-check"></i> Finalizar
                                                                     </button>
+                                                                ` : `
+                                                                    <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="flex-1 h-9 px-3 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs border border-slate-200 dark:border-slate-600 transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
+                                                                        <i class="fa-solid fa-folder-open text-slate-400"></i> Abrir
+                                                                    </button>
+                                                                `}
+                                                            ` : `
+                                                                ${d.podeEditar ? `
+                                                                    <button type="button" onclick="app.diarioBordo.novoDiarioComTurma('${tidEsc}')" class="flex-1 h-9 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
+                                                                        <i class="fa-solid fa-plus"></i> Diário
+                                                                    </button>
+                                                                    ${!d.concluida ? `
+                                                                        <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 text-white font-bold text-xs transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Finalizar Turma e Gerar Relatório Final">
+                                                                            <i class="fa-solid fa-flag-checkered"></i> Finalizar
+                                                                        </button>
+                                                                    ` : ''}
                                                                 ` : ''}
-                                                            ` : (d.podeEditar ? `
-                                                                <button type="button" onclick="app.diarioBordo.novoDiarioComTurma('${tidEsc}')" class="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer">
-                                                                    <i class="fa-solid fa-plus"></i> Lançar Diário
+                                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="${d.podeEditar ? '' : 'flex-1'} h-9 px-3 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs border border-slate-200 dark:border-slate-600 transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
+                                                                    <i class="fa-solid fa-folder-open text-slate-400"></i> Abrir
                                                                 </button>
-                                                            ` : '')}
-                                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="flex-1 py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-extrabold text-xs border border-indigo-200 dark:border-indigo-800 transition flex items-center justify-center gap-1.5 cursor-pointer">
-                                                                <i class="fa-solid fa-folder-open"></i> Abrir Turma
-                                                            </button>
+                                                            `}
                                                         </div>
 
-                                                        <div class="flex items-center gap-1 shrink-0">
-                                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="w-8 h-8 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center cursor-pointer transition" title="Resumo Rápido">
-                                                                <i class="fa-solid fa-bolt text-xs"></i>
+                                                        <div class="relative shrink-0 db-turma-card-menu-wrap">
+                                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.toggleTurmaCardMenu(this.dataset.tid, event)" class="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-600 flex items-center justify-center cursor-pointer transition" title="Mais ações">
+                                                                <i class="fa-solid fa-ellipsis text-xs"></i>
                                                             </button>
-                                                            ${d.anexos.length > 0 ? `
-                                                                <button type="button" onclick="app.diarioBordo.visualizarAnexoLista('${tidEsc}')" class="w-8 h-8 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 text-sky-600 flex items-center justify-center cursor-pointer transition" title="Ver Anexos (${d.anexos.length})">
-                                                                    <i class="fa-solid fa-paperclip text-xs"></i>
+                                                            <div data-tid="${tidEsc}" class="db-turma-card-menu hidden absolute bottom-full right-0 mb-1.5 w-44 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-40">
+                                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                    <i class="fa-solid fa-folder-open text-slate-400 w-4 text-center"></i> Abrir Turma
                                                                 </button>
-                                                            ` : ''}
-                                                            ${d.podeEditar && (!t.travada || canManage) ? `
-                                                                <button type="button" onclick="app.diarioBordo.editarTurma('${tidEsc}')" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200 flex items-center justify-center cursor-pointer transition" title="${t.travada ? 'Editar Turma (Dev/Gestão)' : 'Editar Turma'}">
-                                                                    <i class="fa-solid fa-pen-to-square text-xs"></i>
+                                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                    <i class="fa-solid fa-bolt text-slate-400 w-4 text-center"></i> Resumo Rápido
                                                                 </button>
-                                                            ` : ''}
-                                                            ${d.podeEditar ? `
-                                                                <button type="button" onclick="app.diarioBordo.excluirTurma('${tidEsc}')" class="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 flex items-center justify-center cursor-pointer transition" title="Excluir Turma">
-                                                                    <i class="fa-solid fa-trash-can text-xs"></i>
-                                                                </button>
-                                                            ` : ''}
+                                                                ${d.anexos.length > 0 ? `
+                                                                    <button type="button" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.visualizarAnexoLista('${tidEsc}')" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                        <i class="fa-solid fa-paperclip text-slate-400 w-4 text-center"></i> Anexos (${d.anexos.length})
+                                                                    </button>
+                                                                ` : ''}
+                                                                ${d.podeEditar && (!t.travada || canManage) ? `
+                                                                    <button type="button" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.editarTurma('${tidEsc}')" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                        <i class="fa-solid fa-pen-to-square text-slate-400 w-4 text-center"></i> Editar Turma
+                                                                    </button>
+                                                                ` : ''}
+                                                                ${d.podeEditar ? `
+                                                                    <div class="my-1 border-t border-slate-100 dark:border-slate-700"></div>
+                                                                    <button type="button" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.excluirTurma('${tidEsc}')" class="w-full text-left px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 cursor-pointer">
+                                                                        <i class="fa-solid fa-trash-can w-4 text-center"></i> Excluir Turma
+                                                                    </button>
+                                                                ` : ''}
+                                                            </div>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -30064,10 +30677,15 @@ storage: {
                                                 </h2>
                                             </div>
                                         </div>
-                                        <div class="flex items-center gap-3">
+                                        <div class="flex flex-wrap items-center gap-2.5">
                                             <button type="button" onclick="app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="px-4 py-2.5 rounded-xl text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white font-bold text-xs transition cursor-pointer">
                                                 Cancelar
                                             </button>
+                                            ${isEdicao && t.status !== 'Entregue' && t.status !== 'Integrados' && app.diarioBordo.canEditTurma(t) ? `
+                                                <button type="button" data-tid="${app.diarioBordo._escapeDbHtml(t.id)}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shadow-md hover:shadow-lg transition flex items-center gap-2 cursor-pointer active:scale-95" title="Finalizar turma de reciclagem">
+                                                    <i class="fa-solid fa-flag-checkered"></i> Finalizar Turma
+                                                </button>
+                                            ` : ''}
                                             <button type="button" onclick="app.diarioBordo.salvarReciclagem()" class="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-extrabold text-xs shadow-md hover:shadow-lg transition flex items-center gap-2 cursor-pointer active:scale-95">
                                                 <i class="fa-solid fa-floppy-disk"></i> Salvar Turma de Reciclagem
                                             </button>
@@ -30161,6 +30779,30 @@ storage: {
                                         </div>
                                     </div>
 
+                                    <!-- Bloco de Convidados / Co-participantes da Reciclagem -->
+                                    <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-violet-200/80 dark:border-violet-800/60 space-y-3">
+                                        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700">
+                                            <div class="flex items-center gap-2">
+                                                <i class="fa-solid fa-user-plus text-violet-600"></i>
+                                                <h3 class="font-bold text-sm text-slate-800 dark:text-white uppercase tracking-wider">Convidados / Co-participantes (Opcional)</h3>
+                                            </div>
+                                            <span class="text-[11px] font-bold text-violet-600 dark:text-violet-400">Libera acesso à reciclagem e diários</span>
+                                        </div>
+                                        <p class="text-xs text-slate-500 dark:text-slate-400">
+                                            Informe outro colaborador que participou ou conduziu esta reciclagem com você. Todos os convidados ganham acesso completo à turma e aos diários vinculados.
+                                        </p>
+                                        <div class="flex flex-col sm:flex-row gap-2.5 pt-1">
+                                            <input type="text" id="rec-input-convidado" list="rec-convidados-datalist" onkeydown="if(event.key==='Enter'){event.preventDefault();app.diarioBordo.adicionarConvidadoReciclagem();}" placeholder="Digite matrícula ou nome do participante convidado..." class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-violet-200 dark:border-violet-800 text-xs font-bold uppercase text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-violet-500">
+                                            <button type="button" onclick="app.diarioBordo.adicionarConvidadoReciclagem()" class="px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer active:scale-95 shrink-0">
+                                                <i class="fa-solid fa-plus"></i> Adicionar Convidado
+                                            </button>
+                                        </div>
+                                        ${app.diarioBordo._getConvidadosDatalistHtml()}
+                                        <div id="rec-convidados-chips" class="pt-1">
+                                            ${app.diarioBordo.renderConvidadosReciclagemHtml(t)}
+                                        </div>
+                                    </div>
+
                                     <!-- Bloco de Anexos da Lista de Presença (igual Integração) -->
                                     <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-slate-200 dark:border-slate-700 space-y-3">
                                         <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700">
@@ -30189,9 +30831,16 @@ storage: {
                                         <button type="button" onclick="app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="px-5 py-2.5 rounded-xl text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white font-bold text-xs transition cursor-pointer">
                                             <i class="fa-solid fa-xmark"></i> Cancelar e Voltar
                                         </button>
-                                        <button type="button" onclick="app.diarioBordo.salvarReciclagem()" class="px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-black text-xs shadow-md transition flex items-center gap-2 cursor-pointer active:scale-95">
-                                            <i class="fa-solid fa-check"></i> Salvar Turma de Reciclagem
-                                        </button>
+                                        <div class="flex flex-wrap items-center gap-2.5">
+                                            ${isEdicao && t.status !== 'Entregue' && t.status !== 'Integrados' && app.diarioBordo.canEditTurma(t) ? `
+                                                <button type="button" data-tid="${app.diarioBordo._escapeDbHtml(t.id)}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow-md transition flex items-center gap-2 cursor-pointer active:scale-95" title="Finalizar turma de reciclagem">
+                                                    <i class="fa-solid fa-flag-checkered"></i> Finalizar Turma
+                                                </button>
+                                            ` : ''}
+                                            <button type="button" onclick="app.diarioBordo.salvarReciclagem()" class="px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-black text-xs shadow-md transition flex items-center gap-2 cursor-pointer active:scale-95">
+                                                <i class="fa-solid fa-check"></i> Salvar Turma de Reciclagem
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             `;
@@ -30227,10 +30876,15 @@ storage: {
                                             </h2>
                                         </div>
                                     </div>
-                                    <div class="flex items-center gap-3">
+                                    <div class="flex flex-wrap items-center gap-2.5">
                                         <button type="button" onclick="app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="px-4 py-2.5 rounded-xl text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white font-bold text-xs transition cursor-pointer">
                                             Cancelar
                                         </button>
+                                        ${isEdicao && t.status !== 'Entregue' && t.status !== 'Integrados' && app.diarioBordo.canEditTurma(t) ? `
+                                            <button type="button" data-tid="${app.diarioBordo._escapeDbHtml(t.id)}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shadow-md hover:shadow-lg transition flex items-center gap-2 cursor-pointer active:scale-95" title="Finalizar e Entregar Turma">
+                                                <i class="fa-solid fa-flag-checkered"></i> Finalizar Turma
+                                            </button>
+                                        ` : ''}
                                         <button type="button" onclick="app.diarioBordo.salvarTurma()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md hover:shadow-lg transition flex items-center gap-2 cursor-pointer active:scale-95">
                                             <i class="fa-solid fa-floppy-disk"></i> Salvar Turma
                                         </button>
@@ -30410,9 +31064,16 @@ storage: {
                                     <button type="button" onclick="app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="px-5 py-2.5 rounded-xl text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white font-bold text-xs transition cursor-pointer">
                                         <i class="fa-solid fa-xmark"></i> Cancelar e Voltar
                                     </button>
-                                    <button type="button" onclick="app.diarioBordo.salvarTurma()" class="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition flex items-center gap-2 cursor-pointer active:scale-95">
-                                        <i class="fa-solid fa-check"></i> Salvar Turma Cadastrada
-                                    </button>
+                                    <div class="flex flex-wrap items-center gap-2.5">
+                                        ${isEdicao && t.status !== 'Entregue' && t.status !== 'Integrados' && app.diarioBordo.canEditTurma(t) ? `
+                                            <button type="button" data-tid="${app.diarioBordo._escapeDbHtml(t.id)}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow-md transition flex items-center gap-2 cursor-pointer active:scale-95" title="Finalizar e Entregar Turma">
+                                                <i class="fa-solid fa-flag-checkered"></i> Finalizar Turma
+                                            </button>
+                                        ` : ''}
+                                        <button type="button" onclick="app.diarioBordo.salvarTurma()" class="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition flex items-center gap-2 cursor-pointer active:scale-95">
+                                            <i class="fa-solid fa-check"></i> Salvar Turma Cadastrada
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         `;
@@ -30468,6 +31129,7 @@ storage: {
                                             </h2>
                                             <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-500 dark:text-slate-400 font-semibold">
                                                 <span><i class="fa-solid fa-chalkboard-user text-emerald-600 mr-1"></i> ${esc(resumo.isIntegracao ? (t.responsavelIntegracaoNome || '-') : (t.treinadorNome || '-'))}</span>
+                                                ${app.diarioBordo._toArray(t.convidados).length > 0 ? `<span class="text-violet-600 dark:text-violet-400"><i class="fa-solid fa-user-group mr-1"></i> Convidados: ${app.diarioBordo._toArray(t.convidados).map(c => esc(c.nome || c.matricula)).join(', ')}</span>` : ''}
                                                 <span><i class="fa-regular fa-clock text-emerald-600 mr-1"></i> ${esc(t.horario || '08:00 às 17:00')}</span>
                                                 <span><i class="fa-regular fa-calendar text-emerald-600 mr-1"></i> Início: ${esc(app.diarioBordo._formatDataBr(t.dataInicio))}</span>
                                                 ${!resumo.isIntegracao ? `<span><i class="fa-solid fa-flag-checkered text-indigo-500 mr-1"></i> Previsão Entrega: ${esc(app.diarioBordo._formatDataBr(t.previsaoEntrega))}</span>` : ''}
@@ -30495,6 +31157,11 @@ storage: {
                                                 <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.novoDiarioComTurma(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
                                                     <i class="fa-solid fa-plus"></i> + Lançar Diário
                                                 </button>
+                                                ${t.status !== 'Entregue' && t.status !== 'Integrados' ? `
+                                                    <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95" title="Concluir entrega da turma e gerar relatório final">
+                                                        <i class="fa-solid fa-flag-checkered"></i> Finalizar Turma
+                                                    </button>
+                                                ` : ''}
                                             ` : '')}
                                             <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-extrabold text-xs transition flex items-center gap-1.5 cursor-pointer">
                                                 <i class="fa-solid fa-bolt text-amber-500"></i> Resumo Rápido
@@ -30776,6 +31443,7 @@ storage: {
                                         </div>
                                     </div>
                                 `}
+                                ${app.diarioBordo._renderHistoricoAcessosCardHtml(t)}
                             </div>
                         `;
                     } else if (mode === 'resumo_rapido') {
@@ -30943,6 +31611,19 @@ storage: {
                                                             <div class="min-w-0 flex-1">
                                                                 <div class="text-[10px] font-black uppercase tracking-wider text-slate-400">Instrutor(a)</div>
                                                                 <div class="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">${item.treinadorNome || 'Treinador'}</div>
+                                                                ${(() => {
+                                                                    const hDiario = app.diarioBordo._toArray(item.historicoAcessos);
+                                                                    const regNome = item.atualizadoPorNome || item.criadoPorNome || '';
+                                                                    const diffAutor = regNome && app.diarioBordo._normNomeDb(regNome) !== app.diarioBordo._normNomeDb(item.treinadorNome);
+                                                                    if (hDiario.length > 0) {
+                                                                        const u = hDiario[0];
+                                                                        return `<div class="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold truncate mt-0.5" title="${esc(u.acao)} por ${esc(u.nome)}">${esc(u.acao)}: ${esc(u.nome)} (${hDiario.length})</div>`;
+                                                                    }
+                                                                    if (diffAutor) {
+                                                                        return `<div class="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold truncate mt-0.5">Registrado por: ${esc(regNome)}</div>`;
+                                                                    }
+                                                                    return '';
+                                                                })()}
                                                             </div>
                                                             ${item.treinadorMatricula ? `<span class="text-[10px] text-slate-400 font-medium">Mat: ${item.treinadorMatricula}</span>` : ''}
                                                         </div>
@@ -31016,12 +31697,21 @@ storage: {
                                                                 </button>
                                                             ` : ''}
                                                             ${(() => {
-                                                                const turmaVinc = app.diarioBordo.findTurmaForDiario(item);
-                                                                return turmaVinc ? `
-                                                                    <button type="button" data-tid="${app.diarioBordo._escapeDbHtml(turmaVinc.id)}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer" title="Entrar na turma para ver todos os diários e resumo">
+                                                                const tVinc = turmaVinc;
+                                                                if (!tVinc) return '';
+                                                                const tidEscVinc = app.diarioBordo._escapeDbHtml(tVinc.id);
+                                                                const podeFinVinc = tVinc.status !== 'Entregue' && tVinc.status !== 'Integrados' && app.diarioBordo.canEditTurma(tVinc);
+                                                                const isIntVinc = tVinc.tipoTurma === 'integracao';
+                                                                return `
+                                                                    <button type="button" data-tid="${tidEscVinc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer" title="Entrar na turma para ver todos os diários e resumo">
                                                                         <i class="fa-solid fa-folder-open text-xs"></i> Turma
                                                                     </button>
-                                                                ` : '';
+                                                                    ${podeFinVinc ? `
+                                                                        <button type="button" data-tid="${tidEscVinc}" onclick="${isIntVinc ? 'app.diarioBordo.finalizarComoIntegrados(this.dataset.tid)' : 'app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)'}" class="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-xs transition flex items-center gap-1.5 cursor-pointer" title="Finalizar e Entregar Turma">
+                                                                            <i class="fa-solid fa-flag-checkered text-xs"></i> Finalizar Turma
+                                                                        </button>
+                                                                    ` : ''}
+                                                                `;
                                                             })()}
                                                             <button type="button" onclick="app.diarioBordo.gerarPDF('${item.id}')" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer" title="Gerar Relatório PDF Oficial">
                                                                 <i class="fa-solid fa-file-pdf text-xs text-rose-500"></i> PDF
@@ -39121,7 +39811,7 @@ storage: {
                             usandoFallbackUsersMonitorias = true;
                         }
                     }
-                    const wd = app.utils.getWorkingDays(app.currentMonth);
+                    const projCtx = app.utils.getMonitoriaProjectionContext(app.currentMonth, state);
                     
                     const monthLabel = this.formatMonthLabel ? this.formatMonthLabel(app.currentMonth) : app.currentMonth;
                     const tsAtt = state.ultimaAtualizacao;
@@ -39385,24 +40075,28 @@ storage: {
                             </div>
                         `;
                     } else if(canManageMon && rankingArray.length > 0) {
-                        const numUsers = rankingArray.length;
-                        const metaIndividual = 400; 
-                        const metaGlobal = numUsers * metaIndividual; 
-                        
+                        const metaIndividual = 400;
+                        let metaGlobal = 0;
                         let totalMonitorias = 0;
                         let totalFaltante = 0;
                         let totalFeedbacks = 0;
                         
                         rankingArray.forEach(r => {
-                            totalMonitorias += r.total || 0;
-                            totalFaltante += r.falta || 0;
-                            totalFeedbacks += r.pendenteFeedback || 0;
+                            const isIsento = r.isentaMeta === true;
+                            const mUser = isIsento ? 0 : (Number(r.meta) || metaIndividual);
+                            metaGlobal += mUser;
+                            totalMonitorias += Number(r.total) || 0;
+                            totalFaltante += isIsento ? 0 : Math.max(0, mUser - (Number(r.total) || 0));
+                            totalFeedbacks += Number(r.pendenteFeedback) || 0;
                         });
                         
-                        let pctGlobal = metaGlobal > 0 ? Math.min(100, (totalMonitorias / metaGlobal) * 100).toFixed(1) : 0;
-                        let diasPassadosGlobais = Math.max(1, wd.passed - 1); 
-                        let projecaoGlobal = Math.round((totalMonitorias / diasPassadosGlobais) * wd.total);
-                        let projColorGlobal = projecaoGlobal >= metaGlobal ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400';
+                        let pctGlobal = metaGlobal > 0 ? Math.min(100, (totalMonitorias / metaGlobal) * 100).toFixed(1) : (totalMonitorias > 0 ? '100.0' : '0.0');
+                        let projecaoGlobal = projCtx.isFutureMonth
+                            ? 0
+                            : (projCtx.isPastMonth
+                                ? Math.round(totalMonitorias)
+                                : Math.round((totalMonitorias / Math.max(1, projCtx.effectivePassedDays)) * projCtx.totalWorkingDays));
+                        let projColorGlobal = (metaGlobal === 0 || projecaoGlobal >= metaGlobal) ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400';
                     
                         html += `
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
@@ -39460,9 +40154,12 @@ storage: {
                                     </div>
                                 ` : ''}
                                 <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
-                                    <h3 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2">
-                                        <i class="fa-solid fa-users text-emerald-500"></i> Performance Operacional (Individual)
-                                    </h3>
+                                    <div>
+                                        <h3 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2">
+                                            <i class="fa-solid fa-users text-emerald-500"></i> Performance Operacional (Individual)
+                                        </h3>
+                                        <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1 tabular-nums">${projCtx.basisLabel}</p>
+                                    </div>
                                     <button onclick="app.admin.openAliasModal()" class="text-xs bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 font-bold py-2 px-3.5 rounded-xl border border-slate-200/80 dark:border-slate-700 shadow-xs transition-colors"><i class="fa-solid fa-link mr-1" style="color: var(--theme-color, #3b82f6);"></i> Vincular Nomes</button>
                                 </div>
                                 <div class="overflow-x-auto rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-white/50 dark:bg-slate-950/30">
@@ -39487,18 +40184,14 @@ storage: {
                             const avatar = userObj.foto || `https://ui-avatars.com/api/?name=${encodeURIComponent(userObj.nome)}&background=cbd5e1&color=ffffff`;
                             
                             let isIsento = r.isentaMeta === true;
-                            let metaAtual = isIsento ? 0 : metaIndividual;
-                            
-                            let diasPassadosEfetivos = Math.max(1, wd.passed - 1);
-                            let diasRestantes = Math.max(1, wd.total - diasPassadosEfetivos);
-                            
-                            let proj = Math.round((r.total / diasPassadosEfetivos) * wd.total);
+                            const mCalc = app.utils.calcMonitoriaProjection(r.total, Number(r.meta) || metaIndividual, isIsento, projCtx);
+                            let metaAtual = mCalc.metaAtual;
+                            let proj = mCalc.projecao;
                             let colorProj = isIsento ? 'text-teal-500' : (proj >= metaAtual ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400');
-                            
-                            let mediaDiaria = (r.total / diasPassadosEfetivos).toFixed(1);
-                            let faltaReal = isIsento ? 0 : Math.max(0, metaAtual - r.total);
-                            let metaDiariaRes = faltaReal > 0 ? Math.ceil(faltaReal / diasRestantes) : 0;
-                            let pct = metaAtual > 0 ? Math.min(100, (r.total / metaAtual) * 100).toFixed(1) : (r.total > 0 ? '100.0' : '0.0');
+                            let mediaDiaria = mCalc.mediaDiaria;
+                            let faltaReal = mCalc.faltaReal;
+                            let metaDiariaRes = mCalc.metaDiariaRes;
+                            let pct = mCalc.pct;
                             
                             html += `
                                 <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
@@ -39833,14 +40526,35 @@ storage: {
                 renderView_RankingMonitorias(container) {
                     const state = app.monitoriasData || {};
                     const isOpMat = (mat) => Boolean(app.admin && typeof app.admin._isMatriculaOperador === 'function' && app.admin._isMatriculaOperador(mat));
-                    const rankingArray = (state.ranking || []).filter(r => r && !isOpMat(r.matricula)); 
+                    const rankingArray = (state.ranking || []).filter(r => r && !isOpMat(r.matricula));
                     const userMatricula = app.currentUser ? app.currentUser.matricula : '';
+                    const normMat = (m) => {
+                        const raw = String(m || '').replace(/^#+/, '').trim().toUpperCase();
+                        return raw.replace(/^0+/, '') || raw;
+                    };
+                    const myMatNorm = normMat(userMatricula);
                     
                     const monthLabel = this.formatMonthLabel ? this.formatMonthLabel(app.currentMonth) : app.currentMonth;
                     const tsAtt = state.ultimaAtualizacao;
                     const ultimaAttFmt = tsAtt ? (new Date(tsAtt).toLocaleDateString('pt-BR') + ' às ' + new Date(tsAtt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })) : 'Ainda não registrado';
 
-                    const myData = rankingArray.find(r => r.matricula === userMatricula);
+                    let myData = rankingArray.find(r => normMat(r.matricula) === myMatNorm);
+                    if (!myData && rankingArray.length === 0 && app.currentUser?.results?.[app.currentMonth]?.g1) {
+                        const g1 = app.currentUser.results[app.currentMonth].g1;
+                        const realVal = Math.round(Number(g1.real) || 0);
+                        const isenta = Boolean(g1.isento);
+                        const metaVal = isenta ? 0 : (Number(g1.meta) || 400);
+                        if (realVal > 0 || isenta) {
+                            myData = {
+                                matricula: userMatricula,
+                                nome: app.currentUser.nome,
+                                total: realVal,
+                                meta: metaVal,
+                                falta: isenta ? 0 : Math.max(0, metaVal - realVal),
+                                isentaMeta: isenta
+                            };
+                        }
+                    }
 
                     let html = `
                         <div class="rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden mb-7" style="background-image: var(--portal-modal-header, linear-gradient(135deg, #0f172a 0%, #312e81 55%, #1e1b4b 100%));">
@@ -39868,36 +40582,33 @@ storage: {
                         return;
                     }
 
-                    const wd = app.utils.getWorkingDays(app.currentMonth);
-                    const meta = 400; 
-                    
-                    const diasPassadosEfetivos = Math.max(1, wd.passed - 1);
-                    const diasRestantes = Math.max(1, wd.total - diasPassadosEfetivos);
-                    
-                    const projecao = Math.round((myData.total / diasPassadosEfetivos) * wd.total);
-                    const projColor = projecao >= meta ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400';
-                    
-                    const mediaDia = (myData.total / diasPassadosEfetivos).toFixed(1);
-                    const metaDiaRestante = myData.falta > 0 ? Math.ceil(myData.falta / diasRestantes) : 0;
-
-                    const pct = Math.min(100, (myData.total / meta) * 100).toFixed(1);
+                    const projCtx = app.utils.getMonitoriaProjectionContext(app.currentMonth, state);
+                    const isIsento = myData.isentaMeta === true;
+                    const mCalc = app.utils.calcMonitoriaProjection(myData.total, Number(myData.meta) || 400, isIsento, projCtx);
+                    const meta = mCalc.metaAtual;
+                    const projecao = mCalc.projecao;
+                    const projColor = isIsento ? 'text-teal-500' : (projecao >= meta ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400');
+                    const mediaDia = mCalc.mediaDiaria;
+                    const metaDiaRestante = mCalc.metaDiariaRes;
+                    const pct = mCalc.pct;
                     
                     let quadrante = "Q5 (Insuficiente)";
                     let quadColor = "text-red-500";
-                    if (pct >= 100) { quadrante = "Q1 (Excelente)"; quadColor = "text-emerald-600 dark:text-emerald-400"; }
+                    if (isIsento) { quadrante = "Isento da Meta"; quadColor = "text-teal-600 dark:text-teal-400"; }
+                    else if (pct >= 100) { quadrante = "Q1 (Excelente)"; quadColor = "text-emerald-600 dark:text-emerald-400"; }
                     else if (pct >= 90) { quadrante = "Q2 (Bom)"; quadColor = "text-blue-600 dark:text-blue-400"; }
                     else if (pct >= 80) { quadrante = "Q3 (Regular)"; quadColor = "text-amber-600 dark:text-amber-400"; }
                     else if (pct >= 70) { quadrante = "Q4 (Atenção)"; quadColor = "text-amber-500"; }
 
                     const myResults = app.currentUser.results && app.currentUser.results[app.currentMonth] ? app.currentUser.results[app.currentMonth] : {};
-                    const financeData = app.calc.getGoalResult('g1', { ...myResults, g1: { meta: 400, real: myData.total } });
+                    const financeData = app.calc.getGoalResult('g1', { ...myResults, g1: { meta: isIsento ? 0 : (Number(myData.meta) || 400), real: myData.total, isento: isIsento } });
                     const valorDinheiro = financeData.received.toFixed(2).replace('.', ',');
 
                     html += `
-                        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+                        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-2">
                             <div class="rounded-3xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/80 dark:border-slate-800 p-4 sm:p-5 shadow-sm flex flex-col justify-center">
                                 <div class="text-[10px] uppercase font-bold text-blue-600 dark:text-blue-400 mb-1.5 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-blue-500"></span> Total Realizado</div>
-                                <div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums">${myData.total} <span class="text-sm text-slate-400 font-medium">/ ${meta}</span></div>
+                                <div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums">${myData.total} <span class="text-sm text-slate-400 font-medium">${isIsento ? '(Isento)' : `/ ${meta}`}</span></div>
                             </div>
                             <div class="rounded-3xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/80 dark:border-slate-800 p-4 sm:p-5 shadow-sm flex flex-col justify-center">
                                 <div class="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 mb-1.5 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-400"></span> Projeção Mês</div>
@@ -39916,6 +40627,7 @@ storage: {
                                 <div class="text-2xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums">R$ ${valorDinheiro}</div>
                             </div>
                         </div>
+                        <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-6 px-2 tabular-nums">${projCtx.basisLabel}</div>
 
                         <div class="rounded-3xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/80 dark:border-slate-800 p-6 md:p-8 mb-6 relative shadow-sm" style="border-top: 3px solid var(--theme-color, #3b82f6);">
                             <div class="flex flex-col md:flex-row justify-between items-start md:items-end mb-4 gap-4">
@@ -39937,7 +40649,7 @@ storage: {
 
                     // --- VISÃO DETALHADA GLASSMORPHISM HARMONIZADA (USUÁRIO) ---
                     if (state.detalhes && state.detalhes.linhas) {
-                        const minhasLinhas = state.detalhes.linhas.filter(l => l.matriculaMonitor === userMatricula);
+                        const minhasLinhas = state.detalhes.linhas.filter(l => normMat(l.matriculaMonitor) === myMatNorm);
                         
                         if (minhasLinhas.length > 0) {
                             const operadoresDesteMonitor = [...new Set(minhasLinhas.map(l => l.operador))];
@@ -46068,23 +46780,24 @@ storage: {
                             return '';
                         }
 
-                        const themes = {
-                            blue: { bg: 'bg-blue-500/20', text: 'text-blue-400', border: 'border-blue-500/50', light: 'text-blue-300' },
-                            emerald: { bg: 'bg-emerald-500/20', text: 'text-emerald-400', border: 'border-emerald-500/50', light: 'text-emerald-300' },
-                            indigo: { bg: 'bg-indigo-500/20', text: 'text-indigo-400', border: 'border-indigo-500/50', light: 'text-indigo-300' },
-                            orange: { bg: 'bg-orange-500/20', text: 'text-orange-400', border: 'border-orange-500/50', light: 'text-orange-300' },
-                            teal: { bg: 'bg-teal-500/20', text: 'text-teal-400', border: 'border-teal-500/50', light: 'text-teal-300' },
-                            purple: { bg: 'bg-purple-500/20', text: 'text-purple-400', border: 'border-purple-500/50', light: 'text-purple-300' },
-                            cyan: { bg: 'bg-cyan-500/20', text: 'text-cyan-400', border: 'border-cyan-500/50', light: 'text-cyan-300' },
-                            pink: { bg: 'bg-pink-500/20', text: 'text-pink-400', border: 'border-pink-500/50', light: 'text-pink-300' }
-                        };
-                        // Em modo de apresentação forçamos as cores do tema escuro para garantir contraste
-                        const t = (this.analiseEditMode ? themes[theme] : null) || { 
-                            bg: `bg-${theme}-100 dark:bg-${theme}-900/40`, 
-                            text: `text-${theme}-600 dark:text-${theme}-400`, 
-                            border: `border-${theme}-200 dark:border-${theme}-800/50`, 
-                            light: `text-${theme}-500 dark:text-${theme}-400` 
-                        };
+                        // Padroniza todos os capítulos na cor primária da marca (Azul Cap. 1) para ritmo visual e unidade
+                        const t = this.analiseEditMode
+                            ? {
+                                bg: 'bg-blue-500/20',
+                                text: 'text-blue-400',
+                                border: 'border-blue-500/40',
+                                light: 'text-blue-400',
+                                pillBg: 'bg-blue-500/15 border-blue-500/35 text-blue-300',
+                                lineBg: 'bg-blue-500/30'
+                            }
+                            : {
+                                bg: 'bg-blue-50 dark:bg-blue-950/60',
+                                text: 'text-blue-600 dark:text-blue-400',
+                                border: 'border-blue-200/90 dark:border-blue-800/60',
+                                light: 'text-blue-600 dark:text-blue-400',
+                                pillBg: 'bg-blue-50 dark:bg-blue-950/60 border-blue-200/80 dark:border-blue-800/60 text-blue-700 dark:text-blue-300',
+                                lineBg: 'bg-blue-200/80 dark:bg-blue-800/50'
+                            };
                         
                         // ID Seguro e Leitura do Cofre
                         if (!data.chapterCustomData) data.chapterCustomData = {};
@@ -46095,21 +46808,21 @@ storage: {
                         const onInputS = `app.ui.saveChapterData('${idKey}', 's', this.innerText)`;
 
                         return `
-                            <div class="w-full flex flex-col items-center justify-center text-center mt-20 mb-12 relative z-10 chapter-marker">
-                                <div class="inline-flex items-center justify-center w-16 h-16 rounded-3xl ${t.bg} ${t.text} mb-4 shadow-[0_0_20px_rgba(0,0,0,0.2)] border ${t.border} transform -rotate-3 hover:rotate-0 transition-transform duration-300">
-                                    <i class="fa-solid ${icon} text-3xl drop-shadow-md"></i>
+                            <div class="w-full flex flex-col items-center justify-center text-center mt-16 mb-10 relative z-10 chapter-marker">
+                                <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl ${t.bg} ${t.text} mb-3.5 shadow-sm border ${t.border}">
+                                    <i class="fa-solid ${icon} text-2xl"></i>
                                 </div>
-                                <div class="flex items-center gap-3 mb-2 opacity-80">
-                                    <div class="h-px w-12 ${t.bg}"></div>
-                                    <div class="text-[10px] font-black uppercase tracking-widest ${t.light}">Capítulo ${chapterCount++}</div>
-                                    <div class="h-px w-12 ${t.bg}"></div>
+                                <div class="flex items-center gap-3 mb-2.5">
+                                    <div class="h-px w-10 ${t.lineBg}"></div>
+                                    <span class="px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-[0.14em] border ${t.pillBg}">Capítulo ${chapterCount++}</span>
+                                    <div class="h-px w-10 ${t.lineBg}"></div>
                                 </div>
-                                <h2 contenteditable="${this.analiseEditMode ? 'false' : 'true'}" oninput="${onInputT}" onblur="${onInputT}" class="text-3xl md:text-4xl font-black text-slate-800 dark:text-white tracking-tight mb-3 drop-shadow-lg outline-none focus:bg-slate-100 dark:focus:bg-slate-800 rounded-lg px-3 py-1 transition-colors border-b-2 border-transparent focus:border-blue-500 max-w-4xl">${exibT}</h2>
-                                <p contenteditable="${this.analiseEditMode ? 'false' : 'true'}" oninput="${onInputS}" onblur="${onInputS}" class="text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed mx-auto outline-none focus:bg-slate-100 dark:focus:bg-slate-800 rounded-lg px-3 py-1 transition-colors border-b-2 border-transparent focus:border-blue-500">${exibS}</p>
+                                <h2 contenteditable="${this.analiseEditMode ? 'false' : 'true'}" oninput="${onInputT}" onblur="${onInputT}" class="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight mb-2 outline-none focus:bg-slate-100 dark:focus:bg-slate-800 rounded-lg px-3 py-1 transition-colors border-b-2 border-transparent focus:border-blue-500 max-w-4xl">${exibT}</h2>
+                                <p contenteditable="${this.analiseEditMode ? 'false' : 'true'}" oninput="${onInputS}" onblur="${onInputS}" class="text-sm text-slate-500 dark:text-slate-400 max-w-2xl leading-relaxed mx-auto outline-none focus:bg-slate-100 dark:focus:bg-slate-800 rounded-lg px-3 py-1 transition-colors border-b-2 border-transparent focus:border-blue-500">${exibS}</p>
                                 
                                 ${!this.analiseEditMode ? `
-                                <div class="mt-4 flex items-center justify-center gap-2">
-                                    <button type="button" onclick="app.ui.toggleCapituloOculto('${idKey}')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs ${isOculto ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/20' : 'bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'}" title="${isOculto ? 'Capítulo atualmente oculto na apresentação. Clique para exibir.' : 'Clique para ocultar este capítulo durante a apresentação'}">
+                                <div class="mt-3.5 flex items-center justify-center gap-2">
+                                    <button type="button" onclick="app.ui.toggleCapituloOculto('${idKey}')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs ${isOculto ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/20' : 'bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'}" title="${isOculto ? 'Capítulo atualmente oculto na apresentação. Clique para exibir.' : 'Clique para ocultar este capítulo durante a apresentação'}">
                                         <i class="fa-solid ${isOculto ? 'fa-eye-slash' : 'fa-eye'}"></i> ${isOculto ? 'Oculto na Apresentação (Clique p/ Exibir)' : 'Ocultar na Apresentação'}
                                     </button>
                                 </div>` : ''}
@@ -46168,28 +46881,66 @@ storage: {
                             .animate-orb-1 { animation: floatOrb1 18s ease-in-out infinite; will-change: transform; }
                             .animate-orb-2 { animation: floatOrb2 22s ease-in-out infinite; will-change: transform; }
                             ${!this.analiseEditMode ? `
+                            html:not(.dark) #view-container-analise_csv_dinamico {
+                                background-color: #F8FAFC;
+                                border-radius: 1.5rem;
+                                padding: 1.25rem;
+                            }
+                            html.dark #view-container-analise_csv_dinamico {
+                                background-color: #0B1120;
+                                border-radius: 1.5rem;
+                                padding: 1.25rem;
+                            }
+                            #view-container-analise_csv_dinamico .parallax-layer,
+                            #view-container-analise_csv_dinamico #particles-js {
+                                display: none !important;
+                            }
                             #view-container-analise_csv_dinamico .glass-card,
                             #view-container-analise_csv_dinamico details.bg-white,
                             #view-container-analise_csv_dinamico div.bg-white.rounded-2xl,
                             #view-container-analise_csv_dinamico div.bg-white.rounded-3xl,
+                            #view-container-analise_csv_dinamico .analise-card-surface,
                             #view-container-analise_csv_dinamico .analise-frosted-surface {
-                                background: rgba(255, 255, 255, 0.80) !important;
-                                backdrop-filter: blur(20px) !important;
-                                -webkit-backdrop-filter: blur(20px) !important;
-                                border-color: rgba(255, 255, 255, 0.78) !important;
+                                background: #FFFFFF !important;
+                                backdrop-filter: none !important;
+                                -webkit-backdrop-filter: none !important;
+                                border: 1px solid #E2E8F0 !important;
+                                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px -4px rgba(15, 23, 42, 0.06) !important;
                             }
                             .dark #view-container-analise_csv_dinamico .glass-card,
                             .dark #view-container-analise_csv_dinamico details.bg-white,
                             .dark #view-container-analise_csv_dinamico div.bg-white.rounded-2xl,
                             .dark #view-container-analise_csv_dinamico div.bg-white.rounded-3xl,
+                            .dark #view-container-analise_csv_dinamico .analise-card-surface,
                             .dark #view-container-analise_csv_dinamico .analise-frosted-surface {
-                                background: rgba(15, 23, 42, 0.75) !important;
-                                border-color: rgba(255, 255, 255, 0.1) !important;
+                                background: #0F172A !important;
+                                border: 1px solid #1E293B !important;
+                                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 10px 28px -6px rgba(0, 0, 0, 0.45) !important;
                             }
                             #view-container-analise_csv_dinamico details > summary.bg-white {
                                 background: transparent !important;
+                                border-color: transparent !important;
+                                box-shadow: none !important;
                             }
                             ` : ''}
+                            #view-container-analise_csv_dinamico .analise-kpi-card,
+                            #view-container-analise_csv_dinamico .analise-interactive-card {
+                                transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease !important;
+                            }
+                            #view-container-analise_csv_dinamico .analise-kpi-card:hover,
+                            #view-container-analise_csv_dinamico .analise-interactive-card:hover {
+                                transform: translateY(-2px);
+                                box-shadow: 0 2px 4px rgba(15, 23, 42, 0.06), 0 14px 30px -6px rgba(15, 23, 42, 0.11) !important;
+                                border-color: #CBD5E1 !important;
+                            }
+                            .dark #view-container-analise_csv_dinamico .analise-kpi-card:hover,
+                            .dark #view-container-analise_csv_dinamico .analise-interactive-card:hover {
+                                border-color: #334155 !important;
+                            }
+                            #view-container-analise_csv_dinamico .analise-kpi-value,
+                            #view-container-analise_csv_dinamico .tabular-nums {
+                                font-variant-numeric: tabular-nums;
+                            }
                             @media print { .parallax-layer, #particles-js { display: none !important; } }
                         </style>
 
@@ -46553,49 +47304,185 @@ storage: {
                         `;
                     }
                     
-                    const renderDashCard = (id, iconClass, title, mainValue, subText, colorClass, commentText) => {
-                        const hasComment = commentText && commentText.trim() !== '';
-                        return `
-                            <div class="group w-full min-h-[140px] h-[140px] relative">
-                                <div class="w-full h-full bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col justify-center overflow-hidden hover:border-blue-400 hover:shadow-md transition-all cursor-pointer relative" onclick="app.ui.openCardChartModal('${id}', '${title}')" title="Clique para ver o gráfico de evolução">
-                                    <div class="absolute right-0 top-0 w-16 h-16 ${colorClass}/10 rounded-bl-full pointer-events-none z-0"></div>
-                                    
-                                    ${hasComment ? `
-                                    <div class="absolute top-3 right-3 z-50 group/tooltip">
-                                        <div class="w-6 h-6 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shadow-sm border border-blue-200 dark:border-blue-700 cursor-help animate-pulse"><i class="fa-solid fa-info text-[10px]"></i></div>
-                                        <div class="absolute bottom-full right-0 mb-2 w-48 p-3 bg-white/90 dark:bg-slate-800/90 backdrop-blur-md rounded-xl border border-slate-200 dark:border-slate-600 shadow-xl opacity-0 invisible group-hover/tooltip:opacity-100 group-hover/tooltip:visible transition-all duration-300 z-50 pointer-events-none">
-                                            <div class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1 border-b border-slate-200 dark:border-slate-700 pb-1">Insight do Gestor</div>
-                                            <div class="text-xs text-slate-700 dark:text-slate-300 leading-tight whitespace-pre-wrap">${commentText}</div>
-                                        </div>
-                                    </div>` : ''}
-
-                                    <div class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1 relative z-10 pr-6"><i class="fa-solid ${iconClass} mr-1"></i> ${title}</div>
-                                    <div class="text-3xl font-black text-slate-800 dark:text-white mb-1 relative z-10">${mainValue}</div>
-                                    <div class="text-[10px] text-slate-400 font-medium leading-tight relative z-10 line-clamp-2">${subText}</div>
-                                </div>
-                            </div>
-                        `;
-                    };
-                    
                     const fmtIntBr = (v) => Math.round(Number(v) || 0).toLocaleString('pt-BR');
                     const fmtDecBr = (v, d = 1) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
                     const mediaOperacaoPonderada = (data.mediaTotal !== undefined && data.mediaTotal !== null && !isNaN(parseFloat(data.mediaTotal))) ? parseFloat(data.mediaTotal).toFixed(2) : '0.00';
                     const mediaColabSimples = (data.rankOperadores && data.rankOperadores.length > 0) ? (data.rankOperadores.reduce((a, b) => a + parseFloat(b.media), 0) / data.rankOperadores.length).toFixed(2) : '0.00';
 
+                    // Metadados semânticos (Semáforo) e Deltas vs Mês Anterior
+                    const qcSem = app.ui.getQuadCfg ? app.ui.getQuadCfg() : { q1: 90, q2: 85, q3: 75 };
+                    const mediaNum = parseFloat(mediaOperacaoPonderada) || 0;
+                    const confNum = parseFloat(data.conformidadePct) || 0;
+
+                    const confMetaMin = 50; // Meta de conformidade absoluta em 50%+
+                    const confStatus = confNum >= confMetaMin
+                        ? { icon: 'text-emerald-600 dark:text-emerald-400', val: 'text-emerald-600 dark:text-emerald-400', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70', badgeTxt: 'Na meta' }
+                        : (confNum >= 30
+                            ? { icon: 'text-amber-600 dark:text-amber-400', val: 'text-amber-600 dark:text-amber-400', badge: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70', badgeTxt: 'Atenção' }
+                            : { icon: 'text-rose-600 dark:text-rose-400', val: 'text-rose-600 dark:text-rose-400', badge: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70', badgeTxt: 'Crítico' });
+
+                    const mediaStatus = mediaNum >= qcSem.q2
+                        ? { icon: 'text-emerald-600 dark:text-emerald-400', val: 'text-emerald-600 dark:text-emerald-400', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70', badgeTxt: 'Na meta' }
+                        : (mediaNum >= qcSem.q3
+                            ? { icon: 'text-amber-600 dark:text-amber-400', val: 'text-amber-600 dark:text-amber-400', badge: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70', badgeTxt: 'Atenção' }
+                            : { icon: 'text-rose-600 dark:text-rose-400', val: 'text-rose-600 dark:text-rose-400', badge: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70', badgeTxt: 'Crítico' });
+
+                    // Cálculo de variação contra o mês anterior usando mesesEvolutivo
+                    const hasExtraSubFilter = Boolean(
+                        (app.ui.analiseFiltroCargo && app.ui.analiseFiltroCargo !== '') ||
+                        (Array.isArray(app.ui.analiseFiltroCiclo) && app.ui.analiseFiltroCiclo.length > 0) ||
+                        (Array.isArray(app.ui.analiseFiltroMaturidade) && app.ui.analiseFiltroMaturidade.length > 0) ||
+                        (Array.isArray(app.ui.analiseFiltroQuadrante) && app.ui.analiseFiltroQuadrante.length > 0) ||
+                        (Array.isArray(app.ui.analiseFiltroRelatorio) && app.ui.analiseFiltroRelatorio.length > 0) ||
+                        (Array.isArray(app.ui.analiseFiltroAssunto) && app.ui.analiseFiltroAssunto.length > 0) ||
+                        (Array.isArray(app.ui.analiseFiltroLocal) && app.ui.analiseFiltroLocal.length > 0) ||
+                        app.ui.analiseFiltroMonitor ||
+                        app.ui.analiseIncluirDesligados === false
+                    );
+                    const sortedMonthsEvol = Object.keys(data.mesesEvolutivo || {})
+                        .filter(m => data.mesesEvolutivo[m] && data.mesesEvolutivo[m].totalLinhas > 0)
+                        .sort();
+                    const filtroMesArr = Array.isArray(app.ui.analiseFiltroMes) ? app.ui.analiseFiltroMes.filter(Boolean) : [];
+                    let curMonthRef = null;
+                    let prevMonthRef = null;
+                    if (!hasExtraSubFilter && sortedMonthsEvol.length >= 2) {
+                        if (filtroMesArr.length === 1) {
+                            const idxM = sortedMonthsEvol.indexOf(filtroMesArr[0]);
+                            if (idxM > 0) {
+                                curMonthRef = sortedMonthsEvol[idxM];
+                                prevMonthRef = sortedMonthsEvol[idxM - 1];
+                            }
+                        } else if (filtroMesArr.length === 0) {
+                            curMonthRef = sortedMonthsEvol[sortedMonthsEvol.length - 1];
+                            prevMonthRef = sortedMonthsEvol[sortedMonthsEvol.length - 2];
+                        }
+                    }
+                    const curEvolObj = curMonthRef ? data.mesesEvolutivo[curMonthRef] : null;
+                    const prevEvolObj = prevMonthRef ? data.mesesEvolutivo[prevMonthRef] : null;
+                    const prevMesShort = prevMonthRef ? app.ui.formatMonthLabel(prevMonthRef).substring(0, 3) : '';
+
+                    const buildDeltaBadge = (curV, prevV, opts = {}) => {
+                        if (!prevEvolObj || curV === null || prevV === null || isNaN(curV) || isNaN(prevV)) return '';
+                        if (!opts.isDiff && prevV === 0) return '';
+                        let deltaVal = 0;
+                        let txtVal = '';
+                        if (opts.isDiff) {
+                            deltaVal = curV - prevV;
+                            const dDec = opts.decimals !== undefined ? opts.decimals : 1;
+                            const suf = opts.suffix || '';
+                            txtVal = `${deltaVal > 0 ? '+' : ''}${fmtDecBr(deltaVal, dDec)}${suf}`;
+                        } else {
+                            deltaVal = ((curV - prevV) / prevV) * 100;
+                            txtVal = `${deltaVal > 0 ? '+' : ''}${fmtDecBr(deltaVal, 1)}%`;
+                        }
+                        const eps = opts.decimals === 2 ? 0.005 : 0.05;
+                        const isFlat = Math.abs(deltaVal) < eps;
+                        const arrow = isFlat ? '•' : (deltaVal > 0 ? '▲' : '▼');
+                        let cls = 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+                        if (opts.neutral) {
+                            cls = 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/60';
+                        } else if (!isFlat) {
+                            const improved = opts.higherIsBetter ? (deltaVal > 0) : (deltaVal < 0);
+                            cls = improved
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60'
+                                : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/60';
+                        }
+                        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap tabular-nums ${cls}" title="Comparativo do mês ${app.ui.formatMonthLabel(curMonthRef)} vs ${app.ui.formatMonthLabel(prevMonthRef)}">${arrow} ${txtVal} vs ${prevMesShort}</span>`;
+                    };
+
+                    let deltaTotalHtml = '', deltaConfHtml = '', deltaMediaHtml = '', deltaDesvHtml = '', deltaCritHtml = '';
+                    if (curEvolObj && prevEvolObj) {
+                        const curL = filtroMesArr.length === 1 ? data.totalLinhas : (curEvolObj.totalLinhas || 0);
+                        const prevL = prevEvolObj.totalLinhas || 0;
+                        const curConf = filtroMesArr.length === 1 ? confNum : (curL > 0 ? ((curEvolObj.totalNotas100 || 0) / curL) * 100 : 0);
+                        const prevConf = prevL > 0 ? ((prevEvolObj.totalNotas100 || 0) / prevL) * 100 : 0;
+                        const curMed = filtroMesArr.length === 1 ? mediaNum : (curEvolObj.count > 0 ? (curEvolObj.soma / curEvolObj.count) : 0);
+                        const prevMed = prevEvolObj.count > 0 ? (prevEvolObj.soma / prevEvolObj.count) : 0;
+                        const curDesv = filtroMesArr.length === 1 ? totalFalhasNormais : (curEvolObj.falhasNormais || 0);
+                        const prevDesv = prevEvolObj.falhasNormais || 0;
+                        const curCrit = filtroMesArr.length === 1 ? totalFalhasCriticas : (curEvolObj.falhasCriticas || 0);
+                        const prevCrit = prevEvolObj.falhasCriticas || 0;
+
+                        deltaTotalHtml = buildDeltaBadge(curL, prevL, { isDiff: false, neutral: true });
+                        deltaConfHtml = buildDeltaBadge(curConf, prevConf, { isDiff: true, decimals: 1, suffix: '%', higherIsBetter: true });
+                        deltaMediaHtml = buildDeltaBadge(curMed, prevMed, { isDiff: true, decimals: 2, suffix: ' pts', higherIsBetter: true });
+                        deltaDesvHtml = buildDeltaBadge(curDesv, prevDesv, { isDiff: false, higherIsBetter: false });
+                        deltaCritHtml = buildDeltaBadge(curCrit, prevCrit, { isDiff: false, higherIsBetter: false });
+                    }
+
+                    const renderDashCard = (id, iconClass, title, mainValue, subText, commentText, opts = {}) => {
+                        const hasComment = commentText && commentText.trim() !== '';
+                        const colSpan = opts.colSpan || 'lg:col-span-2';
+                        const valueCls = opts.valueClass || 'text-3xl font-black text-slate-900 dark:text-white';
+                        const deltaBadge = opts.deltaHtml || '';
+                        const statusPill = opts.statusPill || '';
+                        return `
+                            <div class="${colSpan} min-h-[168px] h-full relative">
+                                <div class="analise-kpi-card analise-card-surface w-full h-full bg-white dark:bg-slate-900 p-5 pb-6 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3 cursor-pointer relative" onclick="app.ui.openCardChartModal('${id}', '${title}')" title="Clique para ver o gráfico de evolução">
+                                    ${hasComment ? `
+                                    <div class="absolute top-3.5 right-3.5 z-50 group/tooltip" onclick="event.stopPropagation()">
+                                        <div class="w-6 h-6 rounded-full bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shadow-xs border border-blue-200 dark:border-blue-700 cursor-help"><i class="fa-solid fa-info text-[10px]"></i></div>
+                                        <div class="absolute bottom-full right-0 mb-2 w-48 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl opacity-0 invisible group-hover/tooltip:opacity-100 group-hover/tooltip:visible transition-all duration-200 z-50 pointer-events-none">
+                                            <div class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1 border-b border-slate-200 dark:border-slate-700 pb-1">Insight do Gestor</div>
+                                            <div class="text-xs text-slate-700 dark:text-slate-300 leading-tight whitespace-pre-wrap">${commentText}</div>
+                                        </div>
+                                    </div>` : ''}
+
+                                    <div class="flex items-center justify-between gap-2 ${hasComment ? 'pr-7' : ''}">
+                                        <div class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 min-w-0">
+                                            <i class="fa-solid ${iconClass} shrink-0"></i>
+                                            <span class="truncate">${title}</span>
+                                        </div>
+                                        ${statusPill}
+                                    </div>
+
+                                    <div class="flex flex-wrap items-baseline gap-2.5">
+                                        <div class="analise-kpi-value tabular-nums leading-none tracking-tight ${valueCls}">${mainValue}</div>
+                                        ${deltaBadge}
+                                    </div>
+
+                                    <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium leading-[1.45] pt-0.5">${subText}</div>
+                                </div>
+                            </div>
+                        `;
+                    };
+
                     html += wrapCapitulo('visaoexecutiva', `
                         ${renderChapterTitle('Visão Executiva', 'Indicadores chave de performance (KPIs) e resumos métricos globais da operação no período.', 'fa-chart-pie', 'blue')}
                         ${renderAlertaSutilInativos('Visão Executiva')}
-                        <!-- DASHBOARD CARDS MESTRES -->
-                        <div class="hideable-box relative grid grid-cols-2 md:grid-cols-5 gap-4 md:gap-6 mb-8">
-                            ${btnHideCode}${renderDashCard('totalLinhas', 'fa-headphones text-blue-500', 'Total Analisado', `${fmtIntBr(data.totalLinhas)} <span class="text-xs font-medium text-slate-400 ml-1">Ligs.</span>`, `Universo de ${fmtIntBr(totalPerguntasGlobais)} perguntas validadas.`, 'bg-blue-500', data.comments?.totalLinhas)}
+                        <!-- DASHBOARD CARDS MESTRES (HIERARQUIA VISUAL 12 COLUNAS) -->
+                        <div class="hideable-box relative grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 md:gap-5 mb-8">
+                            ${btnHideCode}${renderDashCard('totalLinhas', 'fa-headphones text-blue-600 dark:text-blue-400', 'Total Analisado', `${fmtIntBr(data.totalLinhas)} <span class="text-xs font-semibold text-slate-400 ml-0.5">Ligs.</span>`, `Universo de ${fmtIntBr(totalPerguntasGlobais)} perguntas validadas.`, data.comments?.totalLinhas, {
+                                colSpan: 'lg:col-span-2',
+                                valueClass: 'text-2xl xl:text-[26px] font-extrabold text-slate-800 dark:text-slate-100',
+                                deltaHtml: deltaTotalHtml
+                            })}
                             
-                            ${renderDashCard('conformidadePct', 'fa-shield-halved text-emerald-500', 'Conformidade Absoluta', `${fmtDecBr(data.conformidadePct, 1)}%`, 'Ligs em que o operador gabaritou com nota máxima (100).', 'bg-emerald-500', data.comments?.conformidadePct)}
+                            ${renderDashCard('conformidadePct', `fa-shield-halved ${confStatus.icon}`, 'Conformidade Absoluta', `${fmtDecBr(data.conformidadePct, 1)}%`, 'Ligs em que o operador gabaritou com nota máxima (100).', data.comments?.conformidadePct, {
+                                colSpan: 'lg:col-span-3',
+                                valueClass: `text-4xl font-black ${confStatus.val}`,
+                                deltaHtml: deltaConfHtml,
+                                statusPill: `<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${confStatus.badge}">${confStatus.badgeTxt}</span>`
+                            })}
 
-                            ${renderDashCard('mediaTotal', 'fa-chart-pie text-green-500', 'Média da Operação', `${fmtDecBr(mediaOperacaoPonderada, 2)}`, `Ponderada (${fmtIntBr(data.totalLinhas)} ligs) · Média por colab: ${fmtDecBr(mediaColabSimples, 2)}`, 'bg-green-500', data.comments?.mediaTotal)}
+                            ${renderDashCard('mediaTotal', `fa-chart-pie ${mediaStatus.icon}`, 'Média da Operação', `${fmtDecBr(mediaOperacaoPonderada, 2)}`, `Ponderada (${fmtIntBr(data.totalLinhas)} ligs) · Média por colab: ${fmtDecBr(mediaColabSimples, 2)}`, data.comments?.mediaTotal, {
+                                colSpan: 'lg:col-span-3',
+                                valueClass: `text-4xl font-black ${mediaStatus.val}`,
+                                deltaHtml: deltaMediaHtml,
+                                statusPill: `<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${mediaStatus.badge}">${mediaStatus.badgeTxt}</span>`
+                            })}
 
-                            ${renderDashCard('desviosTotais', 'fa-layer-group text-orange-500', 'Desvios Totais', `${fmtIntBr(totalFalhasNormais)}`, `Representa <strong class="text-orange-500">${fmtDecBr(pctErrosComuns, 1)}%</strong> dos erros na amostragem geral.`, 'bg-orange-500', data.comments?.desviosTotais)}
+                            ${renderDashCard('desviosTotais', 'fa-layer-group text-amber-600 dark:text-amber-400', 'Desvios Totais', `${fmtIntBr(totalFalhasNormais)}`, `Representa <strong class="text-amber-600 dark:text-amber-400 font-bold tabular-nums">${fmtDecBr(pctErrosComuns, 1)}%</strong> dos erros na amostragem geral.`, data.comments?.desviosTotais, {
+                                colSpan: 'lg:col-span-2',
+                                valueClass: 'text-3xl font-black text-amber-600 dark:text-amber-400',
+                                deltaHtml: deltaDesvHtml
+                            })}
 
-                            ${renderDashCard('falhasCriticas', 'fa-circle-exclamation text-red-500', 'Falhas Críticas', `${fmtIntBr(totalFalhasCriticas)}`, `Representa <strong class="text-red-500">${fmtDecBr(pctErrosCriticos, 1)}%</strong> dos erros na amostragem geral.`, 'bg-red-500', data.comments?.falhasCriticas)}
+                            ${renderDashCard('falhasCriticas', 'fa-circle-exclamation text-rose-600 dark:text-rose-400', 'Falhas Críticas', `${fmtIntBr(totalFalhasCriticas)}`, `Representa <strong class="text-rose-600 dark:text-rose-400 font-bold tabular-nums">${fmtDecBr(pctErrosCriticos, 1)}%</strong> dos erros na amostragem geral.`, data.comments?.falhasCriticas, {
+                                colSpan: 'lg:col-span-2',
+                                valueClass: 'text-3xl font-black text-rose-600 dark:text-rose-400',
+                                deltaHtml: deltaCritHtml
+                            })}
                         </div>
                     `);
 
@@ -46606,42 +47493,38 @@ storage: {
                         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8 animate-fade-in">
                             <!-- Cards Interativos de Feedback -->
                             <div class="lg:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                                <div onclick="app.ui.openFeedbackModal('aplicado')" class="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.2)] border border-slate-200 dark:border-slate-700 flex flex-col justify-center transform transition-all duration-300 hover:-translate-y-2 hover:shadow-lg hover:border-emerald-400 group relative overflow-hidden cursor-pointer">
-                                    <div class="absolute -right-4 -bottom-4 text-emerald-500/10 text-7xl group-hover:scale-110 transition-transform duration-500 pointer-events-none"><i class="fa-solid fa-comments"></i></div>
-                                    <div class="w-12 h-12 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 rounded-2xl flex items-center justify-center text-xl mb-4 shadow-inner border border-emerald-100 dark:border-emerald-800/50 group-hover:bg-emerald-500 group-hover:text-white transition-colors duration-300 pointer-events-none"><i class="fa-solid fa-check-double"></i></div>
-                                    <div class="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-1 relative z-10 pointer-events-none">Feedback Presencial</div>
-                                    <div class="text-4xl font-black text-slate-800 dark:text-white relative z-10 pointer-events-none">${data.feedbacksGlobais.aplicado}</div>
-                                    <div class="text-xs text-emerald-600 dark:text-emerald-400 font-bold mt-2 relative z-10 flex items-center justify-between w-full pointer-events-none"><span>Aplicados</span> <i class="fa-solid fa-arrow-right opacity-0 group-hover:opacity-100 transition-opacity"></i></div>
+                                <div onclick="app.ui.openFeedbackModal('aplicado')" class="analise-interactive-card analise-card-surface bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col justify-between group relative overflow-hidden cursor-pointer">
+                                    <div class="w-11 h-11 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 rounded-xl flex items-center justify-center text-lg mb-4 border border-emerald-200/80 dark:border-emerald-800/60 group-hover:bg-emerald-600 group-hover:text-white transition-colors duration-200 pointer-events-none"><i class="fa-solid fa-check-double"></i></div>
+                                    <div class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1 relative z-10 pointer-events-none">Feedback Presencial</div>
+                                    <div class="text-4xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums relative z-10 pointer-events-none">${fmtIntBr(data.feedbacksGlobais.aplicado)}</div>
+                                    <div class="text-xs text-slate-600 dark:text-slate-300 font-semibold mt-2.5 relative z-10 flex items-center justify-between w-full pointer-events-none"><span>Aplicados</span> <i class="fa-solid fa-arrow-right opacity-0 group-hover:opacity-100 transition-opacity text-emerald-600"></i></div>
                                 </div>
 
-                                <div onclick="app.ui.openFeedbackModal('nao_aplicado')" class="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.2)] border border-slate-200 dark:border-slate-700 flex flex-col justify-center transform transition-all duration-300 hover:-translate-y-2 hover:shadow-lg hover:border-blue-400 group relative overflow-hidden cursor-pointer">
-                                    <div class="absolute -right-4 -bottom-4 text-blue-500/10 text-7xl group-hover:scale-110 transition-transform duration-500 pointer-events-none"><i class="fa-solid fa-laptop"></i></div>
-                                    <div class="w-12 h-12 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 rounded-2xl flex items-center justify-center text-xl mb-4 shadow-inner border border-blue-100 dark:border-blue-800/50 group-hover:bg-blue-500 group-hover:text-white transition-colors duration-300 pointer-events-none"><i class="fa-solid fa-paper-plane"></i></div>
-                                    <div class="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-1 relative z-10 pointer-events-none">Feedback Remoto</div>
-                                    <div class="text-4xl font-black text-slate-800 dark:text-white relative z-10 pointer-events-none">${data.feedbacksGlobais.nao_aplicado}</div>
-                                    <div class="text-xs text-blue-600 dark:text-blue-400 font-bold mt-2 relative z-10 flex items-center justify-between w-full pointer-events-none"><span>Não Aplicados</span> <i class="fa-solid fa-arrow-right opacity-0 group-hover:opacity-100 transition-opacity"></i></div>
+                                <div onclick="app.ui.openFeedbackModal('nao_aplicado')" class="analise-interactive-card analise-card-surface bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col justify-between group relative overflow-hidden cursor-pointer">
+                                    <div class="w-11 h-11 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded-xl flex items-center justify-center text-lg mb-4 border border-blue-200/80 dark:border-blue-800/60 group-hover:bg-blue-600 group-hover:text-white transition-colors duration-200 pointer-events-none"><i class="fa-solid fa-paper-plane"></i></div>
+                                    <div class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1 relative z-10 pointer-events-none">Feedback Remoto</div>
+                                    <div class="text-4xl font-black text-blue-600 dark:text-blue-400 tabular-nums relative z-10 pointer-events-none">${fmtIntBr(data.feedbacksGlobais.nao_aplicado)}</div>
+                                    <div class="text-xs text-slate-600 dark:text-slate-300 font-semibold mt-2.5 relative z-10 flex items-center justify-between w-full pointer-events-none"><span>Não Aplicados</span> <i class="fa-solid fa-arrow-right opacity-0 group-hover:opacity-100 transition-opacity text-blue-600"></i></div>
                                 </div>
 
-                                <div onclick="app.ui.openFeedbackModal('monitorado')" class="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.2)] border border-slate-200 dark:border-slate-700 flex flex-col justify-center transform transition-all duration-300 hover:-translate-y-2 hover:shadow-lg hover:border-orange-400 group relative overflow-hidden cursor-pointer">
-                                    <div class="absolute -right-4 -bottom-4 text-orange-500/10 text-7xl group-hover:scale-110 transition-transform duration-500 pointer-events-none"><i class="fa-solid fa-clock"></i></div>
-                                    <div class="w-12 h-12 bg-orange-50 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 rounded-2xl flex items-center justify-center text-xl mb-4 shadow-inner border border-orange-100 dark:border-orange-800/50 group-hover:bg-orange-500 group-hover:text-white transition-colors duration-300 pointer-events-none"><i class="fa-solid fa-hourglass-half"></i></div>
-                                    <div class="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-1 relative z-10 pointer-events-none">Aguardando Validação</div>
-                                    <div class="text-4xl font-black text-slate-800 dark:text-white relative z-10 pointer-events-none">${data.feedbacksGlobais.monitorado}</div>
-                                    <div class="text-xs text-orange-500 dark:text-orange-400 font-bold mt-2 relative z-10 flex items-center justify-between w-full pointer-events-none"><span>Pendentes (Monitorado)</span> <i class="fa-solid fa-arrow-right opacity-0 group-hover:opacity-100 transition-opacity"></i></div>
+                                <div onclick="app.ui.openFeedbackModal('monitorado')" class="analise-interactive-card analise-card-surface bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col justify-between group relative overflow-hidden cursor-pointer">
+                                    <div class="w-11 h-11 bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 rounded-xl flex items-center justify-center text-lg mb-4 border border-amber-200/80 dark:border-amber-800/60 group-hover:bg-amber-600 group-hover:text-white transition-colors duration-200 pointer-events-none"><i class="fa-solid fa-hourglass-half"></i></div>
+                                    <div class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1 relative z-10 pointer-events-none">Aguardando Validação</div>
+                                    <div class="text-4xl font-black text-amber-600 dark:text-amber-400 tabular-nums relative z-10 pointer-events-none">${fmtIntBr(data.feedbacksGlobais.monitorado)}</div>
+                                    <div class="text-xs text-slate-600 dark:text-slate-300 font-semibold mt-2.5 relative z-10 flex items-center justify-between w-full pointer-events-none"><span>Pendentes (Monitorado)</span> <i class="fa-solid fa-arrow-right opacity-0 group-hover:opacity-100 transition-opacity text-amber-600"></i></div>
                                 </div>
                             </div>
 
-                            <!-- Gráfico de Donut (Beautificado) -->
-                            <div class="lg:col-span-1 glass-card p-6 rounded-3xl relative shadow-sm border border-slate-200 dark:border-slate-700 flex flex-col justify-between overflow-hidden">
-                                <div class="absolute -right-10 -top-10 w-40 h-40 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
+                            <!-- Gráfico de Donut (Superfície Limpa) -->
+                            <div class="lg:col-span-1 analise-card-surface bg-white dark:bg-slate-900 p-6 rounded-2xl relative border border-slate-200 dark:border-slate-800 flex flex-col justify-between overflow-hidden">
                                 <div class="flex justify-between items-center mb-4 relative z-10">
-                                    <h3 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2"><i class="fa-solid fa-chart-pie text-indigo-500"></i> Proporção</h3>
+                                    <h3 class="text-xs font-black text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2"><i class="fa-solid fa-chart-pie text-blue-600 dark:text-blue-400"></i> Proporção</h3>
                                 </div>
                                 <div class="relative w-full flex-1 min-h-[180px] flex items-center justify-center">
                                     <canvas id="chart-feedbacks-global" class="relative z-10"></canvas>
                                     <!-- Contador Central do Donut -->
                                     <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-0 mt-2">
-                                        <span class="text-2xl font-black text-slate-700 dark:text-white leading-none">${data.feedbacksGlobais.aplicado + data.feedbacksGlobais.nao_aplicado + data.feedbacksGlobais.monitorado}</span>
+                                        <span class="text-2xl font-black text-slate-800 dark:text-white tabular-nums leading-none">${fmtIntBr(data.feedbacksGlobais.aplicado + data.feedbacksGlobais.nao_aplicado + data.feedbacksGlobais.monitorado)}</span>
                                         <span class="text-[9px] text-slate-400 font-bold uppercase tracking-widest mt-1">Total</span>
                                     </div>
                                 </div>
@@ -46713,7 +47596,7 @@ storage: {
                         html += wrapCapitulo('evolucaohistorica', `
                             ${renderChapterTitle('Evolução Histórica', 'Análise gráfica da curva de melhoria contínua e identificação dos destaques de alta ou queda.', 'fa-arrow-trend-up', 'indigo')}
                             ${renderAlertaSutilInativos('Evolução Histórica')}
-                            <div class="glass-card p-6 md:p-8 rounded-3xl mb-8 relative border-t-4 border-t-indigo-500 shadow-sm animate-fade-in">
+                            <div class="analise-card-surface bg-white dark:bg-slate-900 p-6 md:p-8 rounded-2xl mb-8 relative border border-slate-200 dark:border-slate-800 animate-fade-in">
                                 <div class="flex flex-wrap justify-between items-center gap-4 mb-5">
                                     <div>
                                         <h3 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2"><i class="fa-solid fa-chart-area text-indigo-500"></i> Curva de Evolução Temporal (${modoEvolAtivo === 'ciclo' ? `Ciclos Semanais: ${evolLabels[0] || ''} a ${evolLabels[evolLabels.length - 1] || ''}` : `Mensal: ${evolLabels[0] || ''} a ${evolLabels[evolLabels.length - 1] || ''}`}) · Média Ponderada: <span class="text-indigo-600 dark:text-indigo-400 font-extrabold">${fmtDecBr(mediaOperacaoPonderada, 2)}</span></h3>
@@ -46857,14 +47740,14 @@ storage: {
                         const pct = ((c.lista.length / tOps) * 100).toFixed(1);
                         const inativosNoQuad = rhBaseCarregada ? c.lista.filter(o => isOpInativoRH(o.nome)).length : 0;
                         return `
-                            <div onclick="app.ui.openQuadranteModal('${c.id}')" class="cursor-pointer bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 hover:border-slate-400 dark:hover:border-slate-600 transition-colors">
+                            <div onclick="app.ui.openQuadranteModal('${c.id}')" class="analise-interactive-card analise-card-surface cursor-pointer bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
                                 <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400">
                                     <span><span class="${c.txt}">${c.id}</span> · ${c.nome}</span>
-                                    <span>${c.faixa}</span>
+                                    <span class="tabular-nums">${c.faixa}</span>
                                 </div>
                                 <div class="flex items-baseline gap-2 mt-2">
-                                    <span class="text-3xl font-black text-slate-800 dark:text-white">${c.lista.length}</span>
-                                    <span class="text-xs text-slate-400">operadores · ${pct}%</span>
+                                    <span class="text-3xl font-black text-slate-800 dark:text-white tabular-nums">${c.lista.length}</span>
+                                    <span class="text-xs text-slate-400 tabular-nums">operadores · ${pct}%</span>
                                 </div>
                                 <div class="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 mt-3 overflow-hidden"><div class="h-full ${c.bar} rounded-full" style="width:${pct}%"></div></div>
                                 <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2">
@@ -47024,14 +47907,14 @@ storage: {
                             const v = matVis[index % matVis.length];
                             const textDias = index === 0 ? `até ${st.maxDias} dias` : (index === matStats.length - 1 ? `acima de ${matStats[index-1].maxDias} dias` : `${matStats[index-1].maxDias + 1} a ${st.maxDias} dias`);
                             return `
-                                <div onclick="app.ui.openMaturidadeModal(${index})" class="cursor-pointer bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 hover:border-slate-400 dark:hover:border-slate-600 transition-colors">
+                                <div onclick="app.ui.openMaturidadeModal(${index})" class="analise-interactive-card analise-card-surface cursor-pointer bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
                                     <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400">
                                         <span><span class="${v.txt}">N${index + 1}</span> · ${st.nome}</span>
-                                        <span>${textDias}</span>
+                                        <span class="tabular-nums">${textDias}</span>
                                     </div>
                                     <div class="flex items-baseline gap-2 mt-2">
-                                        <span class="text-3xl font-black text-slate-800 dark:text-white">${st.qtd}</span>
-                                        <span class="text-xs text-slate-400">operadores · ${st.pct}%</span>
+                                        <span class="text-3xl font-black text-slate-800 dark:text-white tabular-nums">${st.qtd}</span>
+                                        <span class="text-xs text-slate-400 tabular-nums">operadores · ${st.pct}%</span>
                                     </div>
                                     <div class="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 mt-3 overflow-hidden"><div class="h-full ${v.bar} rounded-full" style="width:${st.pct}%"></div></div>
                                     <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Média do grupo: <strong class="${v.txt}">${st.media}</strong></div>
@@ -47501,7 +48384,7 @@ storage: {
 
                         html += wrapCapitulo('motivosdecontato', `
                             ${renderChapterTitle('Motivos de Contato', 'Priorização por impacto e criticidade, evolução temporal e cruzamento com maturidade e modalidade por assunto.', 'fa-tags', 'pink')}
-                            <div class="hideable-box relative mb-6 animate-fade-in glass-card p-5 md:p-7 rounded-3xl border-t-4 border-t-pink-500 shadow-sm bg-white dark:bg-slate-800 space-y-5">
+                            <div class="hideable-box relative mb-6 animate-fade-in analise-card-surface p-5 md:p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
                                 ${btnHideCode}
                                 <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-700/70 ${this.analiseEditMode ? 'hidden' : ''}">
                                     <div class="flex flex-wrap items-center gap-1.5">
@@ -47673,24 +48556,22 @@ storage: {
                             const galleryHtml = this.renderAcoesFotosGalleryHtml(fotosInfo, this.analiseFotoTituloFiltro || 'TODOS');
 
                             acoesDinamicasHtml = `
-                                <div class="glass-card analise-acoes-card p-6 md:p-8 rounded-3xl mb-8 relative border-t-4 border-t-teal-500 shadow-lg animate-fade-in overflow-hidden">
+                                <div class="analise-card-surface analise-acoes-card p-6 md:p-8 rounded-2xl mb-8 relative border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-fade-in overflow-hidden">
                                     ${btnHideCode}
-                                    <h3 class="text-xl font-black text-slate-800 dark:text-white uppercase tracking-widest mb-6 flex items-center gap-3"><i class="fa-solid fa-camera-retro text-teal-500"></i> Ações & Intervenções em Qualidade</h3>
+                                    <h3 class="text-lg font-black text-slate-800 dark:text-white uppercase tracking-widest mb-6 flex items-center gap-3"><i class="fa-solid fa-camera-retro text-blue-600 dark:text-blue-400"></i> Ações & Intervenções em Qualidade</h3>
                                     
                                     <!-- Resumo Dashboard -->
                                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6 cursor-pointer" onclick="app.admin.openAcoesSelectorModal()" title="Clique para expandir as ações e ver os detalhes">
-                                        <div class="bg-gradient-to-br from-teal-50 to-teal-100 dark:from-teal-900/30 dark:to-teal-800/40 rounded-3xl p-6 border border-teal-200 dark:border-teal-700 flex items-center gap-5 shadow-sm hover:shadow-lg transform hover:-translate-y-1 transition-all group magnetic-btn relative overflow-hidden">
-                                            <div class="absolute -right-4 -bottom-4 text-teal-500/10 text-7xl pointer-events-none group-hover:scale-110 transition-transform"><i class="fa-solid fa-layer-group"></i></div>
-                                            <div class="w-14 h-14 bg-teal-500 text-white rounded-2xl flex items-center justify-center text-2xl shadow-[0_5px_15px_rgba(20,184,166,0.4)] z-10"><i class="fa-solid fa-layer-group"></i></div>
-                                            <div class="z-10">
-                                                <div class="text-[11px] uppercase font-bold text-teal-700 dark:text-teal-300 tracking-widest mb-1">Total de Ações Validadas</div>
-                                                <div class="text-4xl font-black text-slate-800 dark:text-white drop-shadow-sm">${totalAcoes}</div>
+                                        <div class="analise-interactive-card analise-card-surface bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 flex items-center gap-5 group relative overflow-hidden">
+                                            <div class="w-12 h-12 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded-xl border border-blue-200/80 dark:border-blue-800/60 flex items-center justify-center text-xl shrink-0"><i class="fa-solid fa-layer-group"></i></div>
+                                            <div>
+                                                <div class="text-[11px] uppercase font-bold text-slate-500 dark:text-slate-400 tracking-wider mb-1">Total de Ações Validadas</div>
+                                                <div class="text-4xl font-black text-slate-900 dark:text-white tabular-nums">${fmtIntBr(totalAcoes)}</div>
                                             </div>
                                         </div>
-                                        <div class="bg-gradient-to-br from-purple-50 to-purple-100 dark:from-purple-900/30 dark:to-purple-800/40 rounded-3xl p-6 border border-purple-200 dark:border-purple-700 flex flex-col justify-center shadow-sm hover:shadow-lg transition-shadow relative overflow-hidden group">
-                                            <div class="absolute -right-4 -bottom-4 text-purple-500/10 text-7xl pointer-events-none group-hover:scale-110 transition-transform"><i class="fa-solid fa-id-badge"></i></div>
-                                            <div class="text-[11px] uppercase font-bold text-purple-700 dark:text-purple-300 tracking-widest mb-3 z-10">Monitores Responsáveis</div>
-                                            <div class="flex flex-wrap gap-2 z-10">
+                                        <div class="analise-interactive-card analise-card-surface bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 flex flex-col justify-center relative overflow-hidden group">
+                                            <div class="text-[11px] uppercase font-bold text-slate-500 dark:text-slate-400 tracking-wider mb-3">Monitores Responsáveis</div>
+                                            <div class="flex flex-wrap gap-2">
                                                 ${monitoresHtml}
                                             </div>
                                         </div>
@@ -52714,7 +53595,10 @@ storage: {
                     let oldRanking = (app.monitoriasData && app.monitoriasData.ranking) ? app.monitoriasData.ranking : [];
                     let novoRanking = Object.values(rankingMap).filter(r => r.total > 0 || r.totalManual > 0).sort((a,b) => b.total - a.total).map(r => {
                         let oldR = oldRanking.find(x => x.matricula === r.matricula);
-                        if(oldR && oldR.isentaMeta) r.isentaMeta = true;
+                        if(oldR && oldR.isentaMeta) {
+                            r.isentaMeta = true;
+                            r.falta = 0;
+                        }
                         return r;
                     });
                     let novaMediaTotal = countNotas > 0 ? (somaNotas / countNotas).toFixed(2) : 0;
@@ -60848,9 +61732,15 @@ storage: {
                     if(!app.monitoriasData || !app.monitoriasData.ranking) return;
                     const idx = app.monitoriasData.ranking.findIndex(r => r.matricula === matricula);
                     if (idx > -1) {
-                        app.monitoriasData.ranking[idx].isentaMeta = !app.monitoriasData.ranking[idx].isentaMeta;
+                        const row = app.monitoriasData.ranking[idx];
+                        row.isentaMeta = !row.isentaMeta;
+                        const metaBase = Number(row.meta) || 400;
+                        row.falta = row.isentaMeta ? 0 : Math.max(0, metaBase - (Number(row.total) || 0));
                         app.allMonitorias[app.currentMonth] = app.monitoriasData;
-                        firebase.database().ref('sistema_bonificacao/monitorias').set(app.allMonitorias).then(() => {
+                        const savePromise = (app.storage && typeof app.storage.saveMonitorias === 'function')
+                            ? app.storage.saveMonitorias()
+                            : firebase.database().ref('sistema_bonificacao/monitorias').set(app.allMonitorias);
+                        savePromise.then(() => {
                             app.ui.renderTab('import_monitorias', true);
                         });
                     }
@@ -85199,88 +86089,90 @@ app.laudosAtendimento = {
         const dtSol = this._fmtDateBR(item.dataSolicitacao);
         const dtAval = this._fmtDateBR(item.dataAvaliacao);
         const dtAudio = this._fmtDateBR(item.dataContatoAudio);
-        const procMeta = this.PROCEDENCIA_META[item.reclamacaoProcedente] || this.PROCEDENCIA_META['Procedente'];
 
         let curY = 12;
 
+        // Layout simples em preto e branco para impressão P&B
         const drawTopHeader = () => {
-            doc.setFillColor(15, 23, 42);
-            doc.roundedRect(marginX, curY, contentW, 24, 3, 3, 'F');
-            doc.setFillColor(37, 99, 235);
-            doc.rect(marginX, curY + 21.8, contentW, 2.2, 'F');
+            doc.setFillColor(255, 255, 255);
+            doc.setDrawColor(0, 0, 0);
+            doc.setLineWidth(0.4);
+            doc.rect(marginX, curY, contentW, 22, 'FD');
 
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(7.5);
-            doc.setTextColor(147, 197, 253);
-            doc.text('SOFTMARKETING  •  SETOR DE QUALIDADE & MONITORIA', marginX + 6, curY + 7.2);
+            doc.setTextColor(80, 80, 80);
+            doc.text('SOFTMARKETING  •  SETOR DE QUALIDADE & MONITORIA', marginX + 5, curY + 7);
 
-            doc.setFontSize(16);
-            doc.setTextColor(255, 255, 255);
-            doc.text('LAUDO DO ATENDIMENTO', marginX + 6, curY + 15.8);
+            doc.setFontSize(15);
+            doc.setTextColor(0, 0, 0);
+            doc.text('LAUDO DO ATENDIMENTO', marginX + 5, curY + 15.5);
 
             // Box direito do Controle & Operação
             const boxW = 54;
-            const boxX = pageW - marginX - boxW - 5;
-            doc.setFillColor(30, 41, 59);
-            doc.setDrawColor(71, 85, 105);
+            const boxX = pageW - marginX - boxW - 3.5;
+            doc.setFillColor(245, 245, 245);
+            doc.setDrawColor(80, 80, 80);
             doc.setLineWidth(0.3);
-            doc.roundedRect(boxX, curY + 3.5, boxW, 16, 2, 2, 'FD');
+            doc.rect(boxX, curY + 2.5, boxW, 17, 'FD');
 
-            doc.setFontSize(6.5);
-            doc.setTextColor(148, 163, 184);
-            doc.text('CONTROLE EMISSÃO DE LAUDO', boxX + (boxW / 2), curY + 8, { align: 'center' });
+            doc.setFontSize(6.3);
+            doc.setTextColor(80, 80, 80);
+            doc.text('CONTROLE EMISSÃO DE LAUDO', boxX + (boxW / 2), curY + 7, { align: 'center' });
 
             doc.setFontSize(11);
-            doc.setTextColor(255, 255, 255);
-            doc.text(cleanTxt(item.controle || '-'), boxX + (boxW / 2), curY + 13.5, { align: 'center' });
+            doc.setTextColor(0, 0, 0);
+            doc.text(cleanTxt(item.controle || '-'), boxX + (boxW / 2), curY + 12.5, { align: 'center' });
 
             doc.setFontSize(7);
-            doc.setTextColor(125, 211, 252);
-            doc.text(cleanTxt((item.operacao || '-').toUpperCase()).slice(0, 26), boxX + (boxW / 2), curY + 17.8, { align: 'center' });
+            doc.setTextColor(50, 50, 50);
+            doc.text(cleanTxt((item.operacao || '-').toUpperCase()).slice(0, 26), boxX + (boxW / 2), curY + 17, { align: 'center' });
 
-            curY += 29;
+            curY += 27;
         };
 
         const ensureSpace = (neededH) => {
-            if (curY + neededH > pageH - 22) {
+            if (curY + neededH > pageH - 18) {
                 doc.addPage();
                 curY = 14;
-                doc.setFillColor(15, 23, 42);
-                doc.rect(marginX, curY, contentW, 8, 'F');
+                doc.setFillColor(242, 242, 242);
+                doc.setDrawColor(0, 0, 0);
+                doc.setLineWidth(0.3);
+                doc.rect(marginX, curY, contentW, 8, 'FD');
                 doc.setFont('helvetica', 'bold');
                 doc.setFontSize(8.5);
-                doc.setTextColor(255, 255, 255);
+                doc.setTextColor(0, 0, 0);
                 doc.text(`LAUDO DO ATENDIMENTO  •  Controle Nº ${cleanTxt(item.controle || '-')}`, marginX + 4, curY + 5.4);
                 curY += 12;
             }
         };
 
-        const drawInfoCell = (x, y, w, h, label, value, valueColor = [15, 23, 42], fill = [255, 255, 255]) => {
-            doc.setFillColor(fill[0], fill[1], fill[2]);
-            doc.setDrawColor(203, 213, 225);
+        const drawInfoCell = (x, y, w, h, label, value) => {
+            doc.setFillColor(255, 255, 255);
+            doc.setDrawColor(140, 140, 140);
             doc.setLineWidth(0.25);
             doc.rect(x, y, w, h, 'FD');
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(7);
-            doc.setTextColor(100, 116, 139);
-            doc.text(cleanTxt(label).toUpperCase(), x + 3, y + 4.8);
+            doc.setFontSize(6.8);
+            doc.setTextColor(85, 85, 85);
+            doc.text(cleanTxt(label).toUpperCase(), x + 3, y + 4.7);
 
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(8.8);
-            doc.setTextColor(valueColor[0], valueColor[1], valueColor[2]);
+            doc.setTextColor(0, 0, 0);
             const lines = doc.splitTextToSize(cleanTxt(value || '-'), w - 6).slice(0, 2);
             doc.text(lines, x + 3, y + 10);
         };
 
         drawTopHeader();
 
-        // Bloco 1: Controle e Operação + Datas (idêntico à estrutura da planilha)
+        // Bloco 1: Controle e Operação + Datas
         const c2 = contentW / 2;
         const c3 = contentW / 3;
-        const rowH = 14.2;
+        const rowH = 14;
 
-        drawInfoCell(marginX, curY, c2, rowH, 'Controle Emissão de Laudo', item.controle, [30, 64, 175], [248, 250, 252]);
-        drawInfoCell(marginX + c2, curY, c2, rowH, 'Operação', item.operacao, [15, 23, 42], [248, 250, 252]);
+        drawInfoCell(marginX, curY, c2, rowH, 'Controle Emissão de Laudo', item.controle);
+        drawInfoCell(marginX + c2, curY, c2, rowH, 'Operação', item.operacao);
         curY += rowH;
 
         drawInfoCell(marginX, curY, c3, rowH, 'Data da Solicitação do Laudo', dtSol);
@@ -85288,23 +86180,13 @@ app.laudosAtendimento = {
         drawInfoCell(marginX + (c3 * 2), curY, c3, rowH, 'Data do Contato dos Áudios', dtAudio);
         curY += rowH;
 
-        drawInfoCell(marginX, curY, c2, rowH, 'Solicitante do Laudo', item.solicitante, [15, 23, 42], [248, 250, 252]);
-        drawInfoCell(marginX + c2, curY, c2, rowH, 'Monitor(a) Responsável', item.monitorResponsavel, [15, 23, 42], [248, 250, 252]);
+        drawInfoCell(marginX, curY, c2, rowH, 'Solicitante do Laudo', item.solicitante);
+        drawInfoCell(marginX + c2, curY, c2, rowH, 'Monitor(a) Responsável', item.monitorResponsavel);
         curY += rowH;
 
-        const isSevereEscala = /suspens|deslig|advert[eê]ncia escrita/i.test(item.escalaPedagogica || '');
         drawInfoCell(marginX, curY, c3, rowH, 'Operador(a)', item.operador);
         drawInfoCell(marginX + c3, curY, c3, rowH, 'Motivo do Laudo', item.motivoLaudo);
-        drawInfoCell(
-            marginX + (c3 * 2),
-            curY,
-            c3,
-            rowH,
-            'Escala pedagógica',
-            item.escalaPedagogica,
-            isSevereEscala ? [185, 28, 28] : [15, 23, 42],
-            isSevereEscala ? [254, 242, 242] : [255, 255, 255]
-        );
+        drawInfoCell(marginX + (c3 * 2), curY, c3, rowH, 'Escala pedagógica', item.escalaPedagogica);
         curY += rowH + 5;
 
         // Bloco 2: Relato da Reclamação + Registro do Áudio
@@ -85313,135 +86195,119 @@ app.laudosAtendimento = {
         if (item.dataHoraContato) evidenceLines.push(`Data/Hora: ${cleanTxt(item.dataHoraContato)}`);
         const detalheTxt = cleanTxt(item.relatoDetalhes || '');
         const bodySource = [evidenceLines.join('\n'), detalheTxt].filter(Boolean).join('\n\n') || 'Sem registro detalhado do contato.';
-        const wrappedRelato = doc.splitTextToSize(bodySource, contentW - 10);
+        const wrappedRelato = doc.splitTextToSize(bodySource, contentW - 8);
         const relatoBoxH = Math.max(20, (wrappedRelato.length * 4.5) + 8);
 
-        ensureSpace(10 + relatoBoxH);
-        doc.setFillColor(30, 41, 59);
-        doc.roundedRect(marginX, curY, contentW, 8.5, 1.8, 1.8, 'F');
+        ensureSpace(9 + relatoBoxH);
+        doc.setFillColor(242, 242, 242);
+        doc.setDrawColor(100, 100, 100);
+        doc.setLineWidth(0.3);
+        doc.rect(marginX, curY, contentW, 8, 'FD');
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.2);
-        doc.setTextColor(255, 255, 255);
-        doc.text('RELATO DA RECLAMAÇÃO', marginX + 4, curY + 5.6);
-        doc.setTextColor(191, 219, 254);
-        doc.text(cleanTxt(item.relatoResumo || '-').slice(0, 58), pageW - marginX - 4, curY + 5.6, { align: 'right' });
-        curY += 8.5;
+        doc.setTextColor(0, 0, 0);
+        doc.text('RELATO DA RECLAMAÇÃO', marginX + 3.5, curY + 5.3);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(50, 50, 50);
+        doc.text(cleanTxt(item.relatoResumo || '-').slice(0, 58), pageW - marginX - 3.5, curY + 5.3, { align: 'right' });
+        curY += 8;
 
-        doc.setFillColor(248, 250, 252);
-        doc.setDrawColor(203, 213, 225);
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(140, 140, 140);
         doc.setLineWidth(0.25);
         doc.rect(marginX, curY, contentW, relatoBoxH, 'FD');
-        doc.setFillColor(37, 99, 235);
-        doc.rect(marginX, curY, 2.2, relatoBoxH, 'F');
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8.8);
-        doc.setTextColor(30, 41, 59);
-        doc.text(wrappedRelato, marginX + 5.5, curY + 6.2, { lineHeightFactor: 1.28 });
+        doc.setTextColor(15, 15, 15);
+        doc.text(wrappedRelato, marginX + 4, curY + 6, { lineHeightFactor: 1.28 });
         curY += relatoBoxH + 5;
 
         // Bloco 3: Reclamação Procedente & Tipo da Falha
-        ensureSpace(20);
-        const cardH = 15;
-        doc.setFillColor(procMeta.pdfBg[0], procMeta.pdfBg[1], procMeta.pdfBg[2]);
-        doc.setDrawColor(procMeta.pdfBorder[0], procMeta.pdfBorder[1], procMeta.pdfBorder[2]);
-        doc.setLineWidth(0.35);
-        doc.roundedRect(marginX, curY, c2 - 2, cardH, 2, 2, 'FD');
+        ensureSpace(19);
+        const cardH = 14.5;
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(140, 140, 140);
+        doc.setLineWidth(0.3);
+        doc.rect(marginX, curY, c2 - 2, cardH, 'FD');
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.2);
-        doc.setTextColor(100, 116, 139);
-        doc.text('RECLAMAÇÃO PROCEDENTE', marginX + 4, curY + 5);
-        doc.setFontSize(10.5);
-        doc.setTextColor(procMeta.pdfText[0], procMeta.pdfText[1], procMeta.pdfText[2]);
-        doc.text(cleanTxt(item.reclamacaoProcedente), marginX + 4, curY + 11.2);
+        doc.setFontSize(7);
+        doc.setTextColor(85, 85, 85);
+        doc.text('RECLAMAÇÃO PROCEDENTE', marginX + 3.5, curY + 4.8);
+        doc.setFontSize(10.2);
+        doc.setTextColor(0, 0, 0);
+        doc.text(cleanTxt(item.reclamacaoProcedente), marginX + 3.5, curY + 11);
 
         const rightCardX = marginX + c2 + 2;
-        doc.setFillColor(241, 245, 249);
-        doc.setDrawColor(203, 213, 225);
-        doc.roundedRect(rightCardX, curY, c2 - 2, cardH, 2, 2, 'FD');
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(140, 140, 140);
+        doc.rect(rightCardX, curY, c2 - 2, cardH, 'FD');
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.2);
-        doc.setTextColor(100, 116, 139);
-        doc.text('TIPO DA FALHA', rightCardX + 4, curY + 5);
-        doc.setFontSize(10.5);
-        doc.setTextColor(15, 23, 42);
-        doc.text(cleanTxt(item.tipoFalha || '-'), rightCardX + 4, curY + 11.2);
+        doc.setFontSize(7);
+        doc.setTextColor(85, 85, 85);
+        doc.text('TIPO DA FALHA', rightCardX + 3.5, curY + 4.8);
+        doc.setFontSize(10.2);
+        doc.setTextColor(0, 0, 0);
+        doc.text(cleanTxt(item.tipoFalha || '-'), rightCardX + 3.5, curY + 11);
         curY += cardH + 5;
 
         // Bloco 4: Oportunidades de melhoria do Call Center
-        const wrappedOport = doc.splitTextToSize(cleanTxt(item.oportunidadesMelhoria || '-'), contentW - 10);
-        const oportBoxH = Math.max(24, (wrappedOport.length * 4.6) + 9);
-        ensureSpace(10 + oportBoxH);
+        const wrappedOport = doc.splitTextToSize(cleanTxt(item.oportunidadesMelhoria || '-'), contentW - 8);
+        const oportBoxH = Math.max(22, (wrappedOport.length * 4.6) + 9);
+        ensureSpace(9 + oportBoxH);
 
-        doc.setFillColor(30, 58, 138);
-        doc.roundedRect(marginX, curY, contentW, 8.5, 1.8, 1.8, 'F');
+        doc.setFillColor(242, 242, 242);
+        doc.setDrawColor(100, 100, 100);
+        doc.setLineWidth(0.3);
+        doc.rect(marginX, curY, contentW, 8, 'FD');
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.2);
-        doc.setTextColor(255, 255, 255);
-        doc.text('OPORTUNIDADES DE MELHORIA DO CALL CENTER', marginX + 4, curY + 5.6);
-        curY += 8.5;
+        doc.setTextColor(0, 0, 0);
+        doc.text('OPORTUNIDADES DE MELHORIA DO CALL CENTER', marginX + 3.5, curY + 5.3);
+        curY += 8;
 
         doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(203, 213, 225);
+        doc.setDrawColor(140, 140, 140);
         doc.setLineWidth(0.25);
         doc.rect(marginX, curY, contentW, oportBoxH, 'FD');
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8.9);
-        doc.setTextColor(30, 41, 59);
-        doc.text(wrappedOport, marginX + 5, curY + 6.4, { lineHeightFactor: 1.3 });
-        curY += oportBoxH + 6;
+        doc.setTextColor(15, 15, 15);
+        doc.text(wrappedOport, marginX + 4, curY + 6.2, { lineHeightFactor: 1.3 });
+        curY += oportBoxH + 5;
 
         // Parecer da gestão (opcional, quando preenchido)
         if (item.parecerGestao) {
             const stMeta = this.STATUS_GESTAO_META[item.statusGestao] || this.STATUS_GESTAO_META.emitido;
-            const wrappedPar = doc.splitTextToSize(cleanTxt(item.parecerGestao), contentW - 10);
+            const wrappedPar = doc.splitTextToSize(cleanTxt(item.parecerGestao), contentW - 8);
             const parH = Math.max(15, (wrappedPar.length * 4.4) + 10);
             ensureSpace(parH + 4);
-            doc.setFillColor(238, 242, 255);
-            doc.setDrawColor(165, 180, 252);
-            doc.roundedRect(marginX, curY, contentW, parH, 2, 2, 'FD');
+            doc.setFillColor(255, 255, 255);
+            doc.setDrawColor(120, 120, 120);
+            doc.setLineWidth(0.3);
+            doc.rect(marginX, curY, contentW, parH, 'FD');
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(7.2);
-            doc.setTextColor(55, 48, 163);
-            doc.text(`ACOMPANHAMENTO DA GESTÃO (${cleanTxt(stMeta.label).toUpperCase()})`, marginX + 4, curY + 5);
+            doc.setTextColor(0, 0, 0);
+            doc.text(`ACOMPANHAMENTO DA GESTÃO (${cleanTxt(stMeta.label).toUpperCase()})`, marginX + 3.5, curY + 5);
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(8.5);
-            doc.setTextColor(30, 41, 59);
-            doc.text(wrappedPar, marginX + 4, curY + 10);
-            curY += parH + 6;
+            doc.setTextColor(15, 15, 15);
+            doc.text(wrappedPar, marginX + 3.5, curY + 10);
+            curY += parH + 5;
         }
-
-        // Assinaturas institucionais
-        ensureSpace(24);
-        curY = Math.max(curY + 4, pageH - 42);
-        const sigW = (contentW - 18) / 2;
-        doc.setDrawColor(148, 163, 184);
-        doc.setLineWidth(0.3);
-        doc.line(marginX, curY + 10, marginX + sigW, curY + 10);
-        doc.line(pageW - marginX - sigW, curY + 10, pageW - marginX, curY + 10);
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8);
-        doc.setTextColor(15, 23, 42);
-        doc.text(cleanTxt(item.monitorResponsavel || 'Monitor(a) Responsável'), marginX + (sigW / 2), curY + 14.2, { align: 'center' });
-        doc.text(cleanTxt(item.solicitante || 'Solicitante / Gestão'), pageW - marginX - (sigW / 2), curY + 14.2, { align: 'center' });
-
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7);
-        doc.setTextColor(100, 116, 139);
-        doc.text('Monitor(a) Responsável pela Análise (Qualidade)', marginX + (sigW / 2), curY + 18, { align: 'center' });
-        doc.text('Solicitante do Laudo / Gestão Operacional', pageW - marginX - (sigW / 2), curY + 18, { align: 'center' });
 
         // Rodapé em todas as páginas
         const totalPages = doc.getNumberOfPages();
         const emittedAt = this._fmtDateTimeBR(Date.now());
         for (let p = 1; p <= totalPages; p++) {
             doc.setPage(p);
-            doc.setDrawColor(226, 232, 240);
+            doc.setDrawColor(160, 160, 160);
+            doc.setLineWidth(0.25);
             doc.line(marginX, pageH - 13, pageW - marginX, pageH - 13);
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(7);
-            doc.setTextColor(100, 116, 139);
+            doc.setTextColor(85, 85, 85);
             doc.text(`SoftMarketing • Portal Qualidade e Treinamento • Controle Nº ${cleanTxt(item.controle || '-')} • Emitido em ${emittedAt}`, marginX, pageH - 8.5);
             doc.text(`Página ${p} de ${totalPages}`, pageW - marginX, pageH - 8.5, { align: 'right' });
         }
