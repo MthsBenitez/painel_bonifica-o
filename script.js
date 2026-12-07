@@ -8788,11 +8788,18 @@ storage: {
                 `;
             },
 
+            isQualityDayMonitorOnly(user = app.currentUser) {
+                if (!user || app.isAdmin) return false;
+                if (this.canManageAll()) return false;
+                return typeof app.isUserQualidade === 'function' && app.isUserQualidade(user);
+            },
+
             canEditTurma(t) {
                 if (!t) return false;
                 if (this.canManageAll()) return true;
                 const cur = app.currentUser || {};
                 if (typeof app.isUserOperador === 'function' && app.isUserOperador(cur)) return false;
+                if (this.isQualityDayMonitorOnly(cur)) return false;
 
                 if (this.isPrimaryOwnerItem(t, cur)) return true;
                 if (this.isConvidadoTurma(t, cur)) return true;
@@ -8825,6 +8832,9 @@ storage: {
 
             getTurmasCadastradas() {
                 const all = this._ensureTurmasIds();
+                if (this.isQualityDayMonitorOnly()) {
+                    return all.filter(t => t && t.tipoTurma !== 'integracao' && t.status !== 'Entregue' && t.status !== 'Integrados');
+                }
                 return this.canViewAll() ? all : all.filter(t => this.canEditTurma(t));
             },
 
@@ -9424,6 +9434,9 @@ storage: {
             },
 
             abrirDetalhesTurma(turmaId) {
+                if (this.isQualityDayMonitorOnly()) {
+                    return app.ui.showAlert("Acesso Restrito", "Monitores de Qualidade utilizam apenas o botão Quality Day nas turmas em andamento.", "warning");
+                }
                 const t = this.getTurmaById(turmaId);
                 if (!t) return app.ui.showAlert("Aviso", "Turma não encontrada.", "warning");
                 if (!this.canViewAll() && !this.canEditTurma(t)) {
@@ -10947,6 +10960,71 @@ storage: {
                 return list;
             },
 
+            getAnexosQualityDay(t) {
+                if (!t) return [];
+                const rawList = Array.isArray(t.anexosQualityDay)
+                    ? t.anexosQualityDay
+                    : (t.anexosQualityDay && typeof t.anexosQualityDay === 'object'
+                        ? Object.keys(t.anexosQualityDay).sort((a, b) => Number(a) - Number(b)).map(k => t.anexosQualityDay[k])
+                        : []);
+                return rawList.filter(a => a && a.dataUrl);
+            },
+
+            canAttachQualityDay(t) {
+                if (!t || t.tipoTurma === 'integracao') return false;
+                return this.isQualityDayMonitorOnly() || this.canEditTurma(t);
+            },
+
+            canRemoveQualityDayItem(t) {
+                if (!t || t.tipoTurma === 'integracao') return false;
+                return this.canEditTurma(t) || (this.isQualityDayMonitorOnly() && t.status !== 'Entregue');
+            },
+
+            _comprimirImagemAnexoSeGrande(item) {
+                if (!item || !item.dataUrl) return Promise.resolve(item);
+                const tipo = String(item.tipo || '').toLowerCase();
+                if (!tipo.startsWith('image/') || tipo.includes('svg') || item.dataUrl.length <= 900000) {
+                    return Promise.resolve(item);
+                }
+                return new Promise((resolve) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        try {
+                            const maxDim = 1800;
+                            let w = img.naturalWidth || img.width || 0;
+                            let h = img.naturalHeight || img.height || 0;
+                            if (!w || !h) return resolve(item);
+                            if (w > maxDim || h > maxDim) {
+                                const scale = Math.min(maxDim / w, maxDim / h);
+                                w = Math.round(w * scale);
+                                h = Math.round(h * scale);
+                            }
+                            const canvas = document.createElement('canvas');
+                            canvas.width = w;
+                            canvas.height = h;
+                            const ctx = canvas.getContext('2d');
+                            if (!ctx) return resolve(item);
+                            ctx.drawImage(img, 0, 0, w, h);
+                            const compressedUrl = canvas.toDataURL('image/jpeg', 0.82);
+                            if (compressedUrl && compressedUrl.length < item.dataUrl.length) {
+                                resolve({
+                                    ...item,
+                                    tipo: 'image/jpeg',
+                                    tamanho: Math.round((compressedUrl.length * 3) / 4),
+                                    dataUrl: compressedUrl
+                                });
+                            } else {
+                                resolve(item);
+                            }
+                        } catch (e) {
+                            resolve(item);
+                        }
+                    };
+                    img.onerror = () => resolve(item);
+                    img.src = item.dataUrl;
+                });
+            },
+
             formatarTamanhoArquivo(bytes) {
                 const n = Number(bytes) || 0;
                 if (n < 1024) return `${n} B`;
@@ -11071,9 +11149,9 @@ storage: {
                 this.atualizarAnexosIntegracaoUI(targetKind);
             },
 
-            baixarAnexoIntegracao(turmaId, idx = 0) {
+            baixarAnexoIntegracao(turmaId, idx = 0, kind = 'lista') {
                 const t = this._getAnexoTargetObj('turma', turmaId);
-                const anexos = this.getAnexosTurma(t);
+                const anexos = kind === 'quality_day' ? this.getAnexosQualityDay(t) : this.getAnexosTurma(t);
                 const anexo = anexos[idx];
                 if (!anexo || !anexo.dataUrl) {
                     return app.ui.showAlert("Arquivo Indisponível", "Não foi possível localizar o arquivo para download.", "warning");
@@ -11084,6 +11162,105 @@ storage: {
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
+            },
+
+            anexarFotoQualityDay(event, turmaId) {
+                const inputEl = event && event.target;
+                const files = inputEl && inputEl.files ? Array.from(inputEl.files) : [];
+                if (files.length === 0) return;
+                const t = this.getTurmaById(turmaId) || (app.turmasTreinamentoList && app.turmasTreinamentoList[turmaId]);
+                if (!t) {
+                    if (inputEl) inputEl.value = '';
+                    return app.ui.showAlert("Aviso", "Turma não encontrada.", "warning");
+                }
+                if (!this.canAttachQualityDay(t)) {
+                    if (inputEl) inputEl.value = '';
+                    return app.ui.showAlert("Acesso Restrito", "Sem permissão para anexar folha do Quality Day nesta turma.", "warning");
+                }
+
+                this._readAnexoFiles(files).then(({ carregados, rejectedNames }) => {
+                    if (rejectedNames.length > 0 && carregados.length === 0) {
+                        if (inputEl) inputEl.value = '';
+                        return app.ui.showAlert("Arquivo Muito Grande", "Cada arquivo deve ter no máximo 12MB.", "warning");
+                    }
+                    return Promise.all(carregados.map(item => this._comprimirImagemAnexoSeGrande(item))).then((processados) => {
+                        const uploaderNome = String(app.currentUser?.nome || app.currentUser?.nomeCompleto || (app.isAdmin ? 'Administração Softmarketing' : '')).trim();
+                        const uploaderMat = String(app.currentUser?.matricula || '').trim();
+                        const qdAtuais = this.getAnexosQualityDay(t);
+                        processados.forEach(item => {
+                            qdAtuais.push({
+                                ...item,
+                                enviadoPorNome: uploaderNome,
+                                enviadoPorMatricula: uploaderMat
+                            });
+                        });
+                        t.anexosQualityDay = qdAtuais;
+                        t.atualizadoEm = Date.now();
+                        this._registrarAcessoOutroUsuario('turma', t, `Anexou ${processados.length} folha(s) Quality Day`, { persist: false, force: true });
+                        if (inputEl) inputEl.value = '';
+
+                        const scrollY = window.scrollY;
+                        app.storage.saveTurmasTreinamento(t.id).then(() => {
+                            app.ui.renderTab('diario_bordo', true);
+                            requestAnimationFrame(() => window.scrollTo(0, scrollY));
+                            const modal = document.getElementById('anexo-visualizar-modal');
+                            if (modal && !modal.classList.contains('hidden')) {
+                                this.visualizarAnexosQualityDay(t.id, Math.max(0, qdAtuais.length - 1));
+                            }
+                            if (rejectedNames.length > 0) {
+                                app.ui.showAlert("Anexo Parcial", `${processados.length} folha(s) salva(s). Ignorado(s) por exceder 12MB: ${rejectedNames.join(', ')}.`, "warning");
+                            } else {
+                                app.ui.showAlert("Folha Quality Day Anexada", `${processados.length} arquivo(s) salvo(s) na turma (Total: ${qdAtuais.length}).`, "success");
+                            }
+                        }).catch(err => {
+                            console.error("Erro ao salvar folha Quality Day:", err);
+                            app.ui.showAlert("Erro ao Salvar", "Não foi possível sincronizar o anexo com o servidor.", "warning");
+                        });
+                    });
+                });
+            },
+
+            removerAnexoQualityDay(turmaId, idx = 0) {
+                const t = this.getTurmaById(turmaId) || (app.turmasTreinamentoList && app.turmasTreinamentoList[turmaId]);
+                if (!t) return;
+                if (!this.canRemoveQualityDayItem(t)) {
+                    return app.ui.showAlert("Acesso Restrito", "Você não tem permissão para remover anexos do Quality Day desta turma.", "warning");
+                }
+                const anexos = this.getAnexosQualityDay(t);
+                if (idx < 0 || idx >= anexos.length) return;
+                const nomeAnexo = anexos[idx]?.nome || `Folha ${idx + 1}`;
+                app.ui.showConfirm(
+                    "Remover Folha Quality Day",
+                    `Deseja remover "${this._escapeAnexoHtml(nomeAnexo)}" desta turma?`,
+                    () => {
+                        const updated = this.getAnexosQualityDay(t);
+                        if (idx >= 0 && idx < updated.length) updated.splice(idx, 1);
+                        t.anexosQualityDay = updated;
+                        t.atualizadoEm = Date.now();
+                        this._registrarAcessoOutroUsuario('turma', t, `Removeu folha Quality Day (${nomeAnexo})`, { persist: false, force: true });
+                        const scrollY = window.scrollY;
+                        app.storage.saveTurmasTreinamento(t.id).then(() => {
+                            app.ui.renderTab('diario_bordo', true);
+                            requestAnimationFrame(() => window.scrollTo(0, scrollY));
+                            const modal = document.getElementById('anexo-visualizar-modal');
+                            if (modal && !modal.classList.contains('hidden')) {
+                                if (updated.length > 0) {
+                                    this.visualizarAnexosQualityDay(t.id, Math.max(0, Math.min(idx, updated.length - 1)));
+                                } else {
+                                    modal.classList.add('hidden');
+                                }
+                            }
+                        }).catch(err => {
+                            console.error("Erro ao remover folha Quality Day:", err);
+                            app.ui.showAlert("Erro ao Salvar", "Não foi possível sincronizar a remoção do anexo.", "warning");
+                        });
+                    },
+                    true
+                );
+            },
+
+            visualizarAnexosQualityDay(turmaId, selectedIdx = 0) {
+                return this.visualizarAnexoLista(turmaId, selectedIdx, 'quality_day');
             },
 
             _readAnexoFiles(files, maxSize = 12 * 1024 * 1024) {
@@ -11195,15 +11372,21 @@ storage: {
                 });
             },
 
-            visualizarAnexoLista(turmaId, selectedIdx = 0) {
+            visualizarAnexoLista(turmaId, selectedIdx = 0, kind = 'lista') {
+                const isQD = kind === 'quality_day';
                 const t = this._getAnexoTargetObj('turma', turmaId);
-                const anexos = this.getAnexosTurma(t);
-                if (!t || anexos.length === 0) {
+                const anexos = isQD ? this.getAnexosQualityDay(t) : this.getAnexosTurma(t);
+                if (!t || (!isQD && anexos.length === 0)) {
                     return app.ui.showAlert("Sem Anexo", "Nenhum arquivo foi anexado para esta turma.", "info");
                 }
-                const podeVer = t.tipoTurma !== undefined ? this.canEditTurma(t) : this.canEditDiario(t);
+                const podeVer = isQD
+                    ? (this.isQualityDayMonitorOnly() || this.canViewAll() || this.canEditTurma(t))
+                    : (t.tipoTurma !== undefined ? this.canEditTurma(t) : this.canEditDiario(t));
                 if (!podeVer) {
                     return app.ui.showAlert("Acesso Restrito", "Você não tem permissão para visualizar os anexos deste registro.", "warning");
+                }
+                if (isQD && anexos.length === 0) {
+                    return app.ui.showAlert("Sem Foto Quality Day", "Nenhuma folha preenchida foi anexada ainda para esta turma.", "info");
                 }
                 const safeIdx = Math.max(0, Math.min(Number(selectedIdx) || 0, anexos.length - 1));
                 const anexo = anexos[safeIdx];
@@ -11211,7 +11394,9 @@ storage: {
                 const titulo = document.getElementById('anexo-visualizar-titulo');
                 const corpo = document.getElementById('anexo-visualizar-corpo');
 
-                const tipoPrefix = t.tipoTurma === 'reciclagem' ? 'Anexos da Reciclagem' : (t.tipoTurma === 'integracao' ? 'Anexos da Integração' : 'Lista de Presença / Anexos');
+                const tipoPrefix = isQD
+                    ? 'Quality Day Assinado'
+                    : (t.tipoTurma === 'reciclagem' ? 'Anexos da Reciclagem' : (t.tipoTurma === 'integracao' ? 'Anexos da Integração' : 'Lista de Presença / Anexos'));
                 if (titulo) titulo.textContent = `${tipoPrefix} (${anexos.length}) - ${t.operacao || ''} (${t.numeroTurma || t.turma || ''})`;
                 if (corpo) {
                     const safeTurmaId = this._escapeAnexoHtml(t.id || '');
@@ -11219,6 +11404,12 @@ storage: {
                     const nomeLower = String(anexo.nome || '').toLowerCase();
                     const tipoLower = String(anexo.tipo || '').toLowerCase();
                     const tamLabel = this.formatarTamanhoArquivo(anexo.tamanho);
+                    const kindJsArg = isQD ? 'quality_day' : 'lista';
+                    const podeAnexarQD = isQD && this.canAttachQualityDay(t);
+                    const podeRemoverQD = isQD && this.canRemoveQualityDayItem(t);
+                    const uploaderTxt = isQD && anexo.enviadoPorNome
+                        ? `Anexado por ${this._escapeAnexoHtml(anexo.enviadoPorNome)}${anexo.enviadoEm ? ' em ' + new Date(anexo.enviadoEm).toLocaleDateString('pt-BR') : ''}`
+                        : '';
 
                     let tabsHtml = '';
                     if (anexos.length > 1) {
@@ -11229,7 +11420,7 @@ storage: {
                                     const itemName = this._escapeAnexoHtml(item.nome || `Arquivo ${idx + 1}`);
                                     const iconCls = this.getAnexoFileIcon(item);
                                     return `
-                                        <button type="button" data-turma-id="${safeTurmaId}" data-idx="${idx}" onclick="app.diarioBordo.visualizarAnexoLista(this.getAttribute('data-turma-id'), Number(this.getAttribute('data-idx')))"
+                                        <button type="button" data-turma-id="${safeTurmaId}" data-idx="${idx}" data-kind="${kindJsArg}" onclick="app.diarioBordo.visualizarAnexoLista(this.getAttribute('data-turma-id'), Number(this.getAttribute('data-idx')), this.getAttribute('data-kind'))"
                                             class="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 max-w-[230px] border transition cursor-pointer ${active
                                                 ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
                                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'}">
@@ -11244,15 +11435,32 @@ storage: {
 
                     const actionBar = `
                         <div class="w-full flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
-                            <div class="flex items-center gap-2 min-w-0 text-xs font-bold text-slate-700 dark:text-slate-200">
-                                <i class="fa-solid ${this.getAnexoFileIcon(anexo)} text-base shrink-0"></i>
-                                <span class="truncate">${safeNome}</span>
-                                ${anexo.tamanho ? `<span class="text-slate-400 font-medium shrink-0">(${tamLabel})</span>` : ''}
+                            <div class="flex flex-col min-w-0">
+                                <div class="flex items-center gap-2 min-w-0 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                    <i class="fa-solid ${this.getAnexoFileIcon(anexo)} text-base shrink-0"></i>
+                                    <span class="truncate">${safeNome}</span>
+                                    ${anexo.tamanho ? `<span class="text-slate-400 font-medium shrink-0">(${tamLabel})</span>` : ''}
+                                </div>
+                                ${uploaderTxt ? `<span class="text-[11px] font-semibold text-slate-400 mt-0.5">${uploaderTxt}</span>` : ''}
                             </div>
-                            <button type="button" data-turma-id="${safeTurmaId}" data-idx="${safeIdx}" onclick="app.diarioBordo.baixarAnexoIntegracao(this.getAttribute('data-turma-id'), Number(this.getAttribute('data-idx')))"
-                                class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm">
-                                <i class="fa-solid fa-download"></i> Baixar Arquivo
-                            </button>
+                            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                ${podeAnexarQD ? `
+                                    <label class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm">
+                                        <i class="fa-solid fa-camera"></i> + Foto
+                                        <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.anexarFotoQualityDay(event, '${safeTurmaId}')" class="hidden">
+                                    </label>
+                                ` : ''}
+                                <button type="button" data-turma-id="${safeTurmaId}" data-idx="${safeIdx}" data-kind="${kindJsArg}" onclick="app.diarioBordo.baixarAnexoIntegracao(this.getAttribute('data-turma-id'), Number(this.getAttribute('data-idx')), this.getAttribute('data-kind'))"
+                                    class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm">
+                                    <i class="fa-solid fa-download"></i> Baixar Arquivo
+                                </button>
+                                ${podeRemoverQD ? `
+                                    <button type="button" data-turma-id="${safeTurmaId}" data-idx="${safeIdx}" onclick="app.diarioBordo.removerAnexoQualityDay(this.getAttribute('data-turma-id'), Number(this.getAttribute('data-idx')))"
+                                        class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                                        <i class="fa-solid fa-trash-can"></i> Remover
+                                    </button>
+                                ` : ''}
+                            </div>
                         </div>
                     `;
 
@@ -11309,7 +11517,7 @@ storage: {
                                         <p class="text-sm font-extrabold text-slate-800 dark:text-white">${safeNome}</p>
                                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Este formato de arquivo não possui pré-visualização embutida no navegador. Clique abaixo para fazer o download e abrir no programa correspondente.</p>
                                     </div>
-                                    <button type="button" data-turma-id="${safeTurmaId}" data-idx="${safeIdx}" onclick="app.diarioBordo.baixarAnexoIntegracao(this.getAttribute('data-turma-id'), Number(this.getAttribute('data-idx')))"
+                                    <button type="button" data-turma-id="${safeTurmaId}" data-idx="${safeIdx}" data-kind="${kindJsArg}" onclick="app.diarioBordo.baixarAnexoIntegracao(this.getAttribute('data-turma-id'), Number(this.getAttribute('data-idx')), this.getAttribute('data-kind'))"
                                         class="mt-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-md">
                                         <i class="fa-solid fa-download"></i> Baixar "${safeNome}"
                                     </button>
@@ -12415,6 +12623,271 @@ storage: {
                 }
             },
 
+            gerarListaQualityDayPDF(turmaId) {
+                const t = this.getTurmaById(turmaId);
+                if (!t) return app.ui.showAlert("Aviso", "Turma não encontrada.", "warning");
+                if (!window.jspdf || !window.jspdf.jsPDF) {
+                    return app.ui.showAlert("PDF Indisponível", "Biblioteca jsPDF ainda carregando. Tente novamente em instantes.", "warning");
+                }
+
+                try {
+                    const { jsPDF } = window.jspdf;
+                    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+                    const pageW = doc.internal.pageSize.getWidth();
+                    const pageH = doc.internal.pageSize.getHeight();
+                    const marginX = 12;
+                    const contentW = pageW - (marginX * 2);
+
+                    const cleanTxt = (v) => String(v ?? '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim();
+                    const now = new Date();
+                    const dd = String(now.getDate()).padStart(2, '0');
+                    const mm = String(now.getMonth() + 1).padStart(2, '0');
+                    const yyyy = now.getFullYear();
+                    const dataHojeBr = `${dd}/${mm}/${yyyy}`;
+                    const dataArquivo = `${yyyy}-${mm}-${dd}`;
+
+                    const isRec = t.tipoTurma === 'reciclagem';
+                    const opLimpa = cleanTxt(t.operacao || 'OPERAÇÃO');
+                    const numLimpo = cleanTxt(t.numeroTurma || '');
+                    const moduloTxt = `Quality Day${opLimpa ? ` - ${opLimpa}` : ''}${numLimpo ? ` (${numLimpo})` : ''}`;
+                    const curUserNome = cleanTxt(app.currentUser?.nome || app.currentUser?.nomeCompleto || (app.isAdmin ? 'Administração Softmarketing' : ''));
+                    const instrutorTxt = cleanTxt(t.treinadorNome || t.responsavelIntegracaoNome || '');
+                    const aplicadorTxt = curUserNome;
+
+                    const drawHeader = (startY = 10) => {
+                        doc.setTextColor(60, 60, 60);
+                        doc.setFont('helvetica', 'bold');
+                        doc.setFontSize(7.5);
+                        doc.text('SOFTMARKETING  •  GESTÃO DA QUALIDADE', marginX, startY + 3);
+
+                        doc.setTextColor(0, 0, 0);
+                        doc.setFont('helvetica', 'bold');
+                        doc.setFontSize(15.5);
+                        doc.text('LISTA DE PRESENÇA', marginX, startY + 9.5);
+
+                        doc.setTextColor(70, 70, 70);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(7.2);
+                        doc.text('Programa de Capacitação e Treinamento Integrado', marginX, startY + 13.8);
+
+                        // Bloco direito (QUALITY DAY / Cód)
+                        const rx = pageW - marginX;
+                        doc.setTextColor(0, 0, 0);
+                        doc.setFont('helvetica', 'bold');
+                        doc.setFontSize(12);
+                        doc.text('QUALITY DAY', rx, startY + 5.5, { align: 'right' });
+
+                        doc.setTextColor(95, 95, 95);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(6.5);
+                        doc.text('Cód: FOR-RH-QUA-024  •  Rev. 02', rx, startY + 11.2, { align: 'right' });
+
+                        doc.setDrawColor(0, 0, 0);
+                        doc.setLineWidth(0.45);
+                        doc.line(marginX, startY + 16, pageW - marginX, startY + 16);
+                        return startY + 16;
+                    };
+
+                    let curY = drawHeader(10) + 5;
+
+                    // Linha 1 de metadados: MÓDULO + FINALIDADE
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(8);
+                    doc.setTextColor(0, 0, 0);
+                    doc.text('MÓDULO:', marginX, curY);
+                    const modLabelW = doc.getTextWidth('MÓDULO: ');
+                    const modLineEnd = marginX + 94;
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(8.2);
+                    doc.text(this._fitPdfText(doc, moduloTxt, modLineEnd - (marginX + modLabelW) - 1), marginX + modLabelW, curY);
+                    doc.setDrawColor(120, 120, 120);
+                    doc.setLineWidth(0.2);
+                    doc.line(marginX + modLabelW, curY + 1, modLineEnd, curY + 1);
+
+                    // Finalidade checkboxes
+                    const finX = marginX + 99;
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(8);
+                    doc.text('FINALIDADE:', finX, curY);
+
+                    const drawCheck = (x, y, checked, label) => {
+                        doc.setDrawColor(0, 0, 0);
+                        doc.setLineWidth(0.3);
+                        doc.rect(x, y - 3, 3.2, 3.2, 'D');
+                        if (checked) {
+                            doc.setLineWidth(0.4);
+                            doc.line(x + 0.5, y - 2.5, x + 2.7, y - 0.3);
+                            doc.line(x + 2.7, y - 2.5, x + 0.5, y - 0.3);
+                        }
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(7.6);
+                        doc.text(label, x + 4.4, y - 0.2);
+                    };
+                    drawCheck(finX + 22, curY, !isRec, 'Formação de Novos');
+                    drawCheck(finX + 58, curY, isRec, 'Reciclagem');
+
+                    curY += 6.5;
+
+                    // Linha 2 de metadados: INSTRUTOR(A) + DATA + CARGA H.
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(8);
+                    doc.text('INSTRUTOR(A):', marginX, curY);
+                    const instLabelW = doc.getTextWidth('INSTRUTOR(A): ');
+                    const instLineEnd = marginX + 94;
+                    if (instrutorTxt) {
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(8.2);
+                        doc.text(this._fitPdfText(doc, instrutorTxt, instLineEnd - (marginX + instLabelW) - 1), marginX + instLabelW, curY);
+                    }
+                    doc.setDrawColor(120, 120, 120);
+                    doc.setLineWidth(0.2);
+                    doc.line(marginX + instLabelW, curY + 1, instLineEnd, curY + 1);
+
+                    // DATA
+                    const dtX = marginX + 99;
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(8);
+                    doc.text('DATA:', dtX, curY);
+                    const dtLabelW = doc.getTextWidth('DATA: ');
+                    const dtEnd = dtX + 36;
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(8.2);
+                    doc.text(dataHojeBr, dtX + dtLabelW + 1, curY);
+                    doc.line(dtX + dtLabelW, curY + 1, dtEnd, curY + 1);
+
+                    // CARGA H. (em aberto para preenchimento conforme duração da ação)
+                    const chX = dtEnd + 4;
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(8);
+                    doc.text('CARGA H.:', chX, curY);
+                    const chLabelW = doc.getTextWidth('CARGA H.: ');
+                    doc.line(chX + chLabelW, curY + 1, pageW - marginX, curY + 1);
+
+                    curY += 6.2;
+
+                    // Linha 3 de metadados: APLICADOR(A) (usuário que clicou para baixar o Quality Day)
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(8);
+                    doc.text('APLICADOR(A):', marginX, curY);
+                    const aplLabelW = doc.getTextWidth('APLICADOR(A): ');
+                    const aplLineEnd = pageW - marginX;
+                    if (aplicadorTxt) {
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(8.2);
+                        doc.text(this._fitPdfText(doc, aplicadorTxt, aplLineEnd - (marginX + aplLabelW) - 1), marginX + aplLabelW, curY);
+                    }
+                    doc.setDrawColor(120, 120, 120);
+                    doc.setLineWidth(0.2);
+                    doc.line(marginX + aplLabelW, curY + 1, aplLineEnd, curY + 1);
+
+                    curY += 4.2;
+
+                    // Alunos ativos da turma (Matrícula e Nome preenchidos; coluna Assinatura em aberto)
+                    const todosColabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
+                    const ativos = todosColabs.filter(c => c && c.statusGeral !== 'T.O' && c.statusGeral !== 'Declínio' && c.statusGeral !== 'Faltou na Integração');
+                    const listaCols = ativos.length > 0 ? ativos : todosColabs;
+                    const totalLinhas = Math.max(25, listaCols.length);
+
+                    const rows = [];
+                    for (let i = 0; i < totalLinhas; i++) {
+                        const c = listaCols[i] || null;
+                        rows.push([
+                            String(i + 1).padStart(2, '0'),
+                            c ? cleanTxt(c.matricula || '').toUpperCase() : '',
+                            c ? cleanTxt(c.nome || '').toUpperCase() : '',
+                            ''
+                        ]);
+                    }
+
+                    doc.autoTable({
+                        startY: curY,
+                        margin: { left: marginX, right: marginX, top: 28, bottom: 36 },
+                        head: [['Nº', 'MATRÍCULA', 'NOME COMPLETO DO COLABORADOR', 'ASSINATURA / VISTO']],
+                        body: rows,
+                        theme: 'grid',
+                        showHead: 'everyPage',
+                        styles: {
+                            font: 'helvetica',
+                            fontSize: 8,
+                            textColor: [0, 0, 0],
+                            lineColor: [140, 140, 140],
+                            lineWidth: 0.22,
+                            cellPadding: { top: 1.3, bottom: 1.3, left: 2.2, right: 2.2 },
+                            minCellHeight: 6.4,
+                            valign: 'middle'
+                        },
+                        headStyles: {
+                            fillColor: [30, 30, 30],
+                            textColor: [255, 255, 255],
+                            fontStyle: 'bold',
+                            fontSize: 7.4,
+                            minCellHeight: 6.5,
+                            lineColor: [30, 30, 30],
+                            lineWidth: 0.25,
+                            halign: 'center'
+                        },
+                        alternateRowStyles: {
+                            fillColor: [246, 246, 246]
+                        },
+                        columnStyles: {
+                            0: { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
+                            1: { cellWidth: 28, halign: 'center', fontStyle: 'bold' },
+                            2: { cellWidth: 88, halign: 'left' },
+                            3: { cellWidth: 59, halign: 'left' }
+                        },
+                        didDrawPage: (data) => {
+                            if (data.pageNumber > 1) {
+                                drawHeader(10);
+                            }
+                        }
+                    });
+
+                    // Bloco de assinatura do(a) aplicador(a) + rodapé institucional na última página
+                    const finalY = doc.lastAutoTable ? doc.lastAutoTable.finalY : (pageH - 40);
+                    let sigY = Math.max(finalY + 12, pageH - 28);
+                    if (sigY > pageH - 18) {
+                        doc.addPage();
+                        drawHeader(10);
+                        sigY = pageH - 30;
+                    }
+
+                    const sigW = 72;
+                    const sigStartX = (pageW - sigW) / 2;
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.35);
+                    doc.line(sigStartX, sigY, sigStartX + sigW, sigY);
+
+                    doc.setTextColor(0, 0, 0);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(8);
+                    doc.text('ASSINATURA DO(A) APLICADOR(A)', pageW / 2, sigY + 4.2, { align: 'center' });
+
+                    doc.setTextColor(70, 70, 70);
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(6.6);
+                    doc.text('Declaro que os colaboradores acima participaram integralmente deste treinamento', pageW / 2, sigY + 8, { align: 'center' });
+
+                    const totalPages = doc.internal.getNumberOfPages();
+                    for (let p = 1; p <= totalPages; p++) {
+                        doc.setPage(p);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(6.3);
+                        doc.setTextColor(100, 100, 100);
+                        doc.text('Documento oficial de presença  •  Softmarketing Treinamento e Desenvolvimento  •  Uso Corporativo', pageW / 2, pageH - 6.5, { align: 'center' });
+                        if (totalPages > 1) {
+                            doc.text(`Página ${p} de ${totalPages}`, pageW - marginX, pageH - 6.5, { align: 'right' });
+                        }
+                    }
+
+                    const safeOp = opLimpa.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'Turma';
+                    const safeTurma = numLimpo.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 20) || 'QD';
+                    doc.save(`Quality_Day_${safeOp}_${safeTurma}_${dataArquivo}.pdf`);
+                } catch (err) {
+                    console.error("Erro ao gerar PDF Quality Day:", err);
+                    app.ui.showAlert("Erro", "Não foi possível gerar o PDF do Quality Day.", "error");
+                }
+            },
+
             _persistirIntegracaoAoBaixar(t) {
                 if (!t || t.tipoTurma !== 'integracao' || t.travada) return;
                 if (!t.id) t.id = 'turma_' + Date.now();
@@ -12632,6 +13105,7 @@ storage: {
                 if (this.canManageAll()) return true;
                 const cur = app.currentUser || {};
                 if (typeof app.isUserOperador === 'function' && app.isUserOperador(cur)) return false;
+                if (this.isQualityDayMonitorOnly(cur)) return false;
                 if (this.isPrimaryOwnerItem(d, cur)) return true;
                 if (this.isConvidadoTurma(d, cur)) return true;
                 if (this.isUserLinkedToOperacao(d.operacao, cur)) return true;
@@ -29513,14 +29987,21 @@ storage: {
                     const allDiarios = Object.values(app.diarioBordoList || {}).filter(Boolean);
                     const canManage = app.diarioBordo.canManageAll();
                     const canView = app.diarioBordo.canViewAll();
+                    const isQualityOnly = app.diarioBordo.isQualityDayMonitorOnly();
                     const visibleDiarios = canView ? allDiarios : allDiarios.filter(d => app.diarioBordo.canEditDiario(d));
                     const turmasCadastradas = app.diarioBordo.getTurmasCadastradas();
                     
-                    if (!canView && app.diarioBordo.viewMode === 'dashboard') {
+                    if (isQualityOnly) {
                         app.diarioBordo.viewMode = 'turmas';
-                    }
-                    if (!app.diarioBordo.viewMode) {
-                        app.diarioBordo.viewMode = canManage ? 'dashboard' : 'turmas';
+                        app.diarioBordo.filtroTurmaTipo = 'formacao';
+                        app.diarioBordo.filtroTurmaStatus = 'ativas';
+                    } else {
+                        if (!canView && app.diarioBordo.viewMode === 'dashboard') {
+                            app.diarioBordo.viewMode = 'turmas';
+                        }
+                        if (!app.diarioBordo.viewMode) {
+                            app.diarioBordo.viewMode = canManage ? 'dashboard' : 'turmas';
+                        }
                     }
                     const mode = app.diarioBordo.viewMode;
                     const filtroTipoAtual = app.diarioBordo.filtroTurmaTipo || 'TODAS';
@@ -29539,7 +30020,17 @@ storage: {
                     const navTabCls = (active) => active
                         ? 'bg-slate-900 dark:bg-emerald-600 text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/70';
-                    const navSubTabsHtml = `
+                    const navSubTabsHtml = isQualityOnly ? `
+                        <div class="bg-white dark:bg-slate-800 rounded-2xl px-4 py-2.5 border border-slate-200 dark:border-slate-700 shadow-xs flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <span class="px-3 py-1 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5">
+                                    <i class="fa-solid fa-graduation-cap text-[11px]"></i> Turmas em Andamento (${formacoesAbertas.length})
+                                </span>
+                                <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Lista de Presença Quality Day</span>
+                            </div>
+                            <span class="text-[11px] font-bold text-slate-400">Emissão exclusiva para Qualidade</span>
+                        </div>
+                    ` : `
                         <div class="bg-white dark:bg-slate-800 rounded-2xl px-3 py-2 border border-slate-200 dark:border-slate-700 shadow-xs flex flex-wrap items-center justify-between gap-2">
                             <div class="flex flex-wrap items-center gap-1">
                                 ${canView ? `
@@ -30034,6 +30525,7 @@ storage: {
                                 : 0;
                             const diarios = app.diarioBordo.getDiariosDaTurma(t);
                             const anexos = app.diarioBordo.getAnexosTurma(t);
+                            const anexosQD = !isInt ? app.diarioBordo.getAnexosQualityDay(t) : [];
                             const dtIniFmt = t.dataInicio ? t.dataInicio.split('-').reverse().join('/') : '--/--/----';
                             const concluida = isConcluida(t);
                             const finRef = (concluida && t.dataEntregaEfetiva) ? t.dataEntregaEfetiva : (t.previsaoEntrega || (isInt ? t.dataInicio : '') || '');
@@ -30088,6 +30580,7 @@ storage: {
                                 finStatusCls,
                                 diarios,
                                 anexos,
+                                anexosQD,
                                 concluida,
                                 podeEditar: app.diarioBordo.canEditTurma(t)
                             };
@@ -30108,11 +30601,12 @@ storage: {
                                     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                                         <div>
                                             <h2 class="text-lg sm:text-xl font-black text-slate-800 dark:text-white flex items-center gap-2">
-                                                <i class="fa-solid ${filtroTipo === 'integracao' ? 'fa-handshake text-sky-600' : 'fa-graduation-cap text-indigo-600'}"></i> ${titTurmas}
+                                                <i class="fa-solid ${filtroTipo === 'integracao' ? 'fa-handshake text-sky-600' : 'fa-graduation-cap text-indigo-600'}"></i> ${isQualityOnly ? 'Turmas em Andamento — Quality Day' : titTurmas}
                                             </h2>
                                         </div>
 
                                         <div class="flex flex-wrap items-center gap-2">
+                                            ${isQualityOnly ? '' : `
                                             <!-- Abas Status -->
                                             <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
                                                 <button type="button" onclick="app.diarioBordo.filtroTurmaStatus = 'ativas'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${filtroStatus === 'ativas' ? 'bg-white dark:bg-slate-800 text-emerald-600 shadow-xs' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'}">
@@ -30125,6 +30619,7 @@ storage: {
                                                     Todas (${turmasCadastradas.length})
                                                 </button>
                                             </div>
+                                            `}
 
                                             <!-- Alternar Cards / Lista -->
                                             <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
@@ -30145,6 +30640,7 @@ storage: {
                                                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
                                                 <input type="text" id="db-turmas-search-input" value="${esc(app.diarioBordo.filtroTurmaBusca || '')}" oninput="app.diarioBordo.filtroTurmaBusca = this.value; app.ui.refreshTabRegionInPlace('diario_bordo', ['db-turmas-count', 'db-turmas-results-wrap']);" placeholder="Buscar turma, instrutor ou aluno..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500">
                                             </div>
+                                            ${isQualityOnly ? '' : `
                                             <select onchange="app.diarioBordo.filtroTurmaTipo = this.value; app.ui.renderTab('diario_bordo', true);" class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer">
                                                 <option value="TODAS" ${filtroTipo === 'TODAS' ? 'selected' : ''}>Todas as Etapas (1 + 2)</option>
                                                 <option value="integracao" ${filtroTipo === 'integracao' ? 'selected' : ''}>Etapa 1: Somente Integração</option>
@@ -30152,6 +30648,7 @@ storage: {
                                                 <option value="treinamento" ${filtroTipo === 'treinamento' ? 'selected' : ''}>Etapa 2: Treinamento Regular</option>
                                                 <option value="reciclagem" ${filtroTipo === 'reciclagem' ? 'selected' : ''}>Etapa 2: Reciclagem</option>
                                             </select>
+                                            `}
                                             <select onchange="app.diarioBordo.filtroTurmaOp = this.value; app.ui.renderTab('diario_bordo', true);" class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer">
                                                 <option value="TODAS" ${filtroOp === 'TODAS' ? 'selected' : ''}>Todas Operações</option>
                                                 ${operacoes.map(o => `<option value="${esc(o)}" ${filtroOp === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
@@ -30198,16 +30695,34 @@ storage: {
                                                             <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition">
                                                                 <td class="p-3.5 font-extrabold text-emerald-700 dark:text-emerald-300">${esc(t.operacao)}</td>
                                                                 <td class="p-3.5"><span class="px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase ${d.tipoClasses}">${esc(d.tipoLabel)}</span></td>
-                                                                <td class="p-3.5 font-black text-slate-800 dark:text-white cursor-pointer hover:text-emerald-600" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)">${esc(t.numeroTurma)}</td>
+                                                                <td class="p-3.5 font-black text-slate-800 dark:text-white ${isQualityOnly ? '' : 'cursor-pointer hover:text-emerald-600'}" ${isQualityOnly ? '' : `data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)"`}>${esc(t.numeroTurma)}</td>
                                                                 <td class="p-3.5 text-slate-600 dark:text-slate-300">${esc(d.responsavel)}</td>
                                                                 <td class="p-3.5 text-slate-500 tabular-nums">
                                                                     <div class="font-bold text-slate-700 dark:text-slate-200">${esc(d.dtIniFmt)} → ${esc(d.dtFimFmt)}</div>
                                                                     ${d.finStatusTxt ? `<div class="text-[10px] font-extrabold ${d.finStatusCls}">${esc(d.finStatusTxt)}</div>` : ''}
                                                                 </td>
                                                                 <td class="p-3.5 text-center font-bold tabular-nums">${esc(d.quadroTxt)}</td>
-                                                                <td class="p-3.5 text-center font-bold tabular-nums">${d.isInt ? `<span class="${d.anexos.length > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">${d.anexos.length > 0 ? `${d.anexos.length} anexo(s)` : 'Sem anexo'}</span>` : d.diarios.length}</td>
+                                                                <td class="p-3.5 text-center font-bold tabular-nums">${isQualityOnly
+                                                                    ? `<span class="${d.anexosQD.length > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">${d.anexosQD.length > 0 ? `${d.anexosQD.length} foto(s) QD` : 'Pendente QD'}</span>`
+                                                                    : (d.isInt ? `<span class="${d.anexos.length > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">${d.anexos.length > 0 ? `${d.anexos.length} anexo(s)` : 'Sem anexo'}</span>` : d.diarios.length)}</td>
                                                                 <td class="p-3.5 text-center"><span class="px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${d.statusClasses}">${esc(d.statusLabel)}</span></td>
                                                                 <td class="p-3.5 text-right">
+                                                                    ${isQualityOnly ? `
+                                                                        <div class="inline-flex items-center justify-end gap-1.5">
+                                                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.gerarListaQualityDayPDF(this.dataset.tid)" class="h-8 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer" title="Baixar Lista de Presença Quality Day (PDF)">
+                                                                                <i class="fa-solid fa-file-pdf"></i> Quality Day
+                                                                            </button>
+                                                                            <label class="h-8 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer" title="Anexar foto da folha Quality Day preenchida e assinada">
+                                                                                <i class="fa-solid fa-camera"></i> + Foto
+                                                                                <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.anexarFotoQualityDay(event, '${tidEsc}')" class="hidden">
+                                                                            </label>
+                                                                            ${d.anexosQD.length > 0 ? `
+                                                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.visualizarAnexosQualityDay(this.dataset.tid)" class="h-8 px-2.5 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer" title="Visualizar folhas Quality Day anexadas">
+                                                                                    <i class="fa-solid fa-eye text-emerald-600"></i> (${d.anexosQD.length})
+                                                                                </button>
+                                                                            ` : ''}
+                                                                        </div>
+                                                                    ` : `
                                                                     <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
                                                                         ${d.isInt ? `
                                                                             <button type="button" onclick="app.diarioBordo.gerarListaAssinaturaIntegracaoPDF('${tidEsc}')" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px] cursor-pointer" title="Baixar Lista p/ Assinatura (PDF)"><i class="fa-solid fa-file-pdf mr-1"></i>Lista PDF</button>
@@ -30228,6 +30743,7 @@ storage: {
                                                                         ${d.podeEditar && (!t.travada || canManage) ? `<button type="button" onclick="app.diarioBordo.editarTurma('${tidEsc}')" class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200 flex items-center justify-center cursor-pointer" title="${t.travada ? 'Editar Turma (Dev/Gestão)' : 'Editar Turma'}"><i class="fa-solid fa-pen-to-square text-[11px]"></i></button>` : ''}
                                                                         <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="w-7 h-7 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center cursor-pointer" title="Resumo Rápido"><i class="fa-solid fa-bolt text-[11px]"></i></button>
                                                                     </div>
+                                                                    `}
                                                                 </td>
                                                             </tr>
                                                         `;
@@ -30262,7 +30778,7 @@ storage: {
 
                                                             <!-- Título & Instrutor -->
                                                         <div>
-                                                            <h3 data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="text-base font-black text-slate-800 dark:text-white leading-snug hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer truncate" title="${esc(t.numeroTurma)}">
+                                                            <h3 ${isQualityOnly ? '' : `data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)"`} class="text-base font-black text-slate-800 dark:text-white leading-snug ${isQualityOnly ? '' : 'hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer'} truncate" title="${esc(t.numeroTurma)}">
                                                                 ${esc(t.numeroTurma)}
                                                             </h3>
                                                             <p class="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
@@ -30282,6 +30798,9 @@ storage: {
                                                                     const ult = hists[0];
                                                                     chips.push(`<span class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600 text-[9px] font-bold" title="Último acesso: ${esc(ult.nome)} (${esc(ult.acao)})">${hists.length} acesso(s) equipe · ${esc(String(ult.nome || '').split(' ')[0])}</span>`);
                                                                 }
+                                                                if (!d.isInt && d.anexosQD.length > 0) {
+                                                                    chips.push(`<button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.visualizarAnexosQualityDay(this.dataset.tid)" class="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[9px] font-bold hover:bg-emerald-100 cursor-pointer" title="Ver fotos da folha Quality Day preenchida"><i class="fa-solid fa-camera mr-1"></i>QD (${d.anexosQD.length})</button>`);
+                                                                }
                                                                 return chips.length > 0 ? `<div class="flex flex-wrap items-center gap-1 mt-1.5">${chips.join('')}</div>` : '';
                                                             })()}
                                                         </div>
@@ -30298,15 +30817,33 @@ storage: {
                                                                 <div class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 tabular-nums mt-0.5">${esc(d.quadroTxt)}</div>
                                                             </div>
                                                             <div>
-                                                                <div class="text-[10px] font-bold text-slate-400 uppercase">${d.isInt ? 'Assinaturas' : 'Registros'}</div>
-                                                                <div class="text-[11px] font-extrabold tabular-nums mt-0.5 ${d.isInt ? (d.anexos.length > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400') : 'text-indigo-600 dark:text-indigo-400'}">
-                                                                    ${d.isInt ? (d.anexos.length > 0 ? `${d.anexos.length} anexo${d.anexos.length === 1 ? '' : 's'}` : 'Pendente') : `${d.diarios.length} diário${d.diarios.length === 1 ? '' : 's'}`}
+                                                                <div class="text-[10px] font-bold text-slate-400 uppercase">${isQualityOnly ? 'Quality Day' : (d.isInt ? 'Assinaturas' : 'Registros')}</div>
+                                                                <div class="text-[11px] font-extrabold tabular-nums mt-0.5 ${isQualityOnly ? (d.anexosQD.length > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400') : (d.isInt ? (d.anexos.length > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400') : 'text-indigo-600 dark:text-indigo-400')}">
+                                                                    ${isQualityOnly
+                                                                        ? (d.anexosQD.length > 0 ? `${d.anexosQD.length} foto${d.anexosQD.length === 1 ? '' : 's'}` : 'Pendente')
+                                                                        : (d.isInt ? (d.anexos.length > 0 ? `${d.anexos.length} anexo${d.anexos.length === 1 ? '' : 's'}` : 'Pendente') : `${d.diarios.length} diário${d.diarios.length === 1 ? '' : 's'}`)}
                                                                 </div>
                                                             </div>
                                                         </div>
                                                     </div>
 
                                                     <!-- Linha 4: Ações Limpas e Uniformes (altura fixa h-9 + menu "...") -->
+                                                    ${isQualityOnly ? `
+                                                        <div class="flex items-center gap-1.5 pt-3 border-t border-slate-100 dark:border-slate-700">
+                                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.gerarListaQualityDayPDF(this.dataset.tid)" class="flex-1 h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white font-extrabold text-xs transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Baixar Lista de Presença Quality Day com nomes e matrículas preenchidos">
+                                                                <i class="fa-solid fa-file-pdf"></i> Quality Day
+                                                            </button>
+                                                            <label class="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Anexar foto da folha Quality Day preenchida e assinada">
+                                                                <i class="fa-solid fa-camera"></i> + Foto
+                                                                <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.anexarFotoQualityDay(event, '${tidEsc}')" class="hidden">
+                                                            </label>
+                                                            ${d.anexosQD.length > 0 ? `
+                                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.visualizarAnexosQualityDay(this.dataset.tid)" class="h-9 px-3 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs border border-slate-200 dark:border-slate-600 transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Visualizar folha(s) Quality Day anexada(s)">
+                                                                    <i class="fa-solid fa-eye text-emerald-600"></i> (${d.anexosQD.length})
+                                                                </button>
+                                                            ` : ''}
+                                                        </div>
+                                                    ` : `
                                                     <div class="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-700">
                                                         <div class="flex items-center gap-1.5 flex-1 min-w-0">
                                                             ${d.isInt ? `
@@ -30349,10 +30886,26 @@ storage: {
                                                             <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.toggleTurmaCardMenu(this.dataset.tid, event)" class="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-600 flex items-center justify-center cursor-pointer transition" title="Mais ações">
                                                                 <i class="fa-solid fa-ellipsis text-xs"></i>
                                                             </button>
-                                                            <div data-tid="${tidEsc}" class="db-turma-card-menu hidden absolute bottom-full right-0 mb-1.5 w-44 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-40">
+                                                            <div data-tid="${tidEsc}" class="db-turma-card-menu hidden absolute bottom-full right-0 mb-1.5 w-48 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-40">
                                                                 <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
                                                                     <i class="fa-solid fa-folder-open text-slate-400 w-4 text-center"></i> Abrir Turma
                                                                 </button>
+                                                                ${!d.isInt ? `
+                                                                    <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.gerarListaQualityDayPDF(this.dataset.tid)" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                        <i class="fa-solid fa-file-pdf text-slate-400 w-4 text-center"></i> Quality Day (PDF)
+                                                                    </button>
+                                                                    ${d.podeEditar ? `
+                                                                        <label class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                            <i class="fa-solid fa-camera text-emerald-600 w-4 text-center"></i> Anexar Foto Quality Day
+                                                                            <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.anexarFotoQualityDay(event, '${tidEsc}')" class="hidden">
+                                                                        </label>
+                                                                    ` : ''}
+                                                                    ${d.anexosQD.length > 0 ? `
+                                                                        <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.visualizarAnexosQualityDay(this.dataset.tid)" class="w-full text-left px-3.5 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                            <i class="fa-solid fa-image text-emerald-600 w-4 text-center"></i> Fotos Quality Day (${d.anexosQD.length})
+                                                                        </button>
+                                                                    ` : ''}
+                                                                ` : ''}
                                                                 <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
                                                                     <i class="fa-solid fa-bolt text-slate-400 w-4 text-center"></i> Resumo Rápido
                                                                 </button>
@@ -30375,6 +30928,7 @@ storage: {
                                                             </div>
                                                         </div>
                                                     </div>
+                                                    `}
                                                 </div>
                                             `;
                                         }).join('')}
@@ -31442,6 +31996,78 @@ storage: {
                                             ${app.diarioBordo.renderDiariosListHtmlDaTurma(resumo)}
                                         </div>
                                     </div>
+
+                                    <!-- Folhas Quality Day Preenchidas & Assinadas -->
+                                    ${(() => {
+                                        const qdAnexos = app.diarioBordo.getAnexosQualityDay(t);
+                                        const podeAnexarQD = app.diarioBordo.canAttachQualityDay(t);
+                                        const podeRemoverQD = app.diarioBordo.canRemoveQualityDayItem(t);
+                                        return `
+                                            <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-slate-200 dark:border-slate-700 space-y-4">
+                                                <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-700">
+                                                    <div>
+                                                        <h3 class="text-base font-black text-slate-800 dark:text-white flex items-center gap-2">
+                                                            <i class="fa-solid fa-camera text-emerald-600"></i> Quality Day — Folhas Assinadas (${qdAnexos.length})
+                                                        </h3>
+                                                        <p class="text-xs text-slate-500 dark:text-slate-400">
+                                                            Baixe a folha do Quality Day para assinatura em sala e anexe aqui a foto ou PDF preenchido.
+                                                        </p>
+                                                    </div>
+                                                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                                        <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.gerarListaQualityDayPDF(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer">
+                                                            <i class="fa-solid fa-file-pdf"></i> Quality Day (PDF)
+                                                        </button>
+                                                        ${podeAnexarQD ? `
+                                                            <label class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer">
+                                                                <i class="fa-solid fa-camera"></i> + Anexar Foto Assinada
+                                                                <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.anexarFotoQualityDay(event, '${tidEsc}')" class="hidden">
+                                                            </label>
+                                                        ` : ''}
+                                                    </div>
+                                                </div>
+                                                ${qdAnexos.length > 0 ? `
+                                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                                        ${qdAnexos.map((anexo, idx) => {
+                                                            const safeNome = app.diarioBordo._escapeAnexoHtml(anexo.nome || `Folha Quality Day ${idx + 1}`);
+                                                            const iconCls = app.diarioBordo.getAnexoFileIcon(anexo);
+                                                            const tamLabel = app.diarioBordo.formatarTamanhoArquivo(anexo.tamanho);
+                                                            const upInfo = anexo.enviadoPorNome
+                                                                ? `${app.diarioBordo._escapeAnexoHtml(anexo.enviadoPorNome)}${anexo.enviadoEm ? ' • ' + new Date(anexo.enviadoEm).toLocaleDateString('pt-BR') : ''}`
+                                                                : '';
+                                                            return `
+                                                                <div class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 text-xs">
+                                                                    <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                                                                        <i class="fa-solid ${iconCls} text-base shrink-0"></i>
+                                                                        <div class="min-w-0">
+                                                                            <div class="font-bold text-slate-800 dark:text-white truncate" title="${safeNome}">${safeNome}</div>
+                                                                            <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${tamLabel}${upInfo ? ' • ' + upInfo : ''}</div>
+                                                                        </div>
+                                                                    </div>
+                                                                    <div class="flex items-center gap-1 shrink-0">
+                                                                        <button type="button" data-tid="${tidEsc}" data-idx="${idx}" onclick="app.diarioBordo.visualizarAnexosQualityDay(this.dataset.tid, Number(this.dataset.idx))" class="p-1.5 text-sky-600 hover:text-sky-800 dark:text-sky-400 cursor-pointer" title="Visualizar foto">
+                                                                            <i class="fa-solid fa-eye"></i>
+                                                                        </button>
+                                                                        <button type="button" data-tid="${tidEsc}" data-idx="${idx}" onclick="app.diarioBordo.baixarAnexoIntegracao(this.dataset.tid, Number(this.dataset.idx), 'quality_day')" class="p-1.5 text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 cursor-pointer" title="Baixar arquivo">
+                                                                            <i class="fa-solid fa-download"></i>
+                                                                        </button>
+                                                                        ${podeRemoverQD ? `
+                                                                            <button type="button" data-tid="${tidEsc}" data-idx="${idx}" onclick="app.diarioBordo.removerAnexoQualityDay(this.dataset.tid, Number(this.dataset.idx))" class="p-1.5 text-rose-500 hover:text-rose-700 cursor-pointer" title="Remover folha">
+                                                                                <i class="fa-solid fa-trash-can"></i>
+                                                                            </button>
+                                                                        ` : ''}
+                                                                    </div>
+                                                                </div>
+                                                            `;
+                                                        }).join('')}
+                                                    </div>
+                                                ` : `
+                                                    <div class="p-5 text-center rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
+                                                        Nenhuma foto de Quality Day preenchido foi anexada nesta turma ainda.
+                                                    </div>
+                                                `}
+                                            </div>
+                                        `;
+                                    })()}
                                 `}
                                 ${app.diarioBordo._renderHistoricoAcessosCardHtml(t)}
                             </div>
@@ -31630,107 +32256,129 @@ storage: {
 
                                                         <!-- Métricas Resumo do Bloco -->
                                                         ${isRecCard ? `
-                                                            <div class="grid grid-cols-3 gap-2 text-center mb-4">
-                                                                <div class="p-2 rounded-xl bg-violet-50 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-800/40">
-                                                                    <div class="text-[10px] font-bold text-violet-600 dark:text-violet-400 uppercase">Presentes</div>
-                                                                    <div class="text-xs font-black text-violet-800 dark:text-violet-200 tabular-nums">${partRecCount}</div>
+                                                            <div class="grid grid-cols-3 gap-2 text-center mb-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-700/70 tabular-nums">
+                                                                <div>
+                                                                    <div class="text-[10px] font-bold text-slate-400 uppercase">Presentes</div>
+                                                                    <div class="text-sm font-black text-slate-800 dark:text-white mt-0.5">${partRecCount}</div>
                                                                 </div>
-                                                                <div class="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100/50 dark:border-emerald-800/30">
-                                                                    <div class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase">Fotos</div>
-                                                                    <div class="text-xs font-black text-emerald-700 dark:text-emerald-300 tabular-nums">${fotosRecCount}</div>
+                                                                <div>
+                                                                    <div class="text-[10px] font-bold text-slate-400 uppercase">Fotos</div>
+                                                                    <div class="text-sm font-black text-slate-800 dark:text-white mt-0.5">${fotosRecCount}</div>
                                                                 </div>
-                                                                <div class="p-2 rounded-xl bg-slate-100/80 dark:bg-slate-700/30">
+                                                                <div>
                                                                     <div class="text-[10px] font-bold text-slate-400 uppercase">Anexos</div>
-                                                                    <div class="text-xs font-black text-slate-700 dark:text-slate-200 tabular-nums">${qtdAnexosItem}</div>
+                                                                    <div class="text-sm font-black text-slate-800 dark:text-white mt-0.5">${qtdAnexosItem}</div>
                                                                 </div>
                                                             </div>
                                                         ` : `
-                                                            <div class="grid grid-cols-4 gap-2 text-center mb-4">
-                                                                <div class="p-2 rounded-xl bg-slate-100/80 dark:bg-slate-700/30">
+                                                            <div class="grid grid-cols-4 gap-2 text-center mb-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-700/70 tabular-nums">
+                                                                <div>
                                                                     <div class="text-[10px] font-bold text-slate-400 uppercase">Prev.</div>
-                                                                    <div class="text-xs font-black text-slate-700 dark:text-slate-200">${P}</div>
+                                                                    <div class="text-sm font-black text-slate-800 dark:text-slate-100 mt-0.5">${P}</div>
                                                                 </div>
-                                                                <div class="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100/50 dark:border-emerald-800/30">
-                                                                    <div class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase">Pres.</div>
-                                                                    <div class="text-xs font-black text-emerald-700 dark:text-emerald-300">${PR} <span class="text-[9px] font-medium">(${pctPR}%)</span></div>
+                                                                <div>
+                                                                    <div class="text-[10px] font-bold text-slate-400 uppercase">Pres.</div>
+                                                                    <div class="text-sm font-black text-slate-800 dark:text-slate-100 mt-0.5">${PR}</div>
+                                                                    <div class="text-[10px] font-bold ${parseFloat(pctPR) < 80 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}">${pctPR}%</div>
                                                                 </div>
-                                                                <div class="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100/50 dark:border-amber-800/30">
-                                                                    <div class="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase">ABS</div>
-                                                                    <div class="text-xs font-black text-amber-700 dark:text-amber-300">${A} <span class="text-[9px] font-medium">(${pctA}%)</span></div>
+                                                                <div>
+                                                                    <div class="text-[10px] font-bold text-slate-400 uppercase">ABS</div>
+                                                                    <div class="text-sm font-black text-slate-800 dark:text-slate-100 mt-0.5">${A}</div>
+                                                                    <div class="text-[10px] font-bold ${A > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}">${pctA}%</div>
                                                                 </div>
-                                                                <div class="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-100/50 dark:border-rose-800/30">
-                                                                    <div class="text-[10px] font-bold text-rose-600 dark:text-rose-400 uppercase">T.O</div>
-                                                                    <div class="text-xs font-black text-rose-700 dark:text-rose-300">${D} <span class="text-[9px] font-medium">(${pctD}%)</span></div>
+                                                                <div>
+                                                                    <div class="text-[10px] font-bold text-slate-400 uppercase">T.O</div>
+                                                                    <div class="text-sm font-black text-slate-800 dark:text-slate-100 mt-0.5">${D}</div>
+                                                                    <div class="text-[10px] font-bold ${D > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}">${pctD}%</div>
                                                                 </div>
-                                                            </div>
-
-                                                            <!-- Barra Visual de Proporção -->
-                                                            <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-700 flex overflow-hidden mb-4">
-                                                                <div style="width: ${pctPR}%" class="h-full bg-emerald-500" title="Presentes: ${pctPR}%"></div>
-                                                                <div style="width: ${pctA}%" class="h-full bg-amber-500" title="ABS: ${pctA}%"></div>
-                                                                <div style="width: ${pctD}%" class="h-full bg-rose-500" title="T.O: ${pctD}%"></div>
                                                             </div>
                                                         `}
 
                                                         ${AQ > 0 ? `
-                                                            <div class="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold mb-3 flex items-center gap-1.5">
-                                                                <i class="fa-solid fa-people-arrows text-xs"></i> ${AQ} remanejamento${AQ > 1 ? 's' : ''} de quadro
+                                                            <div class="text-[11px] text-slate-500 dark:text-slate-400 font-semibold mb-3 flex items-center gap-1.5">
+                                                                <i class="fa-solid fa-people-arrows text-xs text-slate-400"></i> ${AQ} remanejamento${AQ > 1 ? 's' : ''} de quadro
                                                             </div>
                                                         ` : ''}
 
                                                         ${item.relatoGeral ? `
-                                                            <p class="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 italic mb-4">
+                                                            <p class="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 italic mb-3">
                                                                 "${app.diarioBordo._escapeDbHtml(app.diarioBordo._stripHtmlToText(item.relatoGeral))}"
                                                             </p>
                                                         ` : ''}
                                                     </div>
 
-                                                    <!-- Ações do Card -->
-                                                    <div class="pt-4 border-t border-slate-100 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-2">
-                                                        <div class="flex flex-wrap items-center gap-2">
-                                                            ${app.diarioBordo.canEditDiario(item) ? `
-                                                                <button type="button" onclick="app.diarioBordo.continuarTurma('${item.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs hover:shadow transition flex items-center gap-1.5 cursor-pointer active:scale-95" title="Iniciar diário de hoje para esta turma com previstos ajustados">
-                                                                    <i class="fa-solid fa-calendar-plus"></i> + Diário de Hoje
-                                                                </button>
-                                                                <button type="button" onclick="app.diarioBordo.editarDiario('${item.id}')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
-                                                                    <i class="fa-solid fa-pen-to-square text-xs text-emerald-600"></i> Visualizar / Editar
-                                                                </button>
-                                                            ` : ''}
-                                                            ${(() => {
-                                                                const tVinc = turmaVinc;
-                                                                if (!tVinc) return '';
-                                                                const tidEscVinc = app.diarioBordo._escapeDbHtml(tVinc.id);
-                                                                const podeFinVinc = tVinc.status !== 'Entregue' && tVinc.status !== 'Integrados' && app.diarioBordo.canEditTurma(tVinc);
-                                                                const isIntVinc = tVinc.tipoTurma === 'integracao';
-                                                                return `
-                                                                    <button type="button" data-tid="${tidEscVinc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer" title="Entrar na turma para ver todos os diários e resumo">
-                                                                        <i class="fa-solid fa-folder-open text-xs"></i> Turma
-                                                                    </button>
-                                                                    ${podeFinVinc ? `
-                                                                        <button type="button" data-tid="${tidEscVinc}" onclick="${isIntVinc ? 'app.diarioBordo.finalizarComoIntegrados(this.dataset.tid)' : 'app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)'}" class="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-xs transition flex items-center gap-1.5 cursor-pointer" title="Finalizar e Entregar Turma">
-                                                                            <i class="fa-solid fa-flag-checkered text-xs"></i> Finalizar Turma
+                                                    <!-- Ações do Card (Linha única h-9 + menu "...") -->
+                                                    ${(() => {
+                                                        const dIdSafe = esc(item.id);
+                                                        const menuKey = esc('diario_' + item.id);
+                                                        const podeEditarDiario = app.diarioBordo.canEditDiario(item);
+                                                        const tVinc = turmaVinc;
+                                                        const tidEscVinc = tVinc ? esc(tVinc.id) : '';
+                                                        const podeFinVinc = Boolean(tVinc && tVinc.status !== 'Entregue' && tVinc.status !== 'Integrados' && app.diarioBordo.canEditTurma(tVinc));
+                                                        const isIntVinc = Boolean(tVinc && tVinc.tipoTurma === 'integracao');
+
+                                                        return `
+                                                            <div class="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-2">
+                                                                <div class="flex items-center gap-1.5 flex-1 min-w-0">
+                                                                    ${podeEditarDiario ? `
+                                                                        <button type="button" onclick="app.diarioBordo.continuarTurma('${dIdSafe}')" class="flex-1 h-9 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Iniciar diário de hoje para esta turma com previstos ajustados">
+                                                                            <i class="fa-solid fa-plus"></i> Hoje
                                                                         </button>
-                                                                    ` : ''}
-                                                                `;
-                                                            })()}
-                                                            <button type="button" onclick="app.diarioBordo.gerarPDF('${item.id}')" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer" title="Gerar Relatório PDF Oficial">
-                                                                <i class="fa-solid fa-file-pdf text-xs text-rose-500"></i> PDF
-                                                            </button>
-                                                            <button type="button" onclick="app.diarioBordo.copiarEmailPronto('${item.id}')" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer" title="Copiar E-mail Pronto para Gestores">
-                                                                <i class="fa-solid fa-envelope-open-text text-xs"></i> Copiar E-mail Pronto
-                                                            </button>
-                                                            ${qtdAnexosItem > 0 ? `
-                                                                <button type="button" onclick="app.diarioBordo.visualizarAnexoLista('${item.id}')" class="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/40 dark:hover:bg-violet-900/60 text-violet-700 dark:text-violet-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer" title="Ver Lista de Presença Anexada (${qtdAnexosItem})">
-                                                                    <i class="fa-solid fa-paperclip text-xs"></i> Lista (${qtdAnexosItem})
-                                                                </button>
-                                                            ` : ''}
-                                                        </div>
-                                                        ${app.diarioBordo.canEditDiario(item) ? `
-                                                            <button type="button" onclick="app.diarioBordo.excluirDiario('${item.id}')" class="w-8 h-8 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition flex items-center justify-center cursor-pointer" title="Excluir Diário">
-                                                                <i class="fa-solid fa-trash-can text-xs"></i>
-                                                            </button>
-                                                        ` : ''}
-                                                    </div>
+                                                                        <button type="button" onclick="app.diarioBordo.editarDiario('${dIdSafe}')" class="h-9 px-3 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Visualizar ou editar este diário">
+                                                                            <i class="fa-solid fa-pen-to-square text-slate-400"></i> Editar
+                                                                        </button>
+                                                                    ` : `
+                                                                        <button type="button" onclick="app.diarioBordo.gerarPDF('${dIdSafe}')" class="flex-1 h-9 px-3 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Gerar Relatório PDF Oficial">
+                                                                            <i class="fa-solid fa-file-pdf text-slate-500"></i> PDF
+                                                                        </button>
+                                                                    `}
+                                                                    ${podeFinVinc ? `
+                                                                        <button type="button" data-tid="${tidEscVinc}" onclick="${isIntVinc ? 'app.diarioBordo.finalizarComoIntegrados(this.dataset.tid)' : 'app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)'}" class="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 text-white text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Finalizar e Entregar Turma">
+                                                                            <i class="fa-solid fa-flag-checkered"></i> Finalizar
+                                                                        </button>
+                                                                    ` : (podeEditarDiario ? `
+                                                                        <button type="button" onclick="app.diarioBordo.gerarPDF('${dIdSafe}')" class="h-9 px-3 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer" title="Gerar Relatório PDF Oficial">
+                                                                            <i class="fa-solid fa-file-pdf text-slate-500"></i> PDF
+                                                                        </button>
+                                                                    ` : (tVinc ? `
+                                                                        <button type="button" data-tid="${tidEscVinc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="flex-1 h-9 px-3 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
+                                                                            <i class="fa-solid fa-folder-open text-slate-400"></i> Turma
+                                                                        </button>
+                                                                    ` : ''))}
+                                                                </div>
+
+                                                                <div class="relative shrink-0 db-turma-card-menu-wrap">
+                                                                    <button type="button" data-tid="${menuKey}" onclick="app.diarioBordo.toggleTurmaCardMenu(this.dataset.tid, event)" class="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-600 flex items-center justify-center cursor-pointer transition" title="Mais ações">
+                                                                        <i class="fa-solid fa-ellipsis text-xs"></i>
+                                                                    </button>
+                                                                    <div data-tid="${menuKey}" class="db-turma-card-menu hidden absolute bottom-full right-0 mb-1.5 w-48 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-40">
+                                                                        ${tVinc ? `
+                                                                            <button type="button" data-tid="${tidEscVinc}" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                                <i class="fa-solid fa-folder-open text-slate-400 w-4 text-center"></i> Abrir Turma
+                                                                            </button>
+                                                                        ` : ''}
+                                                                        <button type="button" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.gerarPDF('${dIdSafe}')" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                            <i class="fa-solid fa-file-pdf text-slate-400 w-4 text-center"></i> Baixar PDF
+                                                                        </button>
+                                                                        <button type="button" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.copiarEmailPronto('${dIdSafe}')" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                            <i class="fa-solid fa-envelope-open-text text-slate-400 w-4 text-center"></i> Copiar E-mail Pronto
+                                                                        </button>
+                                                                        ${qtdAnexosItem > 0 ? `
+                                                                            <button type="button" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.visualizarAnexoLista('${dIdSafe}')" class="w-full text-left px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center gap-2.5 cursor-pointer">
+                                                                                <i class="fa-solid fa-paperclip text-slate-400 w-4 text-center"></i> Lista Anexada (${qtdAnexosItem})
+                                                                            </button>
+                                                                        ` : ''}
+                                                                        ${podeEditarDiario ? `
+                                                                            <div class="my-1 border-t border-slate-100 dark:border-slate-700"></div>
+                                                                            <button type="button" onclick="app.diarioBordo.toggleTurmaCardMenu(''); app.diarioBordo.excluirDiario('${dIdSafe}')" class="w-full text-left px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 cursor-pointer">
+                                                                                <i class="fa-solid fa-trash-can w-4 text-center"></i> Excluir Diário
+                                                                            </button>
+                                                                        ` : ''}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        `;
+                                                    })()}
                                                 </div>
                                             `;
                                         }).join('')}
