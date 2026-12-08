@@ -734,7 +734,7 @@ storage: {
                     if (window.__TEST_MODE__ || this._syncingCloudNow || this._userSaveInFlight) return Promise.resolve();
                     this._syncingCloudNow = true;
                     const syncStartedTs = Date.now();
-                    const syncKeys = ['config', 'users', 'operacoes', 'notifications', 'diario_bordo', 'turmas_treinamento', 'harmonyDeploy', 'harmonyChecklist', 'apresentacoes'];
+                    const syncKeys = ['config', 'users', 'operacoes', 'notifications', 'diario_bordo', 'turmas_treinamento', 'harmonyDeploy', 'harmonyChecklist', 'apresentacoes', 'ata_diaria'];
                     return Promise.all(
                         syncKeys.map(k =>
                             this._fetchFirebaseNodeFast('sistema_bonificacao/' + k, 400, 15000).then(res => ({
@@ -751,6 +751,7 @@ storage: {
                             if (r.ok) {
                                 if (r.key === 'users' && skipStaleUsers) return;
                                 if (r.key === 'turmas_treinamento' && ((this._turmaSaveInFlight > 0) || (Number(this._lastTurmaSaveCompletedTs || 0) >= syncStartedTs))) return;
+                                if (r.key === 'ata_diaria' && ((this._ataDiariaSaveInFlight > 0) || (Number(this._lastAtaDiariaSaveCompletedTs || 0) >= syncStartedTs))) return;
                                 out[r.key] = r.val;
                                 loaded.push(r.key);
                             }
@@ -1280,6 +1281,24 @@ storage: {
                     if (has('operacoes')) {
                         app.operacoesList = data.operacoes || {};
                     }
+                    if (has('ata_diaria')) {
+                        const rawAta = data.ata_diaria && typeof data.ata_diaria === 'object' ? data.ata_diaria : null;
+                        if (rawAta) {
+                            app.ataDiariaData = {
+                                extras: (rawAta.extras && typeof rawAta.extras === 'object') ? rawAta.extras : {},
+                                hiddenMembers: (rawAta.hiddenMembers && typeof rawAta.hiddenMembers === 'object') ? rawAta.hiddenMembers : {},
+                                registros: (rawAta.registros && typeof rawAta.registros === 'object') ? rawAta.registros : {}
+                            };
+                            try { localStorage.setItem('soft_ata_diaria_backup', JSON.stringify(app.ataDiariaData)); } catch (e) {}
+                        } else if (!app.ataDiariaData) {
+                            try {
+                                const localAta = localStorage.getItem('soft_ata_diaria_backup');
+                                app.ataDiariaData = localAta ? JSON.parse(localAta) : { extras: {}, hiddenMembers: {}, registros: {} };
+                            } catch (e) {
+                                app.ataDiariaData = { extras: {}, hiddenMembers: {}, registros: {} };
+                            }
+                        }
+                    }
                 },
 
                 _refreshCurrentTabSilentlyAfterBgSync(loadedKeys) {
@@ -1351,6 +1370,7 @@ storage: {
                         'chamados_glpi': ['chamados_glpi'],
                         'mint_zen_teste': ['apresentacoes', 'actions', 'diarioBordo', 'monitorias'],
                         'visao_gerencial_dev': ['users', 'config', 'monitorias', 'visaoGeralData', 'actions', 'atas', 'apresentacoes', 'events', 'estoque', 'impressoes', 'turmas_treinamento', 'diario_bordo', 'chamados_glpi', 'laudos_atendimento', 'anatel', 'biBancoHoras', 'csatNpsProvas', 'fcrProvas'],
+                        'ata_diaria_dev': ['users', 'ata_diaria'],
                         'treinamentos': ['softlingo', 'softlingo_temas', 'csatNpsProvas', 'fcrProvas'],
                         'pesquisa_treinamento': ['turmas_treinamento', 'csatNpsProvas'],
                         'produtividade_gtd': ['users']
@@ -1415,6 +1435,8 @@ storage: {
                         if (localH) app.harmonyDeployList = JSON.parse(localH) || {};
                         const localHc = localStorage.getItem('soft_harmony_checklist_backup');
                         if (localHc) app.harmonyChecklistList = JSON.parse(localHc) || {};
+                        const localAta = localStorage.getItem('soft_ata_diaria_backup');
+                        if (localAta) app.ataDiariaData = JSON.parse(localAta) || { extras: {}, hiddenMembers: {}, registros: {} };
                     } catch (e) {}
 
                     if (typeof localforage !== 'undefined') {
@@ -1461,7 +1483,7 @@ storage: {
                     }
 
                     const phase1Keys = ['config', 'users', 'operacoes', 'notifications'];
-                    const wave2AKeys = ['visaoGeralData', 'harmonyDeploy', 'harmonyChecklist', 'atas', 'diario_bordo', 'turmas_treinamento', 'estoque', 'estoqueLogs', 'impressoesStats', 'csatNpsProvas', 'fcrProvas', 'reportes', 'softlingo', 'softlingo_temas', 'anatel', 'biBancoHoras'];
+                    const wave2AKeys = ['visaoGeralData', 'harmonyDeploy', 'harmonyChecklist', 'atas', 'diario_bordo', 'turmas_treinamento', 'ata_diaria', 'estoque', 'estoqueLogs', 'impressoesStats', 'csatNpsProvas', 'fcrProvas', 'reportes', 'softlingo', 'softlingo_temas', 'anatel', 'biBancoHoras'];
                     const wave2BKeys = ['events', 'impressoes', 'monitorias', 'apresentacoes'];
 
                     const fetchBatch = async (keysList, restDelayMs = 600, timeoutMs = 20000) => {
@@ -2655,6 +2677,43 @@ storage: {
                     }
                     return this._writeFirebaseNodeFast('sistema_bonificacao/monitorias', app.allMonitorias || {}, 'PUT');
                 },
+                saveAtaDiariaEntry(dateIso, memberKey, entryObj) {
+                    this.invalidateCoreCache();
+                    if (!app.ataDiariaData || typeof app.ataDiariaData !== 'object') {
+                        app.ataDiariaData = { extras: {}, hiddenMembers: {}, registros: {} };
+                    }
+                    if (!app.ataDiariaData.registros) app.ataDiariaData.registros = {};
+                    if (!app.ataDiariaData.registros[dateIso]) app.ataDiariaData.registros[dateIso] = {};
+                    app.ataDiariaData.registros[dateIso][memberKey] = entryObj;
+                    try { localStorage.setItem('soft_ata_diaria_backup', JSON.stringify(app.ataDiariaData)); } catch (e) {}
+                    const cleanKey = this.sanitizeFirebaseKey(memberKey);
+                    const cleanDate = this.sanitizeFirebaseKey(dateIso);
+                    if (!cleanKey || !cleanDate) return Promise.resolve();
+                    this._ataDiariaSaveInFlight = (this._ataDiariaSaveInFlight || 0) + 1;
+                    const sanitized = this.sanitizeFirebaseObject(entryObj);
+                    return this._writeFirebaseNodeFast(`sistema_bonificacao/ata_diaria/registros/${cleanDate}/${cleanKey}`, sanitized, 'PUT')
+                        .finally(() => {
+                            this._ataDiariaSaveInFlight = Math.max(0, (this._ataDiariaSaveInFlight || 1) - 1);
+                            this._lastAtaDiariaSaveCompletedTs = Date.now();
+                        });
+                },
+                saveAtaDiariaMeta(metaKind, subKey, payload) {
+                    this.invalidateCoreCache();
+                    if (!app.ataDiariaData || typeof app.ataDiariaData !== 'object') {
+                        app.ataDiariaData = { extras: {}, hiddenMembers: {}, registros: {} };
+                    }
+                    try { localStorage.setItem('soft_ata_diaria_backup', JSON.stringify(app.ataDiariaData)); } catch (e) {}
+                    const cleanSub = this.sanitizeFirebaseKey(subKey);
+                    if (!cleanSub || !['extras', 'hiddenMembers'].includes(metaKind)) return Promise.resolve();
+                    this._ataDiariaSaveInFlight = (this._ataDiariaSaveInFlight || 0) + 1;
+                    const method = payload === undefined || payload === null ? 'DELETE' : 'PUT';
+                    const sanitized = method === 'DELETE' ? undefined : this.sanitizeFirebaseObject(payload);
+                    return this._writeFirebaseNodeFast(`sistema_bonificacao/ata_diaria/${metaKind}/${cleanSub}`, sanitized, method)
+                        .finally(() => {
+                            this._ataDiariaSaveInFlight = Math.max(0, (this._ataDiariaSaveInFlight || 1) - 1);
+                            this._lastAtaDiariaSaveCompletedTs = Date.now();
+                        });
+                },
                 _normalizeAnatelStore(rawAllAnatel) {
                     const src = (rawAllAnatel && typeof rawAllAnatel === 'object') ? { ...rawAllAnatel } : {};
                     const toArray = (v) => Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.values(v) : []);
@@ -2941,7 +3000,7 @@ storage: {
                 if (tabId === 'teste_duolingo') {
                     return tipo === 'Dev';
                 }
-                if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste' || tabId === 'visao_gerencial_dev') {
+                if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste' || tabId === 'visao_gerencial_dev' || tabId === 'ata_diaria_dev') {
                     return this.isAdmin || tipo === 'Dev';
                 }
                 if (tabId === 'pdca_teste' || tabId === 'demandas_gestores' || tabId === 'chamados_glpi' || tabId === 'gestao_laudos') {
@@ -2971,6 +3030,7 @@ storage: {
             biBancoHorasData: null,
             csatNpsProvas: {},
             monitoriasData: { ranking: [] },
+            ataDiariaData: { extras: {}, hiddenMembers: {}, registros: {} },
             utils: {
                 _sha256Sync(ascii) {
                     function rightRotate(value, amount) { return (value >>> amount) | (value << (32 - amount)); }
@@ -20795,7 +20855,7 @@ storage: {
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
                     { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'visao_gerencial_dev', label:'Painel 360° (Dev)'}, {id:'dashboard_adm', label:'Bônus & Metas'}, {id:'analitico_visao_geral', label:'Setorial (RH)'}, {id:'hierarquia', label:'Equipe & Hierarquia'}, {id:'span_operacoes', label:'Cobertura (Span)'}, {id:'implantacao_ia', label:'Harmony IA'}, {id:'meu_painel', label:'Meu Painel'}] },
                     { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
-                    { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'gestao_laudos', label:'Gestão de Laudos'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
+                    { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'gestao_laudos', label:'Gestão de Laudos'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'ata_diaria_dev', label:'Ata Diária (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Guias', icon: 'fa-book-open', items: [{id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Calc. Produtividade'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
                 ],
 
@@ -20850,14 +20910,15 @@ storage: {
                             if (!base.includes('treinamentos')) base.push('treinamentos');
                         }
                         if (g !== 'Dev') {
-                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
+                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev');
                         } else {
                             if (!base.includes('visao_gerencial_dev')) base.push('visao_gerencial_dev');
                             if (!base.includes('bi_banco_horas')) base.push('bi_banco_horas');
                             if (!base.includes('mint_zen_teste')) base.push('mint_zen_teste');
+                            if (!base.includes('ata_diaria_dev')) base.push('ata_diaria_dev');
                         }
                         if (g === 'R&S') {
-                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'gestao_laudos' && id !== 'laudos_atendimento');
+                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'gestao_laudos' && id !== 'laudos_atendimento');
                             if (!base.includes('faltas_integracao')) base.push('faltas_integracao');
                         } else if (!['Gestor', 'Gerente', 'Dev'].includes(g)) {
                             base = base.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'gestao_laudos');
@@ -20947,11 +21008,12 @@ storage: {
                     }
 
                     if (['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo)) {
-                        const adminOnlyIds = ['visao_gerencial_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['visao_gerencial_dev', 'ata_diaria_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         if (tipo !== 'Dev') {
-                            savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
+                            savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev');
                         } else {
                             if (!savedTabs.includes('visao_gerencial_dev')) savedTabs.push('visao_gerencial_dev');
+                            if (!savedTabs.includes('ata_diaria_dev')) savedTabs.push('ata_diaria_dev');
                             if (!savedTabs.includes('bi_banco_horas')) savedTabs.push('bi_banco_horas');
                             if (!savedTabs.includes('mint_zen_teste')) savedTabs.push('mint_zen_teste');
                         }
@@ -20972,19 +21034,19 @@ storage: {
                         if (!hasAnyAdminSaved || savedTabs.length <= 2) {
                             const merged = [...new Set([...savedTabs, ...presetTabs])].filter(id => id !== 'demandas_gestores');
                             if (tipo === 'Dev') return merged;
-                            if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
-                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
+                            if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev');
+                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev');
                         }
                         if (['Gestor', 'Gerente', 'Dev', 'Jovem Aprendiz'].includes(tipo) && !savedTabs.includes('hierarquia')) savedTabs.push('hierarquia');
                         return [...new Set(savedTabs)];
                     }
                     if (tipo === 'R&S') {
-                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'laudos_atendimento' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
+                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'laudos_atendimento' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev');
                         if (!savedTabs.includes('faltas_integracao')) savedTabs.push('faltas_integracao');
                         return [...new Set(savedTabs)];
                     }
-                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'faltas_integracao');
-                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'faltas_integracao'))];
+                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev' && id !== 'faltas_integracao');
+                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev' && id !== 'faltas_integracao'))];
                 },
 
                 alterarGrupoAcessoRapido(matricula, novoGrupo) {
@@ -24375,7 +24437,7 @@ storage: {
                         const userAbas = this.getEffectiveUserTabs(app.currentUser);
                         const tipo = app.currentUser.tipoAcesso || 'Qualidade';
                         const isPerfilGestao = ['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo);
-                        const adminOnlyIds = ['visao_gerencial_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['visao_gerencial_dev', 'ata_diaria_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         const hasAdminTabs = isPerfilGestao || userAbas.some(id => adminOnlyIds.includes(id));
 
                         if (hasAdminTabs) {
@@ -24711,6 +24773,13 @@ storage: {
                                     viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">Esta Visão Gerencial Executiva 360° está em homologação exclusiva para o perfil Desenvolvedor.</p></div>';
                                 } else if (app.visaoGerencialExec) {
                                     app.visaoGerencialExec.renderView(viewDiv);
+                                }
+                            }
+                            else if(tabId === 'ata_diaria_dev') {
+                                if (!app.hasAdminAccess('ata_diaria_dev')) {
+                                    viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">A Ata Diária está em homologação exclusiva para o perfil Desenvolvedor antes da liberação geral.</p></div>';
+                                } else if (app.ataDiariaDev) {
+                                    app.ataDiariaDev.renderView(viewDiv);
                                 }
                             }
                             else if(tabId === 'gestao_reportes') { this.abrirModalGestaoReportesDev(); return; }
@@ -82801,6 +82870,7 @@ app.mintZenTeste = {
             'pdca_teste': 'refresh-cw',
             'chamados_glpi': 'ticket',
             'mint_zen_teste': 'sparkles',
+            'ata_diaria_dev': 'clipboard-list',
             'caca_palavras': 'grid-3x3',
             'palavras_cruzadas': 'puzzle',
             'calculadora': 'calculator',
@@ -90499,5 +90569,1361 @@ app.visaoGerencialExec = {
                         : `${this._renderBlocoTopoKpisERiscos(snap)}${this._renderGridConsolidado(snap, monthLabel)}${this._renderFaixaGovernanca(snap)}`)}
             </div>
         `;
+    }
+};
+
+
+app.ataDiariaDev = {
+    _ui: {
+        dateIso: '',
+        subView: 'diaria',
+        roleFilter: 'TODOS',
+        search: '',
+        previewMode: 'gestao',
+        targetContainerId: ''
+    },
+    _debounceTimers: {},
+    _lastSyncTs: 0,
+    _syncInFlight: false,
+
+    _todayIso() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    },
+
+    _esc(v) {
+        if (app.utils && typeof app.utils.escapeHtml === 'function') return app.utils.escapeHtml(v);
+        return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    },
+
+    _norm(v) {
+        return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+    },
+
+    _normMat(m) {
+        if (app.storage && typeof app.storage._normalizeMat === 'function') return app.storage._normalizeMat(m);
+        return String(m || '').trim().toUpperCase();
+    },
+
+    _ensureStore() {
+        if (!app.ataDiariaData || typeof app.ataDiariaData !== 'object') {
+            app.ataDiariaData = { extras: {}, hiddenMembers: {}, registros: {} };
+        }
+        if (!app.ataDiariaData.extras || typeof app.ataDiariaData.extras !== 'object') app.ataDiariaData.extras = {};
+        if (!app.ataDiariaData.hiddenMembers || typeof app.ataDiariaData.hiddenMembers !== 'object') app.ataDiariaData.hiddenMembers = {};
+        if (!app.ataDiariaData.registros || typeof app.ataDiariaData.registros !== 'object') app.ataDiariaData.registros = {};
+        return app.ataDiariaData;
+    },
+
+    _getDateIso() {
+        if (!this._ui.dateIso || !/^\d{4}-\d{2}-\d{2}$/.test(this._ui.dateIso)) {
+            this._ui.dateIso = this._todayIso();
+        }
+        return this._ui.dateIso;
+    },
+
+    _formatDateLongBr(dateIso) {
+        const parts = String(dateIso || '').split('-').map(n => parseInt(n, 10));
+        if (parts.length !== 3 || parts.some(isNaN)) return dateIso || '-';
+        const meses = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+        return `${String(parts[2]).padStart(2, '0')} de ${meses[parts[1] - 1] || ''} de ${parts[0]}`;
+    },
+
+    _formatDateShortBr(dateIso) {
+        const parts = String(dateIso || '').split('-');
+        return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : (dateIso || '-');
+    },
+
+    _shiftDate(dateIso, deltaDays) {
+        const parts = String(dateIso || '').split('-').map(n => parseInt(n, 10));
+        if (parts.length !== 3 || parts.some(isNaN)) return this._todayIso();
+        const d = new Date(parts[0], parts[1] - 1, parts[2]);
+        d.setDate(d.getDate() + deltaDays);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    },
+
+    _initials(nome) {
+        const words = String(nome || '').trim().split(/\s+/).filter(Boolean);
+        if (words.length === 0) return 'AT';
+        if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+        return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+    },
+
+    _isRealManager() {
+        if (app.isAdmin) return true;
+        const tipo = String(app.currentUser?.tipoAcesso || '').trim();
+        return ['Dev', 'Gestor', 'Gerente'].includes(tipo);
+    },
+
+    _isDevUser() {
+        return app.isAdmin || String(app.currentUser?.tipoAcesso || '').trim() === 'Dev';
+    },
+
+    _effectiveRoleMode() {
+        if (this._isDevUser() && this._ui.previewMode && this._ui.previewMode !== 'gestao') {
+            return this._ui.previewMode; // 'monitor' | 'treinador'
+        }
+        if (this._isRealManager()) return 'gestao';
+        const tipo = String(app.currentUser?.tipoAcesso || '').trim();
+        if (tipo === 'Treinamento') return 'treinador';
+        return 'monitor';
+    },
+
+    _getRosterMembers(dateIso, includeHidden = false) {
+        const store = this._ensureStore();
+        const hiddenMap = store.hiddenMembers || {};
+        const members = [];
+        const seenKeys = new Set();
+        const seenNames = new Set();
+
+        (app.users || []).forEach(u => {
+            if (!u || !u.nome) return;
+            const st = String(u.status || 'Ativo').trim().toLowerCase();
+            if (['desligado', 'inativo', 'afastado_definitivo'].includes(st)) return;
+            if (typeof app.isUserOperador === 'function' && app.isUserOperador(u)) return;
+            const isQual = typeof app.isUserQualidade === 'function' && app.isUserQualidade(u);
+            const tipoLower = String(u.tipoAcesso || '').trim().toLowerCase();
+            const isTrein = (typeof app.isUserTreinamento === 'function' && app.isUserTreinamento(u)) || tipoLower === 'treinamento';
+            if (!isQual && !isTrein) return;
+
+            const mNorm = this._normMat(u.matricula);
+            const nNorm = this._norm(u.nome);
+            const key = mNorm ? `u_${mNorm}` : `un_${nNorm.replace(/[^A-Z0-9]+/g, '_')}`;
+            if (seenKeys.has(key)) return;
+            seenKeys.add(key);
+            if (nNorm) seenNames.add(nNorm);
+
+            const isHidden = Boolean(hiddenMap[key]);
+            if (isHidden && !includeHidden) return;
+
+            members.push({
+                memberKey: key,
+                source: 'portal',
+                matricula: String(u.matricula || '').trim(),
+                nome: String(u.nome || '').trim(),
+                perfil: isTrein ? 'Treinamento' : 'Qualidade',
+                perfilLabel: isTrein ? 'Treinador' : 'Monitor',
+                operacao: (Array.isArray(u.operacoes) && u.operacoes[0]) || '',
+                foto: u.foto || '',
+                hidden: isHidden
+            });
+        });
+
+        Object.entries(store.extras || {}).forEach(([ek, ex]) => {
+            if (!ex || typeof ex !== 'object' || !ex.nome) return;
+            if (ex.ativoFrom && dateIso && String(ex.ativoFrom) > String(dateIso)) return;
+            const nNorm = this._norm(ex.nome);
+            const key = `e_${String(ex.id || ek).trim()}`;
+            if (seenKeys.has(key) || (nNorm && seenNames.has(nNorm))) return;
+            seenKeys.add(key);
+            const isHidden = Boolean(hiddenMap[key]);
+            if (isHidden && !includeHidden) return;
+
+            const pRaw = String(ex.perfil || 'Treinamento').trim();
+            const isTrein = pRaw.toLowerCase() === 'treinamento';
+            const isQual = pRaw.toLowerCase() === 'qualidade';
+            members.push({
+                memberKey: key,
+                source: 'extra',
+                extraKey: ek,
+                matricula: String(ex.matricula || '').trim(),
+                nome: String(ex.nome || '').trim(),
+                perfil: isTrein ? 'Treinamento' : (isQual ? 'Qualidade' : 'Apoio'),
+                perfilLabel: isTrein ? 'Treinador' : (isQual ? 'Monitor' : 'Equipe'),
+                operacao: String(ex.operacao || '').trim(),
+                foto: '',
+                hidden: isHidden,
+                ativoFrom: ex.ativoFrom || ''
+            });
+        });
+
+        return members.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }));
+    },
+
+    _getEntry(dateIso, member) {
+        const store = this._ensureStore();
+        const dayMap = store.registros[dateIso] || {};
+        const raw = dayMap[member.memberKey] || {};
+        return {
+            memberKey: member.memberKey,
+            nome: member.nome,
+            matricula: member.matricula || '',
+            perfil: member.perfil,
+            operacao: member.operacao || '',
+            status: String(raw.status || ''),
+            manha: String(raw.manha || ''),
+            tarde: String(raw.tarde || ''),
+            apoio: String(raw.apoio || ''),
+            observacoes: String(raw.observacoes || ''),
+            apoioAtendido: Boolean(raw.apoioAtendido),
+            retornoGestao: String(raw.retornoGestao || ''),
+            tratadoPor: String(raw.tratadoPor || ''),
+            tratadoEm: raw.tratadoEm || null,
+            updatedAt: raw.updatedAt || null,
+            updatedBy: String(raw.updatedBy || ''),
+            updatedByMat: String(raw.updatedByMat || '')
+        };
+    },
+
+    _isFilled(entry) {
+        if (!entry) return false;
+        return Boolean(
+            String(entry.status || '').trim() ||
+            String(entry.manha || '').trim() ||
+            String(entry.tarde || '').trim() ||
+            String(entry.apoio || '').trim() ||
+            String(entry.observacoes || '').trim()
+        );
+    },
+
+    _canEditMember(member, effectiveMode) {
+        if (effectiveMode === 'gestao') return true;
+        const curMat = this._normMat(app.currentUser?.matricula);
+        if (curMat && member.matricula && this._normMat(member.matricula) === curMat) return true;
+        if (this._isDevUser()) {
+            // Na simulação Dev, libera edição do perfil simulado para testar o preenchimento
+            if (effectiveMode === 'monitor' && member.perfil === 'Qualidade') return true;
+            if (effectiveMode === 'treinador' && member.perfil === 'Treinamento') return true;
+        }
+        return false;
+    },
+
+    _computeDayStats(dateIso, members) {
+        let activeCount = 0;
+        let supportCount = 0;
+        let supportOpenCount = 0;
+        let filledCount = 0;
+        let qualTotal = 0;
+        let qualFilled = 0;
+        let treinTotal = 0;
+        let treinFilled = 0;
+        let absentCount = 0;
+
+        members.forEach(m => {
+            const e = this._getEntry(dateIso, m);
+            const filled = this._isFilled(e);
+            if (filled) filledCount++;
+            if (e.status === 'Em atividade') activeCount++;
+            else if (['Ausente', 'Férias', 'Folga', 'Afastado'].includes(e.status)) absentCount++;
+            if (e.apoio === 'Sim') {
+                supportCount++;
+                if (!e.apoioAtendido) supportOpenCount++;
+            }
+            if (m.perfil === 'Qualidade') {
+                qualTotal++;
+                if (filled) qualFilled++;
+            } else if (m.perfil === 'Treinamento') {
+                treinTotal++;
+                if (filled) treinFilled++;
+            }
+        });
+
+        const total = members.length;
+        const pctFilled = total > 0 ? Math.round((filledCount / total) * 100) : 0;
+        return {
+            total,
+            activeCount,
+            supportCount,
+            supportOpenCount,
+            filledCount,
+            pendingCount: Math.max(0, total - filledCount),
+            absentCount,
+            pctFilled,
+            qualTotal,
+            qualFilled,
+            treinTotal,
+            treinFilled
+        };
+    },
+
+    _syncFromCloud(force = false) {
+        if (this._syncInFlight || !app.storage || typeof app.storage._fetchFirebaseNodeFast !== 'function') return;
+        const now = Date.now();
+        if (!force && this._lastSyncTs && (now - this._lastSyncTs) < 20000) return;
+        this._syncInFlight = true;
+        app.storage._fetchFirebaseNodeFast('sistema_bonificacao/ata_diaria', 450, 12000)
+            .then(res => {
+                if (res && res.ok && res.val && typeof res.val === 'object') {
+                    app.ataDiariaData = {
+                        extras: (res.val.extras && typeof res.val.extras === 'object') ? res.val.extras : {},
+                        hiddenMembers: (res.val.hiddenMembers && typeof res.val.hiddenMembers === 'object') ? res.val.hiddenMembers : {},
+                        registros: (res.val.registros && typeof res.val.registros === 'object') ? res.val.registros : {}
+                    };
+                    try { localStorage.setItem('soft_ata_diaria_backup', JSON.stringify(app.ataDiariaData)); } catch (e) {}
+                    this._lastSyncTs = Date.now();
+                    if (app.currentTab === 'ata_diaria_dev') {
+                        const activeEl = document.activeElement;
+                        if (!activeEl || !activeEl.closest('#ata-diaria-root')) {
+                            this.refreshView();
+                        }
+                    }
+                }
+            })
+            .catch(() => {})
+            .finally(() => { this._syncInFlight = false; });
+    },
+
+    refreshView() {
+        const target = (this._ui.targetContainerId && document.getElementById(this._ui.targetContainerId))
+            || document.getElementById('view-container-ata_diaria_dev');
+        if (target) this.renderView(target, { skipAutoSync: true });
+    },
+
+    setDate(newDateIso) {
+        if (!newDateIso || !/^\d{4}-\d{2}-\d{2}$/.test(newDateIso)) return;
+        this._ui.dateIso = newDateIso;
+        this.refreshView();
+    },
+
+    stepDate(delta) {
+        this.setDate(this._shiftDate(this._getDateIso(), delta));
+    },
+
+    goToday() {
+        this.setDate(this._todayIso());
+    },
+
+    setSubView(viewName, dateOverride = null) {
+        this._ui.subView = viewName || 'diaria';
+        if (dateOverride) this._ui.dateIso = dateOverride;
+        this.refreshView();
+    },
+
+    setFilter(patch = {}) {
+        Object.assign(this._ui, patch);
+        this.refreshView();
+    },
+
+    onSearchInput(val) {
+        this._ui.search = String(val || '');
+        const q = this._norm(this._ui.search);
+        const rows = document.querySelectorAll('#ata-diaria-tbody tr[data-member-search]');
+        let visible = 0;
+        rows.forEach(tr => {
+            const hay = tr.dataset.memberSearch || '';
+            const show = !q || hay.includes(q);
+            tr.classList.toggle('hidden', !show);
+            if (show) visible++;
+        });
+        const countEl = document.getElementById('ata-diaria-count');
+        if (countEl) countEl.textContent = `${visible} ${visible === 1 ? 'pessoa' : 'pessoas'}`;
+    },
+
+    _setSaveStatus(state) {
+        const el = document.getElementById('ata-diaria-save-status');
+        if (!el) return;
+        if (state === 'saving') {
+            el.className = 'text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5';
+            el.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Salvando alterações...';
+        } else if (state === 'error') {
+            el.className = 'text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1.5';
+            el.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Salvo localmente (sem nuvem)';
+        } else {
+            el.className = 'text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5';
+            el.innerHTML = '<i class="fa-solid fa-check text-emerald-600"></i> Todas as alterações salvas';
+        }
+    },
+
+    _updateKpisDom(dateIso) {
+        const members = this._getRosterMembers(dateIso, false);
+        const st = this._computeDayStats(dateIso, members);
+        const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+        setTxt('ata-kpi-total', st.total);
+        setTxt('ata-kpi-active', st.activeCount);
+        setTxt('ata-kpi-support', st.supportCount);
+        setTxt('ata-kpi-filled', st.filledCount);
+        setTxt('ata-kpi-denom', `/ ${st.total}`);
+        const badgeAll = document.getElementById('ata-filter-count-todos');
+        if (badgeAll) badgeAll.textContent = String(st.total);
+        const badgeQual = document.getElementById('ata-filter-count-qual');
+        if (badgeQual) badgeQual.textContent = String(st.qualTotal);
+        const badgeTrein = document.getElementById('ata-filter-count-trein');
+        if (badgeTrein) badgeTrein.textContent = String(st.treinTotal);
+        const badgeApoio = document.getElementById('ata-filter-count-apoio');
+        if (badgeApoio) badgeApoio.textContent = String(st.supportCount);
+        const badgePend = document.getElementById('ata-filter-count-pend');
+        if (badgePend) badgePend.textContent = String(st.pendingCount);
+    },
+
+    _persistEntry(dateIso, memberKey, entry, delayMs = 450) {
+        const tKey = `${dateIso}::${memberKey}`;
+        if (this._debounceTimers[tKey]) clearTimeout(this._debounceTimers[tKey]);
+        this._setSaveStatus('saving');
+
+        const doWrite = () => {
+            delete this._debounceTimers[tKey];
+            if (app.storage && typeof app.storage.saveAtaDiariaEntry === 'function') {
+                app.storage.saveAtaDiariaEntry(dateIso, memberKey, entry)
+                    .then(() => this._setSaveStatus('saved'))
+                    .catch(() => this._setSaveStatus('error'));
+            } else {
+                this._setSaveStatus('saved');
+            }
+        };
+
+        if (delayMs <= 0) doWrite();
+        else this._debounceTimers[tKey] = setTimeout(doWrite, delayMs);
+    },
+
+    onFieldEdit(dateIso, memberKey, field, value, immediate = false) {
+        const members = this._getRosterMembers(dateIso, true);
+        const member = members.find(m => m.memberKey === memberKey);
+        if (!member) return;
+        const effectiveMode = this._effectiveRoleMode();
+        if (!this._canEditMember(member, effectiveMode)) return;
+
+        const store = this._ensureStore();
+        if (!store.registros[dateIso]) store.registros[dateIso] = {};
+        const current = this._getEntry(dateIso, member);
+        current[field] = String(value ?? '');
+        current.updatedAt = Date.now();
+        current.updatedBy = String(app.currentUser?.nome || (app.isAdmin ? 'Administração' : 'Colaborador')).trim();
+        current.updatedByMat = String(app.currentUser?.matricula || (app.isAdmin ? 'ADMIN' : '')).trim();
+        store.registros[dateIso][memberKey] = current;
+
+        if (field === 'apoio') {
+            const selEl = document.querySelector(`select[data-ata-apoio="${memberKey}"]`);
+            if (selEl) {
+                selEl.classList.toggle('border-amber-400', current.apoio === 'Sim');
+                selEl.classList.toggle('bg-amber-50', current.apoio === 'Sim');
+                selEl.classList.toggle('text-amber-800', current.apoio === 'Sim');
+            }
+        }
+        if (field === 'status') {
+            const stEl = document.querySelector(`select[data-ata-status="${memberKey}"]`);
+            if (stEl) {
+                stEl.classList.toggle('border-emerald-300', current.status === 'Em atividade');
+                stEl.classList.toggle('bg-emerald-50/70', current.status === 'Em atividade');
+                stEl.classList.toggle('text-emerald-800', current.status === 'Em atividade');
+            }
+        }
+
+        this._updateKpisDom(dateIso);
+        this._persistEntry(dateIso, memberKey, current, immediate ? 0 : 450);
+    },
+
+    salvarTratativaApoio(dateIso, memberKey, marcarAtendido = true) {
+        if (!this._isRealManager()) return app.ui.showAlert('Acesso Restrito', 'Somente Gestor, Dev ou Gerente podem tratar apoios.', 'warning');
+        const members = this._getRosterMembers(dateIso, true);
+        const member = members.find(m => m.memberKey === memberKey);
+        if (!member) return;
+
+        const retEl = document.getElementById(`ata-retorno-${dateIso}-${memberKey}`);
+        const retornoTxt = retEl ? String(retEl.value || '').trim() : '';
+        const store = this._ensureStore();
+        if (!store.registros[dateIso]) store.registros[dateIso] = {};
+        const entry = this._getEntry(dateIso, member);
+        entry.apoioAtendido = Boolean(marcarAtendido);
+        if (retEl) entry.retornoGestao = retornoTxt;
+        entry.tratadoPor = String(app.currentUser?.nome || (app.isAdmin ? 'Administração' : 'Gestão')).trim();
+        entry.tratadoEm = Date.now();
+        store.registros[dateIso][memberKey] = entry;
+
+        if (app.storage && typeof app.storage.saveAtaDiariaEntry === 'function') {
+            app.storage.saveAtaDiariaEntry(dateIso, memberKey, entry)
+                .then(() => {
+                    if (app.ui && typeof app.ui.showToast === 'function') {
+                        app.ui.showToast(marcarAtendido ? 'Apoio marcado como atendido!' : 'Tratativa reaberta.', 'success');
+                    }
+                })
+                .catch(() => {});
+        }
+        this.refreshView();
+    },
+
+    abrirModalAdicionarPessoa() {
+        const modal = document.getElementById('ata-diaria-add-modal');
+        const nameEl = document.getElementById('ata-add-nome');
+        const perfilEl = document.getElementById('ata-add-perfil');
+        const opEl = document.getElementById('ata-add-op');
+        if (nameEl) nameEl.value = '';
+        if (perfilEl) perfilEl.value = 'Treinamento';
+        if (opEl) opEl.value = '';
+        if (modal) {
+            modal.classList.remove('hidden');
+            setTimeout(() => { if (nameEl) nameEl.focus(); }, 40);
+        }
+    },
+
+    confirmarAdicionarPessoa(ev) {
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        const nomeEl = document.getElementById('ata-add-nome');
+        const perfilEl = document.getElementById('ata-add-perfil');
+        const opEl = document.getElementById('ata-add-op');
+        const nome = String(nomeEl ? nomeEl.value : '').trim();
+        if (!nome) return app.ui.showAlert('Atenção', 'Informe o nome do(a) colaborador(a).', 'warning');
+
+        const perfil = String(perfilEl ? perfilEl.value : 'Treinamento').trim() || 'Treinamento';
+        const operacao = String(opEl ? opEl.value : '').trim().toUpperCase();
+        const store = this._ensureStore();
+        const id = 'p_' + Date.now();
+        const dateIso = this._getDateIso();
+        const extraObj = {
+            id,
+            nome,
+            perfil,
+            operacao,
+            ativoFrom: dateIso,
+            adicionadoPor: String(app.currentUser?.nome || 'Dev').trim(),
+            adicionadoEm: Date.now()
+        };
+        store.extras[id] = extraObj;
+
+        const modal = document.getElementById('ata-diaria-add-modal');
+        if (modal) modal.classList.add('hidden');
+        this.refreshView();
+
+        if (app.storage && typeof app.storage.saveAtaDiariaMeta === 'function') {
+            app.storage.saveAtaDiariaMeta('extras', id, extraObj).catch(() => {});
+        }
+    },
+
+    toggleVisibilidadeMembro(memberKey, ocultar) {
+        if (!this._isRealManager()) return;
+        const store = this._ensureStore();
+        if (ocultar) {
+            store.hiddenMembers[memberKey] = true;
+            if (app.storage && typeof app.storage.saveAtaDiariaMeta === 'function') {
+                app.storage.saveAtaDiariaMeta('hiddenMembers', memberKey, true).catch(() => {});
+            }
+        } else {
+            delete store.hiddenMembers[memberKey];
+            if (app.storage && typeof app.storage.saveAtaDiariaMeta === 'function') {
+                app.storage.saveAtaDiariaMeta('hiddenMembers', memberKey, null).catch(() => {});
+            }
+        }
+        this.refreshView();
+    },
+
+    removerPessoaExtra(extraKey) {
+        if (!this._isRealManager() || !extraKey) return;
+        const store = this._ensureStore();
+        delete store.extras[extraKey];
+        if (app.storage && typeof app.storage.saveAtaDiariaMeta === 'function') {
+            app.storage.saveAtaDiariaMeta('extras', extraKey, null).catch(() => {});
+        }
+        this.refreshView();
+    },
+
+    _getHistoryDatesSummary() {
+        const store = this._ensureStore();
+        const entriesByDate = store.registros || {};
+        const rows = [];
+        Object.entries(entriesByDate).forEach(([dt, map]) => {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || !map || typeof map !== 'object') return;
+            const vals = Object.values(map).filter(e => this._isFilled(e));
+            if (vals.length === 0) return;
+            const apoios = vals.filter(e => e.apoio === 'Sim').length;
+            const ativos = vals.filter(e => e.status === 'Em atividade').length;
+            rows.push({
+                dateIso: dt,
+                filledCount: vals.length,
+                activeCount: ativos,
+                supportCount: apoios
+            });
+        });
+        return rows.sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+    },
+
+    exportarCsv() {
+        const store = this._ensureStore();
+        const dates = Object.keys(store.registros || {}).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort((a, b) => b.localeCompare(a));
+        const rows = [['Data', 'Colaborador(a)', 'Perfil', 'Operação', 'Status', 'Manhã', 'Tarde', 'Precisa de apoio?', 'Observações', 'Apoio Atendido', 'Retorno Gestão']];
+
+        dates.forEach(dt => {
+            const members = this._getRosterMembers(dt, true);
+            const byKey = {};
+            members.forEach(m => { byKey[m.memberKey] = m; });
+            const dayMap = store.registros[dt] || {};
+            Object.entries(dayMap).forEach(([mk, raw]) => {
+                const m = byKey[mk] || { memberKey: mk, nome: raw?.nome || mk, perfil: raw?.perfil || '-', operacao: raw?.operacao || '' };
+                const e = this._getEntry(dt, m);
+                if (!this._isFilled(e)) return;
+                rows.push([
+                    this._formatDateShortBr(dt),
+                    e.nome,
+                    e.perfil === 'Treinamento' ? 'Treinador (Treinamento)' : (e.perfil === 'Qualidade' ? 'Monitor (Qualidade)' : e.perfil),
+                    e.operacao || '-',
+                    e.status || '-',
+                    e.manha || '',
+                    e.tarde || '',
+                    e.apoio || '-',
+                    e.observacoes || '',
+                    e.apoio === 'Sim' ? (e.apoioAtendido ? 'Sim' : 'Pendente') : '-',
+                    e.retornoGestao || ''
+                ]);
+            });
+        });
+
+        const csvContent = '\uFEFF' + rows.map(cols =>
+            cols.map(c => `"${String(c ?? '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`).join(';')
+        ).join('\r\n');
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `ata-diaria-qualidade-treinamento-${this._getDateIso()}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+
+    gerarPdfGerencial(scope = 'dia') {
+        if (!window.jspdf || !window.jspdf.jsPDF) {
+            return app.ui.showAlert('Aviso', 'Aguarde o carregamento do gerador de PDF...', 'error');
+        }
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+        const pageW = doc.internal.pageSize.getWidth();
+        const pageH = doc.internal.pageSize.getHeight();
+        const marginX = 12;
+        const contentW = pageW - (marginX * 2);
+        const dateIso = this._getDateIso();
+        const monthPrefix = dateIso.slice(0, 7);
+        const emitente = String(app.currentUser?.nome || (app.isAdmin ? 'Administração' : 'Gestão')).trim();
+
+        const drawHeader = (subtitulo, rightTxt) => {
+            doc.setFillColor(15, 23, 42);
+            doc.rect(marginX, 10, contentW, 20, 'F');
+            doc.setFillColor(107, 96, 215);
+            doc.rect(marginX, 30, contentW, 1.2, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(11);
+            doc.text('SOFTMARKETING  |  ATA DIÁRIA GERENCIAL — QUALIDADE & TREINAMENTO', marginX + 5, 18);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(203, 213, 225);
+            doc.text(subtitulo, marginX + 5, 25);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.5);
+            doc.setTextColor(255, 255, 255);
+            doc.text(rightTxt, marginX + contentW - 5, 18, { align: 'right' });
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7);
+            doc.setTextColor(148, 163, 184);
+            doc.text(`Emitido por: ${emitente} em ${new Date().toLocaleString('pt-BR')}`, marginX + contentW - 5, 25, { align: 'right' });
+        };
+
+        if (scope === 'mes') {
+            const members = this._getRosterMembers(dateIso, false);
+            const store = this._ensureStore();
+            const monthDates = Object.keys(store.registros || {})
+                .filter(d => d.startsWith(monthPrefix) && Object.values(store.registros[d] || {}).some(e => this._isFilled(e)))
+                .sort();
+
+            drawHeader(
+                `RELATÓRIO CONSOLIDADO MENSAL DE ADERÊNCIA E ATIVIDADES`,
+                `COMPETÊNCIA: ${monthPrefix.split('-').reverse().join('/')}`
+            );
+
+            let totalPreench = 0, totalAtivos = 0, totalApoio = 0, totalApoioAtend = 0;
+            const bodyRows = members.map((m, idx) => {
+                let dPreench = 0, dAtivo = 0, dAus = 0, dApoio = 0, dAtend = 0;
+                monthDates.forEach(dt => {
+                    const e = this._getEntry(dt, m);
+                    if (this._isFilled(e)) dPreench++;
+                    if (e.status === 'Em atividade') dAtivo++;
+                    else if (['Ausente', 'Férias', 'Folga', 'Afastado'].includes(e.status)) dAus++;
+                    if (e.apoio === 'Sim') {
+                        dApoio++;
+                        if (e.apoioAtendido) dAtend++;
+                    }
+                });
+                totalPreench += dPreench;
+                totalAtivos += dAtivo;
+                totalApoio += dApoio;
+                totalApoioAtend += dAtend;
+                const adesao = monthDates.length > 0 ? Math.round((dPreench / monthDates.length) * 100) : 0;
+                return [
+                    String(idx + 1),
+                    m.nome,
+                    m.perfilLabel,
+                    m.operacao || '-',
+                    `${dPreench} / ${monthDates.length}`,
+                    `${adesao}%`,
+                    String(dAtivo),
+                    String(dAus),
+                    dApoio > 0 ? `${dApoio} (${dAtend} atend.)` : '0'
+                ];
+            });
+
+            const cardW = (contentW - 9) / 4;
+            const kpis = [
+                { lbl: 'EQUIPE ATIVA', val: `${members.length} colaboradores` },
+                { lbl: 'DIAS COM REGISTRO NO MÊS', val: `${monthDates.length} dias` },
+                { lbl: 'PREENCHIMENTOS TOTAIS', val: `${totalPreench} registros` },
+                { lbl: 'PEDIDOS DE APOIO NO MÊS', val: `${totalApoio} (${totalApoioAtend} atendidos)` }
+            ];
+            kpis.forEach((k, i) => {
+                const x = marginX + i * (cardW + 3);
+                doc.setFillColor(248, 250, 252);
+                doc.setDrawColor(226, 232, 240);
+                doc.roundedRect(x, 34, cardW, 15, 1.5, 1.5, 'FD');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(7);
+                doc.setTextColor(100, 116, 139);
+                doc.text(k.lbl, x + 3, 39);
+                doc.setFontSize(10);
+                doc.setTextColor(15, 23, 42);
+                doc.text(k.val, x + 3, 45.5);
+            });
+
+            doc.autoTable({
+                startY: 53,
+                margin: { top: 14, bottom: 14, left: marginX, right: marginX },
+                tableWidth: contentW,
+                head: [['#', 'Colaborador(a)', 'Perfil', 'Operação', 'Dias Preench.', 'Adesão', 'Em Atividade', 'Folga/Férias/Aus.', 'Pedidos de Apoio']],
+                body: bodyRows.length > 0 ? bodyRows : [['-', 'Nenhum registro encontrado no mês.', '-', '-', '-', '-', '-', '-', '-']],
+                theme: 'striped',
+                headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 7.2, fontStyle: 'bold' },
+                bodyStyles: { fontSize: 7, textColor: [30, 41, 59], cellPadding: 2 }
+            });
+
+            const totalPgs = doc.internal.getNumberOfPages();
+            for (let i = 1; i <= totalPgs; i++) {
+                doc.setPage(i);
+                doc.setFontSize(7);
+                doc.setTextColor(148, 163, 184);
+                doc.text(`Softmarketing • Ata Diária Gerencial (${monthPrefix})`, marginX, pageH - 5);
+                doc.text(`Página ${i} de ${totalPgs}`, pageW - marginX, pageH - 5, { align: 'right' });
+            }
+
+            const fname = `Ata_Diaria_Gerencial_Consolidado_${monthPrefix}.pdf`;
+            doc.save(fname);
+            app.ui.showAlert('PDF Gerencial Gerado', `O arquivo "${fname}" foi baixado com sucesso.`, 'success');
+            return;
+        }
+
+        // Scope = 'dia'
+        const members = this._getRosterMembers(dateIso, false);
+        const st = this._computeDayStats(dateIso, members);
+
+        drawHeader(
+            `ACOMPANHAMENTO DIÁRIO DE ATIVIDADES — MONITORES & TREINADORES`,
+            `DATA: ${this._formatDateShortBr(dateIso)}`
+        );
+
+        const cardW = (contentW - 12) / 5;
+        const cards = [
+            { lbl: 'PESSOAS NO TIME', val: String(st.total) },
+            { lbl: 'EM ATIVIDADE', val: String(st.activeCount) },
+            { lbl: 'PRECISAM DE APOIO', val: `${st.supportCount} (${st.supportOpenCount} abertos)` },
+            { lbl: 'PREENCHIMENTO', val: `${st.filledCount}/${st.total} (${st.pctFilled}%)` },
+            { lbl: 'AUSÊNCIAS / FOLGA', val: String(st.absentCount) }
+        ];
+        cards.forEach((k, i) => {
+            const x = marginX + i * (cardW + 3);
+            doc.setFillColor(248, 250, 252);
+            doc.setDrawColor(226, 232, 240);
+            doc.roundedRect(x, 34, cardW, 15, 1.5, 1.5, 'FD');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.8);
+            doc.setTextColor(100, 116, 139);
+            doc.text(k.lbl, x + 3, 39);
+            doc.setFontSize(9.5);
+            doc.setTextColor(15, 23, 42);
+            doc.text(k.val, x + 3, 45.5);
+        });
+
+        const tableRows = members.map((m, idx) => {
+            const e = this._getEntry(dateIso, m);
+            const apoioTxt = e.apoio === 'Sim'
+                ? (e.apoioAtendido ? 'Sim (Atendido)' : 'SIM (Aberto)')
+                : (e.apoio || '-');
+            const obsFull = [e.observacoes, e.retornoGestao ? `[Retorno Gestão: ${e.retornoGestao}]` : ''].filter(Boolean).join('\n');
+            return [
+                String(idx + 1),
+                m.nome,
+                m.perfilLabel,
+                e.status || 'Pendente',
+                e.manha || '-',
+                e.tarde || '-',
+                apoioTxt,
+                obsFull || '-'
+            ];
+        });
+
+        doc.autoTable({
+            startY: 53,
+            margin: { top: 14, bottom: 14, left: marginX, right: marginX },
+            tableWidth: contentW,
+            rowPageBreak: 'avoid',
+            showHead: 'everyPage',
+            head: [['#', 'Colaborador(a)', 'Perfil', 'Status', 'Manhã', 'Tarde', 'Apoio?', 'Observações / Retorno Gestão']],
+            body: tableRows.length > 0 ? tableRows : [['-', 'Nenhum colaborador na lista.', '-', '-', '-', '-', '-', '-']],
+            theme: 'striped',
+            headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 7.2, fontStyle: 'bold', cellPadding: 2 },
+            bodyStyles: { fontSize: 6.8, textColor: [30, 41, 59], cellPadding: 1.8, overflow: 'linebreak', valign: 'top' },
+            columnStyles: {
+                0: { cellWidth: 8, halign: 'center' },
+                1: { cellWidth: 42 },
+                2: { cellWidth: 22, halign: 'center' },
+                3: { cellWidth: 24, halign: 'center' },
+                4: { cellWidth: 52 },
+                5: { cellWidth: 52 },
+                6: { cellWidth: 22, halign: 'center' },
+                7: { cellWidth: contentW - 222 }
+            }
+        });
+
+        const totalPgs = doc.internal.getNumberOfPages();
+        for (let i = 1; i <= totalPgs; i++) {
+            doc.setPage(i);
+            doc.setFontSize(7);
+            doc.setTextColor(148, 163, 184);
+            doc.text(`Softmarketing • Ata Diária Gerencial (${this._formatDateShortBr(dateIso)})`, marginX, pageH - 5);
+            doc.text(`Página ${i} de ${totalPgs}`, pageW - marginX, pageH - 5, { align: 'right' });
+        }
+
+        const fname = `Ata_Diaria_Gerencial_${dateIso}.pdf`;
+        doc.save(fname);
+        app.ui.showAlert('PDF Gerencial Gerado', `O arquivo "${fname}" foi baixado com sucesso.`, 'success');
+    },
+
+    _renderControleGerencialHtml(dateIso, members, st) {
+        const e = (v) => this._esc(v);
+        const store = this._ensureStore();
+        const monthPrefix = dateIso.slice(0, 7);
+
+        // Pedidos de apoio abertos no dia ou no mês
+        const apoiosList = [];
+        const allDates = Object.keys(store.registros || {}).filter(d => d === dateIso || d.startsWith(monthPrefix)).sort((a, b) => b.localeCompare(a));
+        const allMembersInclHidden = this._getRosterMembers(dateIso, true);
+        const memberByKey = {};
+        allMembersInclHidden.forEach(m => { memberByKey[m.memberKey] = m; });
+
+        allDates.forEach(dt => {
+            const map = store.registros[dt] || {};
+            Object.entries(map).forEach(([mk, raw]) => {
+                if (!raw || raw.apoio !== 'Sim') return;
+                const m = memberByKey[mk] || { memberKey: mk, nome: raw.nome || mk, perfilLabel: raw.perfil || 'Equipe', operacao: raw.operacao || '' };
+                const entry = this._getEntry(dt, m);
+                apoiosList.push({ dateIso: dt, member: m, entry });
+            });
+        });
+
+        const pendentesHoje = members.filter(m => !this._isFilled(this._getEntry(dateIso, m)));
+        const monthDates = Object.keys(store.registros || {})
+            .filter(d => d.startsWith(monthPrefix) && Object.values(store.registros[d] || {}).some(x => this._isFilled(x)))
+            .sort();
+
+        return `
+            <div class="space-y-5">
+                <!-- Aderência por Área + Resumo Executivo -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700 shadow-xs">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Aderência Monitores (Qualidade)</div>
+                        <div class="mt-2 flex items-baseline justify-between">
+                            <span class="text-2xl font-black text-slate-900 dark:text-white tabular-nums">${st.qualFilled} / ${st.qualTotal}</span>
+                            <span class="text-xs font-bold text-indigo-600 dark:text-indigo-400">${st.qualTotal > 0 ? Math.round((st.qualFilled / st.qualTotal) * 100) : 0}% hoje</span>
+                        </div>
+                        <div class="mt-2 h-1.5 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden"><div class="h-full bg-indigo-500 rounded-full" style="width:${st.qualTotal > 0 ? Math.round((st.qualFilled / st.qualTotal) * 100) : 0}%"></div></div>
+                    </div>
+
+                    <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700 shadow-xs">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Aderência Treinadores (Treinamento)</div>
+                        <div class="mt-2 flex items-baseline justify-between">
+                            <span class="text-2xl font-black text-slate-900 dark:text-white tabular-nums">${st.treinFilled} / ${st.treinTotal}</span>
+                            <span class="text-xs font-bold text-emerald-600 dark:text-emerald-400">${st.treinTotal > 0 ? Math.round((st.treinFilled / st.treinTotal) * 100) : 0}% hoje</span>
+                        </div>
+                        <div class="mt-2 h-1.5 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden"><div class="h-full bg-emerald-500 rounded-full" style="width:${st.treinTotal > 0 ? Math.round((st.treinFilled / st.treinTotal) * 100) : 0}%"></div></div>
+                    </div>
+
+                    <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+                        <div>
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Exportação Gerencial</div>
+                            <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">Gere relatórios executivos do dia ou consolidado mensal.</div>
+                        </div>
+                        <div class="flex flex-wrap gap-2 mt-3">
+                            <button type="button" onclick="app.ataDiariaDev.gerarPdfGerencial('dia')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                                <i class="fa-regular fa-file-pdf text-rose-400"></i> PDF do Dia
+                            </button>
+                            <button type="button" onclick="app.ataDiariaDev.gerarPdfGerencial('mes')" class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                                <i class="fa-solid fa-layer-group text-indigo-500"></i> PDF Consolidado Mês
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Fila de Apoio & Tratativa da Gestão -->
+                <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-700">
+                        <div>
+                            <h3 class="text-sm font-black text-slate-900 dark:text-white">Solicitações de Apoio (${apoiosList.length} no mês)</h3>
+                            <p class="text-xs text-slate-500 dark:text-slate-400">Registre orientações da gestão e marque cada pedido como atendido.</p>
+                        </div>
+                    </div>
+                    ${apoiosList.length === 0 ? `<div class="p-4 text-center text-xs text-slate-400 italic">Nenhuma solicitação de apoio registrada em ${monthPrefix.split('-').reverse().join('/')}.</div>` : `
+                        <div class="space-y-2.5">
+                            ${apoiosList.map(item => `
+                                <div class="p-3.5 rounded-xl border ${item.entry.apoioAtendido ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900' : 'bg-amber-50/50 dark:bg-amber-950/20 border-amber-200/80 dark:border-amber-800'} space-y-2">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <div class="flex items-center gap-2">
+                                            <span class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${item.entry.apoioAtendido ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${item.entry.apoioAtendido ? 'Atendido' : 'Apoio Aberto'}</span>
+                                            <span class="font-bold text-xs text-slate-900 dark:text-white">${e(item.member.nome)}</span>
+                                            <span class="text-[11px] text-slate-500">${e(item.member.perfilLabel)} &bull; ${this._formatDateShortBr(item.dateIso)}</span>
+                                        </div>
+                                        ${item.entry.tratadoPor ? `<span class="text-[10px] text-slate-500">Tratado por ${e(item.entry.tratadoPor)}</span>` : ''}
+                                    </div>
+                                    <div class="text-xs text-slate-700 dark:text-slate-300 bg-white/80 dark:bg-slate-900/60 p-2.5 rounded-lg border border-slate-200/60 dark:border-slate-700">
+                                        <strong>Relato/Obs.:</strong> ${e(item.entry.observacoes || item.entry.tarde || item.entry.manha || 'Solicitou apoio sem detalhamento por escrito.')}
+                                    </div>
+                                    <div class="flex flex-col sm:flex-row gap-2">
+                                        <input type="text" id="ata-retorno-${item.dateIso}-${e(item.member.memberKey)}" value="${e(item.entry.retornoGestao)}" placeholder="Escreva o retorno ou ação realizada pela gestão..." class="flex-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500">
+                                        <button type="button" data-dt="${item.dateIso}" data-mk="${e(item.member.memberKey)}" onclick="app.ataDiariaDev.salvarTratativaApoio(this.dataset.dt, this.dataset.mk, ${item.entry.apoioAtendido ? 'false' : 'true'})" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer shrink-0 ${item.entry.apoioAtendido ? 'bg-slate-200 text-slate-700 hover:bg-slate-300' : 'bg-emerald-600 text-white hover:bg-emerald-700'}">
+                                            ${item.entry.apoioAtendido ? 'Reabrir Apoio' : 'Marcar Apoio Atendido'}
+                                        </button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `}
+                </div>
+
+                <!-- Pendentes no Dia + Aderência Consolidada no Mês -->
+                <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                    <div class="xl:col-span-4 bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-3">
+                        <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
+                            <h3 class="text-sm font-black text-slate-900 dark:text-white">Sem Preenchimento (${pendentesHoje.length})</h3>
+                            <span class="text-[10px] font-bold text-slate-400">${this._formatDateShortBr(dateIso)}</span>
+                        </div>
+                        ${pendentesHoje.length === 0 ? `<div class="text-xs text-emerald-600 font-bold py-2">100% da equipe preencheu nesta data!</div>` : `
+                            <div class="max-h-72 overflow-y-auto space-y-1.5 pr-1">
+                                ${pendentesHoje.map(m => `
+                                    <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200/60 dark:border-slate-700 text-xs">
+                                        <span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${e(m.nome)}</span>
+                                        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 shrink-0">${e(m.perfilLabel)}</span>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        `}
+                    </div>
+
+                    <div class="xl:col-span-8 bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-3 overflow-hidden">
+                        <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
+                            <h3 class="text-sm font-black text-slate-900 dark:text-white">Aderência Mensal por Colaborador (${monthPrefix.split('-').reverse().join('/')})</h3>
+                            <span class="text-[11px] text-slate-400">${monthDates.length} ${monthDates.length === 1 ? 'dia com registro' : 'dias com registro'}</span>
+                        </div>
+                        <div class="overflow-x-auto max-h-80">
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase text-slate-400">
+                                        <th class="py-2 pr-3">Colaborador(a)</th>
+                                        <th class="py-2 px-2">Perfil</th>
+                                        <th class="py-2 px-2 text-center">Dias Preench.</th>
+                                        <th class="py-2 px-2 text-center">Em Atividade</th>
+                                        <th class="py-2 px-2 text-center">Apoios</th>
+                                        <th class="py-2 pl-2 text-right">Ações Lista</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                    ${allMembersInclHidden.map(m => {
+                                        let dP = 0, dA = 0, dS = 0;
+                                        monthDates.forEach(dt => {
+                                            const en = this._getEntry(dt, m);
+                                            if (this._isFilled(en)) dP++;
+                                            if (en.status === 'Em atividade') dA++;
+                                            if (en.apoio === 'Sim') dS++;
+                                        });
+                                        return `
+                                            <tr class="${m.hidden ? 'opacity-50' : ''}">
+                                                <td class="py-2 pr-3 font-bold text-slate-800 dark:text-slate-100">${e(m.nome)} ${m.hidden ? '<span class="text-[9px] text-rose-500">(Oculto)</span>' : ''}</td>
+                                                <td class="py-2 px-2 text-slate-500">${e(m.perfilLabel)}</td>
+                                                <td class="py-2 px-2 text-center font-bold tabular-nums">${dP} / ${monthDates.length}</td>
+                                                <td class="py-2 px-2 text-center tabular-nums">${dA}</td>
+                                                <td class="py-2 px-2 text-center font-bold ${dS > 0 ? 'text-amber-600' : 'text-slate-400'}">${dS}</td>
+                                                <td class="py-2 pl-2 text-right whitespace-nowrap">
+                                                    ${m.source === 'extra' && m.extraKey ? `
+                                                        <button type="button" data-ek="${e(m.extraKey)}" onclick="app.ataDiariaDev.removerPessoaExtra(this.dataset.ek)" class="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer">Remover</button>
+                                                    ` : `
+                                                        <button type="button" data-mk="${e(m.memberKey)}" onclick="app.ataDiariaDev.toggleVisibilidadeMembro(this.dataset.mk, ${m.hidden ? 'false' : 'true'})" class="text-[10px] font-bold text-slate-500 hover:text-indigo-600 hover:underline cursor-pointer">${m.hidden ? 'Restaurar' : 'Ocultar'}</button>
+                                                    `}
+                                                </td>
+                                            </tr>
+                                        `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    },
+
+    renderInto(container, opts = {}) {
+        if (!container) return;
+        this._ui.targetContainerId = container.id || '';
+        const dateIso = this._getDateIso();
+        const isEmbedded = Boolean(opts.embeddedHome);
+        if (!opts.skipAutoSync) {
+            this._syncFromCloud(false);
+        }
+
+        const e = (v) => this._esc(v);
+        const members = this._getRosterMembers(dateIso, false);
+        const st = this._computeDayStats(dateIso, members);
+        const subView = this._ui.subView || 'diaria';
+        const effectiveMode = this._effectiveRoleMode();
+        const isManagerView = effectiveMode === 'gestao';
+        const isDev = this._isDevUser();
+
+        const roleFilter = this._ui.roleFilter || 'TODOS';
+        const searchNorm = this._norm(this._ui.search);
+
+        const filteredMembers = members.filter(m => {
+            const entry = this._getEntry(dateIso, m);
+            if (roleFilter === 'Qualidade' && m.perfil !== 'Qualidade') return false;
+            if (roleFilter === 'Treinamento' && m.perfil !== 'Treinamento') return false;
+            if (roleFilter === 'APOIO' && entry.apoio !== 'Sim') return false;
+            if (roleFilter === 'PENDENTE' && this._isFilled(entry)) return false;
+            if (searchNorm) {
+                const hay = this._norm(`${m.nome} ${m.perfilLabel} ${m.operacao} ${m.matricula}`);
+                if (!hay.includes(searchNorm)) return false;
+            }
+            return true;
+        });
+
+        // Se for visão operacional (Monitor/Treinador), coloca a própria linha em primeiro
+        const curMat = this._normMat(app.currentUser?.matricula);
+        filteredMembers.sort((a, b) => {
+            const aSelf = curMat && a.matricula && this._normMat(a.matricula) === curMat ? 0 : 1;
+            const bSelf = curMat && b.matricula && this._normMat(b.matricula) === curMat ? 0 : 1;
+            if (aSelf !== bSelf) return aSelf - bSelf;
+            return a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' });
+        });
+
+        const statusOptions = ['', 'Em atividade', 'Férias', 'Folga', 'Ausente', 'Afastado'];
+        const apoioOptions = ['', 'Sim', 'Não'];
+        const historyRows = subView === 'historico' ? this._getHistoryDatesSummary() : [];
+
+        const heroTitle = subView === 'historico'
+            ? 'Seu time, dia após dia.'
+            : (subView === 'gerencial'
+                ? 'Controle gerencial e aderência.'
+                : 'Cada dia, um novo avanço.');
+        const heroSub = subView === 'historico'
+            ? 'Revisite as atividades registradas e acompanhe a evolução diária da equipe.'
+            : (subView === 'gerencial'
+                ? 'Acompanhe quem preencheu, trate pedidos de apoio e emita o PDF gerencial.'
+                : 'Acompanhe as atividades diárias de Monitores e Treinadores e cuide do desenvolvimento do time.');
+
+        const pillCls = (active) => active
+            ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 shadow-2xs'
+            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700 hover:bg-slate-50';
+
+        container.innerHTML = `
+            <div id="ata-diaria-root" class="${isEmbedded ? 'w-full' : 'max-w-[1680px] mx-auto pb-14'} space-y-5 animate-fade-in">
+                <!-- Barra Superior de Contexto + Navegação Interna + Ações -->
+                <div class="bg-white dark:bg-slate-800/95 rounded-3xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400 font-semibold">
+                            <span>Equipe de Qualidade &amp; Treinamento</span>
+                            <span>/</span>
+                            <span class="text-slate-800 dark:text-white font-bold">${subView === 'historico' ? 'Histórico' : (subView === 'gerencial' ? 'Controle Gerencial' : 'Ata diária')}</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            ${isDev ? `
+                                <div class="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700" title="Simular visualização de diferentes perfis">
+                                    <button type="button" onclick="app.ataDiariaDev.setFilter({previewMode:'gestao'})" class="px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${effectiveMode === 'gestao' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-2xs' : 'text-slate-500'}">Gestor/Dev</button>
+                                    <button type="button" onclick="app.ataDiariaDev.setFilter({previewMode:'monitor'})" class="px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${effectiveMode === 'monitor' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-2xs' : 'text-slate-500'}">Simular Monitor</button>
+                                    <button type="button" onclick="app.ataDiariaDev.setFilter({previewMode:'treinador'})" class="px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${effectiveMode === 'treinador' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-2xs' : 'text-slate-500'}">Simular Treinador</button>
+                                </div>
+                            ` : ''}
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800 text-[11px] font-bold">
+                                <i class="fa-solid fa-flask text-[10px]"></i> Homologação Dev
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div>
+                            <h2 class="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-white">${heroTitle}</h2>
+                            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">${heroSub}</p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <button type="button" onclick="app.ataDiariaDev.exportarCsv()" class="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition">
+                                <i class="fa-solid fa-download text-slate-500"></i> Exportar CSV
+                            </button>
+                            ${isManagerView ? `
+                                <button type="button" onclick="app.ataDiariaDev.gerarPdfGerencial('${subView === 'gerencial' ? 'mes' : 'dia'}')" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition">
+                                    <i class="fa-regular fa-file-pdf text-rose-400"></i> PDF Gerencial
+                                </button>
+                                <button type="button" onclick="app.ataDiariaDev.abrirModalAdicionarPessoa()" class="px-4 py-2 rounded-xl text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer transition hover:opacity-95" style="background-color: #6b60d7;">
+                                    <i class="fa-solid fa-plus"></i> Adicionar pessoa
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+
+                    <!-- Sub-navegação Espaço de Trabalho -->
+                    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-700/80">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" onclick="app.ataDiariaDev.setSubView('diaria')" class="px-3.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition ${pillCls(subView === 'diaria')}">
+                                <i class="fa-solid fa-table-cells-large text-[11px]"></i> Ata diária
+                            </button>
+                            <button type="button" onclick="app.ataDiariaDev.setSubView('historico')" class="px-3.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition ${pillCls(subView === 'historico')}">
+                                <i class="fa-regular fa-clock text-[11px]"></i> Histórico
+                            </button>
+                            ${isManagerView ? `
+                                <button type="button" onclick="app.ataDiariaDev.setSubView('gerencial')" class="px-3.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition ${pillCls(subView === 'gerencial')}">
+                                    <i class="fa-solid fa-chart-line text-[11px]"></i> Controle Gerencial
+                                    ${st.supportOpenCount > 0 ? `<span class="px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-black">${st.supportOpenCount}</span>` : ''}
+                                </button>
+                            ` : ''}
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2">
+                            <div class="inline-flex items-center gap-1">
+                                <button type="button" onclick="app.ataDiariaDev.stepDate(-1)" class="w-8 h-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer" title="Dia anterior">
+                                    <i class="fa-solid fa-chevron-left text-xs"></i>
+                                </button>
+                                <input type="date" id="ata-diaria-date-input" value="${e(dateIso)}" onchange="app.ataDiariaDev.setDate(this.value)" class="h-8 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer">
+                                <button type="button" onclick="app.ataDiariaDev.stepDate(1)" class="w-8 h-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer" title="Próximo dia">
+                                    <i class="fa-solid fa-chevron-right text-xs"></i>
+                                </button>
+                                <button type="button" onclick="app.ataDiariaDev.goToday()" class="h-8 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                                    Hoje
+                                </button>
+                            </div>
+                            <span id="ata-diaria-save-status" class="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5 pl-1">
+                                <i class="fa-solid fa-check text-emerald-600"></i> Todas as alterações salvas
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4 KPI Cards (idênticos ao formato experimental) -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs flex items-start justify-between">
+                        <div>
+                            <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Pessoas no time</div>
+                            <div id="ata-kpi-total" class="text-3xl font-black text-slate-900 dark:text-white mt-2 tabular-nums">${st.total}</div>
+                            <div class="text-[11px] text-slate-400 mt-1">Construindo juntos</div>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center"><i class="fa-solid fa-user-group text-sm"></i></div>
+                    </div>
+
+                    <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs flex items-start justify-between">
+                        <div>
+                            <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Em atividade</div>
+                            <div id="ata-kpi-active" class="text-3xl font-black text-slate-900 dark:text-white mt-2 tabular-nums">${st.activeCount}</div>
+                            <div class="text-[11px] text-slate-400 mt-1">Participantes neste dia</div>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center"><i class="fa-solid fa-check text-sm"></i></div>
+                    </div>
+
+                    <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs flex items-start justify-between">
+                        <div>
+                            <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Precisam de apoio</div>
+                            <div id="ata-kpi-support" class="text-3xl font-black text-slate-900 dark:text-white mt-2 tabular-nums">${st.supportCount}</div>
+                            <div class="text-[11px] text-slate-400 mt-1">Atenção que faz a diferença</div>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center"><i class="fa-solid fa-flag text-sm"></i></div>
+                    </div>
+
+                    <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs flex items-start justify-between">
+                        <div>
+                            <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Registros atualizados</div>
+                            <div class="mt-2 flex items-baseline gap-1 tabular-nums">
+                                <span id="ata-kpi-filled" class="text-3xl font-black text-slate-900 dark:text-white">${st.filledCount}</span>
+                                <span id="ata-kpi-denom" class="text-lg font-bold text-slate-400">/ ${st.total}</span>
+                            </div>
+                            <div class="text-[11px] text-slate-400 mt-1">Progresso do preenchimento</div>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-violet-50 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400 flex items-center justify-center"><i class="fa-solid fa-list-check text-sm"></i></div>
+                    </div>
+                </div>
+
+                ${subView === 'historico' ? `
+                    <div class="bg-white dark:bg-slate-800/95 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+                            <div>
+                                <h3 class="text-base font-black text-slate-900 dark:text-white">Histórico diário</h3>
+                                <p class="text-xs text-slate-500 dark:text-slate-400">Abra uma data para consultar ou continuar o preenchimento.</p>
+                            </div>
+                        </div>
+                        ${historyRows.length === 0 ? `<div class="py-10 text-center text-xs text-slate-400 italic">Nenhum registro salvo no histórico até o momento.</div>` : `
+                            <div class="divide-y divide-slate-100 dark:divide-slate-700/70">
+                                ${historyRows.map(hr => `
+                                    <div class="py-3 flex flex-wrap items-center justify-between gap-3">
+                                        <div class="flex flex-wrap items-center gap-2 text-xs">
+                                            <span class="font-bold text-slate-800 dark:text-white">${e(this._formatDateLongBr(hr.dateIso))}</span>
+                                            <span class="text-slate-400">&bull;</span>
+                                            <span class="font-semibold text-slate-600 dark:text-slate-300">${hr.filledCount} registro${hr.filledCount === 1 ? '' : 's'}</span>
+                                            <span class="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">${hr.activeCount} em atividade</span>
+                                            ${hr.supportCount > 0 ? `<span class="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-[10px] font-bold">${hr.supportCount} apoio(s)</span>` : ''}
+                                        </div>
+                                        <button type="button" onclick="app.ataDiariaDev.setSubView('diaria', '${hr.dateIso}')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-600 hover:text-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">
+                                            Abrir ata &rarr;
+                                        </button>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        `}
+                    </div>
+                ` : (subView === 'gerencial' && isManagerView ? this._renderControleGerencialHtml(dateIso, members, st) : `
+                    <!-- Painel de Atividades do Dia -->
+                    <div class="bg-white dark:bg-slate-800/95 rounded-3xl border border-slate-200/80 dark:border-slate-700 shadow-xs overflow-hidden">
+                        <div class="p-5 sm:p-6 border-b border-slate-100 dark:border-slate-700 space-y-3">
+                            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                                <div>
+                                    <h3 class="text-base font-black text-slate-900 dark:text-white">Atividades do dia <span class="font-semibold text-indigo-600 dark:text-indigo-400">&bull; ${e(this._formatDateLongBr(dateIso))}</span></h3>
+                                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Edite os campos abaixo. Suas alterações são salvas automaticamente.</p>
+                                </div>
+                                <div class="relative w-full lg:w-64">
+                                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                                    <input type="text" value="${e(this._ui.search)}" oninput="app.ataDiariaDev.onSearchInput(this.value)" placeholder="Buscar pessoa..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500">
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <button type="button" onclick="app.ataDiariaDev.setFilter({roleFilter:'TODOS'})" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${pillCls(roleFilter === 'TODOS')}">Todos (<span id="ata-filter-count-todos">${st.total}</span>)</button>
+                                <button type="button" onclick="app.ataDiariaDev.setFilter({roleFilter:'Qualidade'})" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${pillCls(roleFilter === 'Qualidade')}">Monitores (<span id="ata-filter-count-qual">${st.qualTotal}</span>)</button>
+                                <button type="button" onclick="app.ataDiariaDev.setFilter({roleFilter:'Treinamento'})" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${pillCls(roleFilter === 'Treinamento')}">Treinadores (<span id="ata-filter-count-trein">${st.treinTotal}</span>)</button>
+                                <button type="button" onclick="app.ataDiariaDev.setFilter({roleFilter:'APOIO'})" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${pillCls(roleFilter === 'APOIO')}">Precisam de apoio (<span id="ata-filter-count-apoio">${st.supportCount}</span>)</button>
+                                <button type="button" onclick="app.ataDiariaDev.setFilter({roleFilter:'PENDENTE'})" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${pillCls(roleFilter === 'PENDENTE')}">Pendentes (<span id="ata-filter-count-pend">${st.pendingCount}</span>)</button>
+                            </div>
+                        </div>
+
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse min-w-[980px]">
+                                <thead>
+                                    <tr class="bg-slate-50/80 dark:bg-slate-900/50 border-b border-slate-200/80 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                        <th class="py-3 px-4 w-56">Colaborador(a)</th>
+                                        <th class="py-3 px-3 w-40">Status</th>
+                                        <th class="py-3 px-3"><i class="fa-regular fa-sun mr-1 text-amber-500"></i> Manhã</th>
+                                        <th class="py-3 px-3"><i class="fa-regular fa-moon mr-1 text-indigo-500"></i> Tarde</th>
+                                        <th class="py-3 px-3 w-32">Apoio?</th>
+                                        <th class="py-3 px-4">Observações / Apoio</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="ata-diaria-tbody" class="divide-y divide-slate-100 dark:divide-slate-700/60 text-xs">
+                                    ${filteredMembers.length === 0 ? `<tr><td colspan="6" class="py-10 text-center text-slate-400 italic">Nenhum colaborador encontrado neste filtro.</td></tr>` : filteredMembers.map(m => {
+                                        const en = this._getEntry(dateIso, m);
+                                        const canEdit = this._canEditMember(m, effectiveMode);
+                                        const disAttr = canEdit ? '' : 'disabled';
+                                        const searchStr = this._norm(`${m.nome} ${m.perfilLabel} ${m.operacao} ${m.matricula}`);
+                                        const mkEsc = e(m.memberKey);
+                                        const isSupport = en.apoio === 'Sim';
+                                        const isActive = en.status === 'Em atividade';
+                                        const avatarCls = m.perfil === 'Treinamento'
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                                            : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800';
+                                        const roleBadgeCls = m.perfil === 'Treinamento'
+                                            ? 'text-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                            : 'text-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 dark:text-indigo-300';
+
+                                        return `
+                                            <tr data-member-search="${e(searchStr)}" class="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors ${!canEdit ? 'opacity-80' : ''}">
+                                                <td class="py-3 px-4 align-top">
+                                                    <div class="flex items-center gap-2.5">
+                                                        <div class="w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-black shrink-0 ${avatarCls}">
+                                                            ${e(this._initials(m.nome))}
+                                                        </div>
+                                                        <div class="min-w-0">
+                                                            <div class="font-bold text-slate-800 dark:text-white truncate">${e(m.nome)}</div>
+                                                            <div class="flex flex-wrap items-center gap-1 mt-0.5">
+                                                                <span class="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${roleBadgeCls}">${e(m.perfilLabel)}</span>
+                                                                ${m.operacao ? `<span class="text-[10px] text-slate-400 truncate max-w-[110px]">${e(m.operacao)}</span>` : ''}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </td>
+                                                <td class="py-3 px-3 align-top">
+                                                    <select ${disAttr} data-ata-status="${mkEsc}" onchange="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'status', this.value, true)" class="w-full h-9 px-2.5 rounded-xl border text-xs font-semibold outline-none cursor-pointer transition ${isActive ? 'border-emerald-300 bg-emerald-50/70 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'}">
+                                                        ${statusOptions.map(op => `<option value="${e(op)}" ${en.status === op ? 'selected' : ''}>${op || 'Selecionar'}</option>`).join('')}
+                                                    </select>
+                                                </td>
+                                                <td class="py-3 px-3 align-top">
+                                                    <textarea ${disAttr} rows="2" oninput="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'manha', this.value, false)" placeholder="Adicionar atividade..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-y min-h-[42px]">${e(en.manha)}</textarea>
+                                                </td>
+                                                <td class="py-3 px-3 align-top">
+                                                    <textarea ${disAttr} rows="2" oninput="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'tarde', this.value, false)" placeholder="Adicionar atividade..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-y min-h-[42px]">${e(en.tarde)}</textarea>
+                                                </td>
+                                                <td class="py-3 px-3 align-top">
+                                                    <select ${disAttr} data-ata-apoio="${mkEsc}" onchange="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'apoio', this.value, true)" class="w-full h-9 px-2.5 rounded-xl border text-xs font-bold outline-none cursor-pointer transition ${isSupport ? 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'}">
+                                                        ${apoioOptions.map(op => `<option value="${e(op)}" ${en.apoio === op ? 'selected' : ''}>${op || 'Selecionar'}</option>`).join('')}
+                                                    </select>
+                                                </td>
+                                                <td class="py-3 px-4 align-top space-y-1">
+                                                    <textarea ${disAttr} rows="2" oninput="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'observacoes', this.value, false)" placeholder="Detalhes e observações..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-y min-h-[42px]">${e(en.observacoes)}</textarea>
+                                                    ${isSupport && en.apoioAtendido ? `<div class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">Apoio atendido${en.retornoGestao ? `: ${e(en.retornoGestao)}` : ''}</div>` : ''}
+                                                </td>
+                                            </tr>
+                                        `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="px-5 py-3 bg-slate-50/70 dark:bg-slate-900/40 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-xs text-slate-500">
+                            <span id="ata-diaria-count" class="font-semibold">${filteredMembers.length} ${filteredMembers.length === 1 ? 'pessoa' : 'pessoas'}</span>
+                            <span>Uma atualização de cada vez.</span>
+                        </div>
+                    </div>
+
+                    <!-- Banner Motivacional (mesmo formato experimental) -->
+                    <div class="rounded-2xl px-6 py-4 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-900/60 text-center space-y-0.5">
+                        <div class="text-sm font-bold text-indigo-900 dark:text-indigo-200">&ldquo; Se até a pipoca que não tem pernas dá seus pulos!</div>
+                        <div class="text-[11px] text-indigo-600/80 dark:text-indigo-300/80 font-medium">Dá seu jeito. &bull; Mensagem do time</div>
+                    </div>
+                `)}
+            </div>
+
+            <!-- Modal + Adicionar pessoa -->
+            <div id="ata-diaria-add-modal" class="fixed inset-0 z-[95] hidden flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4" onclick="if(event.target === this) this.classList.add('hidden')">
+                <form onsubmit="app.ataDiariaDev.confirmarAdicionarPessoa(event)" class="bg-white dark:bg-slate-800 rounded-3xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-700 shadow-2xl space-y-4">
+                    <div>
+                        <h3 class="text-base font-black text-slate-900 dark:text-white">Uma nova pessoa no time</h3>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Ela aparecerá a partir da data selecionada (${e(this._formatDateShortBr(dateIso))}) e nos próximos dias.</p>
+                    </div>
+                    <div class="space-y-3">
+                        <div>
+                            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Nome do(a) colaborador(a)</label>
+                            <input type="text" id="ata-add-nome" maxlength="100" required placeholder="Nome completo..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500">
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Perfil / Área</label>
+                                <select id="ata-add-perfil" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none">
+                                    <option value="Treinamento">Treinador (Treinamento)</option>
+                                    <option value="Qualidade">Monitor (Qualidade)</option>
+                                    <option value="Apoio">Apoio / Outro</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Operação (opcional)</label>
+                                <input type="text" id="ata-add-op" placeholder="Ex: COPEL" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold uppercase text-slate-800 dark:text-white outline-none">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex justify-end gap-2 pt-2">
+                        <button type="button" onclick="document.getElementById('ata-diaria-add-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">Cancelar</button>
+                        <button type="submit" class="px-4 py-2 rounded-xl text-white text-xs font-extrabold cursor-pointer" style="background-color: #6b60d7;">Adicionar pessoa</button>
+                    </div>
+                </form>
+            </div>
+        `;
+    },
+
+    renderView(container, opts = {}) {
+        const target = container || document.getElementById('view-container-ata_diaria_dev');
+        if (!target) return;
+        const isDev = this._isDevUser();
+        if (!isDev) {
+            target.innerHTML = `<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">Em homologação interna antes da liberação geral.</p></div>`;
+            return;
+        }
+        this.renderInto(target, opts);
     }
 };
