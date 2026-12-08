@@ -1205,8 +1205,16 @@
         <header class="bg-white/90 dark:bg-[#0f172a]/90 backdrop-blur-md shadow-sm border-b border-slate-200/80 dark:border-slate-800 z-20 sticky top-0">
             <div class="max-w-[1920px] w-[98%] mx-auto px-2 sm:px-4 lg:px-6">
                 <div class="flex items-center justify-between gap-3 h-16">
-                    <!-- 1. Marca + Busca Rápida -->
+                    <!-- 1. Marca + Voltar/Avançar + Busca Rápida -->
                     <div class="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+                        <div class="inline-flex items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 rounded-xl p-0.5 shrink-0">
+                            <button id="header-hist-back-btn" type="button" onclick="app.navHistory && app.navHistory.back()" disabled class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer" title="Voltar (Alt + Seta Esquerda)">
+                                <i class="fa-solid fa-chevron-left text-[11px]"></i>
+                            </button>
+                            <button id="header-hist-fwd-btn" type="button" onclick="app.navHistory && app.navHistory.forward()" disabled class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer" title="Avançar (Alt + Seta Direita)">
+                                <i class="fa-solid fa-chevron-right text-[11px]"></i>
+                            </button>
+                        </div>
                         <h1 onclick="app.ui.renderTab('home', true)" class="font-extrabold text-lg tracking-tight text-slate-800 dark:text-white hidden sm:block cursor-pointer hover:opacity-80 transition shrink-0" title="Ir para a Página Inicial do Portal">Softmarketing <span class="font-normal text-slate-400 text-sm">| Resultados</span></h1>
 
                         <!-- Barrinha de Pesquisa no Topo (Ctrl+K) -->
@@ -1364,7 +1372,7 @@
     <!-- Toast Container para Ações com Desfazer (Undo) -->
     <div id="undo-toast-container" class="fixed bottom-6 right-6 z-[120] flex flex-col gap-2 pointer-events-none"></div>
 
-    <script src="script.js?v=20261207_v256"></script>
+    <script src="script.js?v=20261208_v269"></script>
 </body>
 </html>
 

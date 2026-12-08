@@ -750,6 +750,7 @@ storage: {
                         results.forEach(r => {
                             if (r.ok) {
                                 if (r.key === 'users' && skipStaleUsers) return;
+                                if (r.key === 'turmas_treinamento' && ((this._turmaSaveInFlight > 0) || (Number(this._lastTurmaSaveCompletedTs || 0) >= syncStartedTs))) return;
                                 out[r.key] = r.val;
                                 loaded.push(r.key);
                             }
@@ -1349,6 +1350,7 @@ storage: {
                         'pdca_teste': ['apresentacoes', 'actions', 'diarioBordo'],
                         'chamados_glpi': ['chamados_glpi'],
                         'mint_zen_teste': ['apresentacoes', 'actions', 'diarioBordo', 'monitorias'],
+                        'visao_gerencial_dev': ['users', 'config', 'monitorias', 'visaoGeralData', 'actions', 'atas', 'apresentacoes', 'events', 'estoque', 'impressoes', 'turmas_treinamento', 'diario_bordo', 'chamados_glpi', 'laudos_atendimento', 'anatel', 'biBancoHoras', 'csatNpsProvas', 'fcrProvas'],
                         'treinamentos': ['softlingo', 'softlingo_temas', 'csatNpsProvas', 'fcrProvas'],
                         'pesquisa_treinamento': ['turmas_treinamento', 'csatNpsProvas'],
                         'produtividade_gtd': ['users']
@@ -2606,16 +2608,44 @@ storage: {
                 saveTurmasTreinamento(singleId = null) {
                     this.invalidateCoreCache();
                     try { localStorage.setItem('soft_turmas_treinamento_backup', JSON.stringify(app.turmasTreinamentoList || {})); } catch (e) {}
+                    this._turmaSaveInFlight = (this._turmaSaveInFlight || 0) + 1;
+                    const doneTrack = () => {
+                        this._turmaSaveInFlight = Math.max(0, (this._turmaSaveInFlight || 1) - 1);
+                        this._lastTurmaSaveCompletedTs = Date.now();
+                    };
                     if (singleId) {
-                        const item = (app.turmasTreinamentoList || {})[singleId];
+                        const list = app.turmasTreinamentoList || {};
+                        let targetKey = Object.prototype.hasOwnProperty.call(list, singleId) ? singleId : null;
+                        if (!targetKey) {
+                            const foundEntry = Object.entries(list).find(([, v]) => v && v.id === singleId);
+                            if (foundEntry) targetKey = foundEntry[0];
+                        }
+                        const item = targetKey ? list[targetKey] : null;
                         if (!item) {
-                            return this._writeFirebaseNodeFast('sistema_bonificacao/turmas_treinamento/' + singleId, undefined, 'DELETE');
+                            return this._writeFirebaseNodeFast('sistema_bonificacao/turmas_treinamento/' + singleId, undefined, 'DELETE')
+                                .finally(doneTrack);
                         }
                         const sanitized = this.sanitizeFirebaseObject(item);
-                        return this._writeFirebaseNodeFast('sistema_bonificacao/turmas_treinamento/' + singleId, sanitized, 'PUT');
+                        return this._writeFirebaseNodeFast('sistema_bonificacao/turmas_treinamento/' + targetKey, sanitized, 'PUT')
+                            .catch(err => {
+                                // Fallback leve se anexos grandes derrubarem o PUT completo: garante persistencia de status/entrega
+                                const patchMeta = this.sanitizeFirebaseObject({
+                                    id: item.id || targetKey,
+                                    status: item.status || 'Em Andamento',
+                                    travada: !!item.travada,
+                                    dataEntregaEfetiva: item.dataEntregaEfetiva || '',
+                                    consideracoesFinais: item.consideracoesFinais || '',
+                                    entreguePor: item.entreguePor || '',
+                                    atualizadoEm: item.atualizadoEm || Date.now()
+                                });
+                                return this._writeFirebaseNodeFast('sistema_bonificacao/turmas_treinamento/' + targetKey, patchMeta, 'PATCH')
+                                    .catch(() => Promise.reject(err));
+                            })
+                            .finally(doneTrack);
                     }
                     const sanitizedObj = this.sanitizeFirebaseObject(app.turmasTreinamentoList || {});
-                    return this._writeFirebaseNodeFast('sistema_bonificacao/turmas_treinamento', sanitizedObj, 'PUT');
+                    return this._writeFirebaseNodeFast('sistema_bonificacao/turmas_treinamento', sanitizedObj, 'PUT')
+                        .finally(doneTrack);
                 },
                 saveMonitorias() {
                     this.invalidateCoreCache();
@@ -2911,7 +2941,7 @@ storage: {
                 if (tabId === 'teste_duolingo') {
                     return tipo === 'Dev';
                 }
-                if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste') {
+                if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste' || tabId === 'visao_gerencial_dev') {
                     return this.isAdmin || tipo === 'Dev';
                 }
                 if (tabId === 'pdca_teste' || tabId === 'demandas_gestores' || tabId === 'chamados_glpi' || tabId === 'gestao_laudos') {
@@ -8896,14 +8926,29 @@ storage: {
                 return Math.round((dateA.getTime() - dateB.getTime()) / 86400000);
             },
 
-            getTurmaById(turmaId) {
-                if (!turmaId || !app.turmasTreinamentoList) return null;
+            _resolveTurmaEntry(turmaId) {
+                if (!turmaId || !app.turmasTreinamentoList) return { key: null, t: null };
                 if (app.turmasTreinamentoList[turmaId]) {
-                    if (!app.turmasTreinamentoList[turmaId].id) app.turmasTreinamentoList[turmaId].id = turmaId;
-                    return app.turmasTreinamentoList[turmaId];
+                    const t = app.turmasTreinamentoList[turmaId];
+                    if (t && !t.id) t.id = turmaId;
+                    return { key: turmaId, t };
+                }
+                for (const [k, v] of Object.entries(app.turmasTreinamentoList)) {
+                    if (v && typeof v === 'object' && v.id === turmaId) {
+                        return { key: k, t: v };
+                    }
                 }
                 const all = this._ensureTurmasIds();
-                return all.find(t => t && t.id === turmaId) || null;
+                const found = all.find(t => t && t.id === turmaId) || null;
+                if (found) {
+                    const entry = Object.entries(app.turmasTreinamentoList).find(([, v]) => v === found);
+                    return { key: entry ? entry[0] : (found.id || turmaId), t: found };
+                }
+                return { key: null, t: null };
+            },
+
+            getTurmaById(turmaId) {
+                return this._resolveTurmaEntry(turmaId).t;
             },
 
             findTurmaForDiario(d) {
@@ -10767,9 +10812,10 @@ storage: {
             },
 
             abrirModalFinalizarTurma(turmaId) {
-                const t = app.turmasTreinamentoList && app.turmasTreinamentoList[turmaId];
+                const { key: realKey, t } = this._resolveTurmaEntry(turmaId);
                 if (!t) return app.ui.showAlert("Aviso", "Turma não encontrada.", "warning");
                 if (!this.canEditTurma(t)) return app.ui.showAlert("Acesso Restrito", "Você não possui permissão para finalizar esta turma.", "warning");
+                const effectiveId = realKey || t.id || turmaId;
 
                 const modal = document.getElementById('finalizar-turma-modal');
                 const idInput = document.getElementById('finalizar-turma-id');
@@ -10779,28 +10825,29 @@ storage: {
                 const timelineEl = document.getElementById('finalizar-turma-timeline-operadores');
                 const badgeOpsEl = document.getElementById('finalizar-turma-badge-operadores');
 
-                if (idInput) idInput.value = turmaId;
+                if (idInput) idInput.value = effectiveId;
                 if (dtInput) dtInput.value = new Date().toISOString().split('T')[0];
                 if (parecerEl) parecerEl.value = t.consideracoesFinais || '';
 
                 const isRec = t.tipoTurma === 'reciclagem';
-                const colabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
+                const colabs = this._toArray(t.colaboradores);
                 const totalQtd = isRec ? (parseInt(t.quantidadeAlunos, 10) || colabs.length || 0) : colabs.length;
                 const ativos = isRec ? totalQtd : colabs.filter(c => c.statusGeral !== 'T.O' && c.statusGeral !== 'Declínio').length;
                 const toCount = isRec ? 0 : (colabs.length - ativos);
                 
                 const todosDiarios = Object.values(app.diarioBordoList || {}).filter(Boolean);
-                const diariosDaTurma = todosDiarios.filter(d => d && (d.turmaBaseId === turmaId || (d.operacao === t.operacao && d.turma === t.numeroTurma))).sort((a,b) => String(a.data||'').localeCompare(String(b.data||'')));
+                const diariosDaTurma = todosDiarios.filter(d => d && (d.turmaBaseId === effectiveId || d.turmaBaseId === t.id || (d.operacao === t.operacao && d.turma === t.numeroTurma))).sort((a,b) => String(a.data||'').localeCompare(String(b.data||'')));
                 const diasSala = diariosDaTurma.filter(d => (d.faseDoDia || 'sala') === 'sala').length;
                 const diasAlo = diariosDaTurma.filter(d => d.faseDoDia === 'alo_acompanhado').length;
                 const esc = (v) => this._escapeDbHtml(v);
+                const fmtDt = (iso) => (typeof iso === 'string' && iso.includes('-')) ? iso.split('-').reverse().join('/') : '-';
 
                 if (resumoEl) {
                     resumoEl.innerHTML = `
                         <div class="font-black text-slate-800 dark:text-white text-sm mb-1">${esc(t.operacao)} • ${esc(t.numeroTurma)}</div>
                         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
-                            <div>• Início: <strong>${t.dataInicio ? t.dataInicio.split('-').reverse().join('/') : '-'}</strong></div>
-                            <div>• Prev. Entrega: <strong>${t.previsaoEntrega ? t.previsaoEntrega.split('-').reverse().join('/') : '-'}</strong></div>
+                            <div>• Início: <strong>${fmtDt(t.dataInicio)}</strong></div>
+                            <div>• Prev. Entrega: <strong>${fmtDt(t.previsaoEntrega)}</strong></div>
                             <div>• ${isRec ? 'Participantes' : 'Total Inicial'}: <strong>${totalQtd} ${isRec ? 'colaboradores' : 'alunos'}</strong></div>
                             ${isRec ? `
                                 <div>• Modalidade: <strong class="text-violet-600 font-black">Reciclagem</strong></div>
@@ -10903,31 +10950,42 @@ storage: {
                 const idInput = document.getElementById('finalizar-turma-id');
                 const dtInput = document.getElementById('finalizar-turma-data');
                 const parecerEl = document.getElementById('finalizar-turma-parecer');
-                const turmaId = idInput?.value;
-                const t = app.turmasTreinamentoList && app.turmasTreinamentoList[turmaId];
-                if (!t) return;
+                const rawTurmaId = idInput?.value;
+                const { key: realKey, t } = this._resolveTurmaEntry(rawTurmaId);
+                if (!t) {
+                    const modalMissing = document.getElementById('finalizar-turma-modal');
+                    if (modalMissing) modalMissing.classList.add('hidden');
+                    return app.ui.showAlert("Aviso", "Não foi possível localizar esta turma para finalização. Atualize a tela e tente novamente.", "warning");
+                }
                 if (!this.canEditTurma(t)) return app.ui.showAlert("Acesso Restrito", "Você não possui permissão para finalizar esta turma.", "warning");
 
+                const saveKey = realKey || t.id || rawTurmaId;
+                if (!t.id) t.id = saveKey;
                 t.status = 'Entregue';
                 t.dataEntregaEfetiva = dtInput?.value || new Date().toISOString().split('T')[0];
                 t.consideracoesFinais = parecerEl?.value?.trim() || '';
                 t.entreguePor = (app.currentUser?.nome || 'Instrutor');
                 t.atualizadoEm = Date.now();
+                if (app.turmasTreinamentoList && saveKey) {
+                    app.turmasTreinamentoList[saveKey] = t;
+                }
                 this._registrarAcessoOutroUsuario('turma', t, 'Finalizou turma como Entregue', { persist: false, force: true });
 
                 const modal = document.getElementById('finalizar-turma-modal');
                 if (modal) modal.classList.add('hidden');
-                if (this.turmaEmEdicao && this.turmaEmEdicao.id === turmaId) this.turmaEmEdicao = null;
+                if (this.turmaEmEdicao && (this.turmaEmEdicao.id === saveKey || this.turmaEmEdicao.id === rawTurmaId || this.turmaEmEdicao.id === t.id)) {
+                    this.turmaEmEdicao = null;
+                }
+                this.viewMode = 'turmas';
+                app.ui.renderTab('diario_bordo', true);
 
-                app.storage.saveTurmasTreinamento(turmaId).then(() => {
+                app.storage.saveTurmasTreinamento(saveKey).then(() => {
                     app.ui.showAlert("Turma Entregue com Sucesso!", `A turma "${t.numeroTurma}" foi marcada como Entregue à Operação! Gerando Relatório Final Consolidado...`, "success");
-                    this.gerarRelatorioFinalTurmaPDF(turmaId);
-                    this.viewMode = 'turmas';
-                    app.ui.renderTab('diario_bordo', true);
-                }).catch(() => {
-                    this.gerarRelatorioFinalTurmaPDF(turmaId);
-                    this.viewMode = 'turmas';
-                    app.ui.renderTab('diario_bordo', true);
+                    try { this.gerarRelatorioFinalTurmaPDF(saveKey); } catch (pdfErr) { console.error("Erro ao gerar PDF final da turma:", pdfErr); }
+                }).catch((err) => {
+                    console.error("Erro ao persistir finalização da turma na nuvem:", err);
+                    app.ui.showAlert("Salvo Localmente (Verifique Conexão)", `A turma "${t.numeroTurma}" foi finalizada localmente, mas houve instabilidade ao sincronizar com a nuvem. Clique em Sincronizar Nuvem ou tente novamente se necessário.`, "warning");
+                    try { this.gerarRelatorioFinalTurmaPDF(saveKey); } catch (pdfErr) { console.error("Erro ao gerar PDF final da turma:", pdfErr); }
                 });
             },
 
@@ -11532,24 +11590,39 @@ storage: {
             },
 
             finalizarComoIntegrados(turmaId) {
-                const t = app.turmasTreinamentoList && app.turmasTreinamentoList[turmaId];
-                if (!t) return;
+                const { key: realKey, t } = this._resolveTurmaEntry(turmaId);
+                if (!t) return app.ui.showAlert("Aviso", "Integração não localizada para finalização.", "warning");
                 if (!this.canEditTurma(t)) return app.ui.showAlert("Acesso Restrito", "Sem permissão para alterar esta turma.", "warning");
 
-                const presentes = (t.colaboradores || []).filter(c => c.statusGeral !== 'Declínio' && c.statusGeral !== 'Faltou na Integração');
+                const saveKey = realKey || t.id || turmaId;
+                if (!t.id) t.id = saveKey;
+                const colabs = this._toArray(t.colaboradores);
+                const presentes = colabs.filter(c => c && c.statusGeral !== 'Declínio' && c.statusGeral !== 'Faltou na Integração');
                 presentes.forEach(c => { c.statusGeral = 'Integrado'; });
+                t.colaboradores = colabs;
                 t.status = 'Integrados';
+                if (!t.dataEntregaEfetiva) t.dataEntregaEfetiva = new Date().toISOString().split('T')[0];
                 t.atualizadoEm = Date.now();
+                if (app.turmasTreinamentoList && saveKey) {
+                    app.turmasTreinamentoList[saveKey] = t;
+                }
                 this._registrarAcessoOutroUsuario('turma', t, 'Finalizou integração como Integrados', { persist: false, force: true });
+                if (this.turmaEmEdicao && (this.turmaEmEdicao.id === saveKey || this.turmaEmEdicao.id === turmaId || this.turmaEmEdicao.id === t.id)) {
+                    this.turmaEmEdicao = null;
+                }
+                this.viewMode = 'turmas';
+                app.ui.renderTab('diario_bordo', true);
 
-                app.storage.saveTurmasTreinamento(turmaId).then(() => {
+                app.storage.saveTurmasTreinamento(saveKey).then(() => {
                     const faltasInt = app.faltasIntegracao ? app.faltasIntegracao.sinalizarFaltasTurma(t) : [];
                     if (app.faltasIntegracao) app.faltasIntegracao.updateHeaderPill();
                     const extraFaltaMsg = faltasInt.length > 0
                         ? `<br><br><span class="text-amber-700 dark:text-amber-300 font-bold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${faltasInt.length} falta(s) sinalizada(s) na aba Faltas na Integração.</span>`
                         : '';
                     app.ui.showAlert("Turma Finalizada como Integrados!", `${presentes.length} novos colaboradores foram confirmados e integrados com sucesso.${extraFaltaMsg}`, faltasInt.length > 0 ? "warning" : "success");
-                    app.ui.renderTab('diario_bordo', true);
+                }).catch((err) => {
+                    console.error("Erro ao finalizar integração na nuvem:", err);
+                    app.ui.showAlert("Salvo Localmente (Verifique Conexão)", "A integração foi marcada como finalizada localmente, mas houve falha ao sincronizar com a nuvem.", "warning");
                 });
             },
 
@@ -16426,14 +16499,127 @@ storage: {
                 }
             },
 
-            // --- SINCRONIZAÇÃO DE FILTROS E ESTADO NA URL (QUERY PARAMS) ---
+            // --- HISTÓRICO INTERNO DE NAVEGAÇÃO (VOLTAR / AVANÇAR DENTRO DO PORTAL) ---
+            navHistory: {
+                stack: [],
+                index: -1,
+                maxEntries: 60,
+                _shortcutsBound: false,
+                initShortcuts() {
+                    if (this._shortcutsBound) return;
+                    this._shortcutsBound = true;
+                    window.addEventListener('keydown', (e) => {
+                        if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                        const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+                        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+                        if (e.key === 'ArrowLeft') {
+                            if (this.canGoBack()) { e.preventDefault(); this.back(); }
+                        } else if (e.key === 'ArrowRight') {
+                            if (this.canGoForward()) { e.preventDefault(); this.forward(); }
+                        }
+                    });
+                },
+                _getTabLabel(tabId) {
+                    if (!tabId) return '';
+                    const lists = [app.ui?.menusAdmin || [], app.ui?.menusUser || []];
+                    for (const grpList of lists) {
+                        for (const grp of grpList) {
+                            const found = (grp?.items || []).find(i => i && i.id === tabId);
+                            if (found && found.label) return found.label;
+                        }
+                    }
+                    return String(tabId).replace(/_/g, ' ');
+                },
+                record(tabId) {
+                    if (!tabId) return;
+                    if (this.index >= 0 && this.stack[this.index] === tabId) {
+                        this.updateButtons();
+                        return;
+                    }
+                    if (this.index < this.stack.length - 1) {
+                        this.stack = this.stack.slice(0, this.index + 1);
+                    }
+                    this.stack.push(tabId);
+                    if (this.stack.length > this.maxEntries) {
+                        this.stack = this.stack.slice(this.stack.length - this.maxEntries);
+                    }
+                    this.index = this.stack.length - 1;
+                    this.updateButtons();
+                },
+                canGoBack() {
+                    return this.index > 0;
+                },
+                canGoForward() {
+                    return this.index >= 0 && this.index < this.stack.length - 1;
+                },
+                back() {
+                    if (!this.canGoBack()) return false;
+                    this.index -= 1;
+                    const target = this.stack[this.index];
+                    this._syncBrowserHistoryReplace(target);
+                    if (app.ui && typeof app.ui.renderTab === 'function') {
+                        app.ui.renderTab(target, false, { fromHistory: true });
+                    }
+                    this.updateButtons();
+                    return true;
+                },
+                forward() {
+                    if (!this.canGoForward()) return false;
+                    this.index += 1;
+                    const target = this.stack[this.index];
+                    this._syncBrowserHistoryReplace(target);
+                    if (app.ui && typeof app.ui.renderTab === 'function') {
+                        app.ui.renderTab(target, false, { fromHistory: true });
+                    }
+                    this.updateButtons();
+                    return true;
+                },
+                _syncBrowserHistoryReplace(tabId) {
+                    try {
+                        const params = new URLSearchParams(window.location.search);
+                        params.set('tab', tabId);
+                        if (app.currentMonth) params.set('mes', app.currentMonth);
+                        const newUrl = window.location.pathname + '?' + params.toString() + window.location.hash;
+                        window.history.replaceState({ tab: tabId, mes: app.currentMonth || '', navIdx: this.index }, '', newUrl);
+                    } catch (e) {}
+                },
+                updateButtons() {
+                    const hasBack = this.canGoBack();
+                    const hasFwd = this.canGoForward();
+                    const backTitle = hasBack ? `Voltar para ${this._getTabLabel(this.stack[this.index - 1])} (Alt + ←)` : 'Sem página anterior';
+                    const fwdTitle = hasFwd ? `Avançar para ${this._getTabLabel(this.stack[this.index + 1])} (Alt + →)` : 'Sem próxima página';
+                    ['header-hist-back-btn', 'rail-hist-back-btn', 'subbar-hist-back-btn'].forEach(id => {
+                        const btn = document.getElementById(id);
+                        if (!btn) return;
+                        btn.disabled = !hasBack;
+                        btn.title = backTitle;
+                        btn.setAttribute('aria-disabled', String(!hasBack));
+                    });
+                    ['header-hist-fwd-btn', 'rail-hist-fwd-btn', 'subbar-hist-fwd-btn'].forEach(id => {
+                        const btn = document.getElementById(id);
+                        if (!btn) return;
+                        btn.disabled = !hasFwd;
+                        btn.title = fwdTitle;
+                        btn.setAttribute('aria-disabled', String(!hasFwd));
+                    });
+                }
+            },
+
+            // --- SINCRONIZAÇÃO DE FILTROS E ESTADO NA URL (QUERY PARAMS + HISTÓRICO DO NAVEGADOR) ---
             urlState: {
                 isHandlingPopState: false,
+                _initialized: false,
                 init() {
+                    if (app.navHistory) app.navHistory.initShortcuts();
+                    if (this._listenerBound) return;
+                    this._listenerBound = true;
                     window.addEventListener('popstate', (e) => {
                         this.isHandlingPopState = true;
-                        this.applyFromUrl();
-                        this.isHandlingPopState = false;
+                        try {
+                            this.applyFromUrl(e && e.state ? e.state : null);
+                        } finally {
+                            this.isHandlingPopState = false;
+                        }
                     });
                 },
                 getParams() {
@@ -16445,47 +16631,69 @@ storage: {
                 },
                 set(key, value) {
                     if (this.isHandlingPopState) return;
-                    const params = this.getParams();
-                    if (value === undefined || value === null || value === '' || value === 'all') {
-                        params.delete(key);
-                    } else {
-                        params.set(key, String(value));
-                    }
-                    const searchStr = params.toString() ? '?' + params.toString() : '';
-                    const newUrl = window.location.pathname + searchStr + window.location.hash;
-                    window.history.replaceState({ path: newUrl }, '', newUrl);
+                    try {
+                        const params = this.getParams();
+                        if (value === undefined || value === null || value === '' || value === 'all') {
+                            params.delete(key);
+                        } else {
+                            params.set(key, String(value));
+                        }
+                        const searchStr = params.toString() ? '?' + params.toString() : '';
+                        const newUrl = window.location.pathname + searchStr + window.location.hash;
+                        window.history.replaceState({ ...(window.history.state || {}), path: newUrl }, '', newUrl);
+                    } catch (e) {}
                 },
                 push(key, value) {
                     if (this.isHandlingPopState) return;
-                    const params = this.getParams();
-                    if (value === undefined || value === null || value === '' || value === 'all') {
-                        params.delete(key);
-                    } else {
-                        params.set(key, String(value));
-                    }
-                    const searchStr = params.toString() ? '?' + params.toString() : '';
-                    const newUrl = window.location.pathname + searchStr + window.location.hash;
-                    window.history.pushState({ path: newUrl }, '', newUrl);
+                    try {
+                        const params = this.getParams();
+                        if (value === undefined || value === null || value === '' || value === 'all') {
+                            params.delete(key);
+                        } else {
+                            params.set(key, String(value));
+                        }
+                        const searchStr = params.toString() ? '?' + params.toString() : '';
+                        const newUrl = window.location.pathname + searchStr + window.location.hash;
+                        window.history.pushState({ ...(window.history.state || {}), path: newUrl }, '', newUrl);
+                    } catch (e) {}
                 },
-                sync(tabId) {
+                sync(tabId, opts = null) {
                     if (this.isHandlingPopState) return;
+                    if (opts && (opts.silent || opts.fromHistory)) return;
                     const activeTab = tabId || app.currentTab || 'home';
-                    this.set('tab', activeTab);
-                    if (app.currentMonth) this.set('mes', app.currentMonth);
+                    try {
+                        const params = this.getParams();
+                        params.set('tab', activeTab);
+                        if (app.currentMonth) params.set('mes', app.currentMonth);
+                        const searchStr = params.toString() ? '?' + params.toString() : '';
+                        const newUrl = window.location.pathname + searchStr + window.location.hash;
+                        const stateObj = { tab: activeTab, mes: app.currentMonth || '', navIdx: app.navHistory ? app.navHistory.index : 0 };
+                        const prevTabInHistory = window.history.state && window.history.state.tab ? window.history.state.tab : null;
+                        if (!this._initialized || !prevTabInHistory || prevTabInHistory === activeTab) {
+                            window.history.replaceState(stateObj, '', newUrl);
+                            this._initialized = true;
+                        } else {
+                            window.history.pushState(stateObj, '', newUrl);
+                        }
+                    } catch (e) {}
                 },
-                applyFromUrl() {
+                applyFromUrl(popStateObj = null) {
                     const params = this.getParams();
-                    const tab = params.get('tab');
-                    const mes = params.get('mes');
+                    const tab = (popStateObj && popStateObj.tab) ? popStateObj.tab : params.get('tab');
+                    const mes = (popStateObj && popStateObj.mes) ? popStateObj.mes : params.get('mes');
                     if (mes && /^\d{4}-\d{2}$/.test(mes)) {
                         app.currentMonth = mes;
                         const sel = document.getElementById('selected-month') || document.getElementById('global-month');
                         if (sel) sel.value = mes;
                     }
                     if (tab && app.ui && typeof app.ui.renderTab === 'function') {
-                        if (app.currentUser || app.isAdmin) {
-                            app.ui.renderTab(tab, true);
+                        if (app.navHistory && typeof popStateObj?.navIdx === 'number' && app.navHistory.stack[popStateObj.navIdx] === tab) {
+                            app.navHistory.index = popStateObj.navIdx;
                         }
+                        if (app.currentUser || app.isAdmin) {
+                            app.ui.renderTab(tab, false, { fromHistory: true });
+                        }
+                        if (app.navHistory) app.navHistory.updateButtons();
                     }
                 }
             },
@@ -20585,7 +20793,7 @@ storage: {
                 ],
                 menusAdmin: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
-                    { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'dashboard_adm', label:'Visão Executiva'}, {id:'analitico_visao_geral', label:'Visão Geral (Setores)'}, {id:'hierarquia', label:'Equipe, Hierarquia & Span'}, {id:'span_operacoes', label:'Span & Cobertura'}, {id:'implantacao_ia', label:'Implantação IA (Harmony)'}, {id:'meu_painel', label:'Visão Individual'}] },
+                    { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'visao_gerencial_dev', label:'Painel 360° (Dev)'}, {id:'dashboard_adm', label:'Bônus & Metas'}, {id:'analitico_visao_geral', label:'Setorial (RH)'}, {id:'hierarquia', label:'Equipe & Hierarquia'}, {id:'span_operacoes', label:'Cobertura (Span)'}, {id:'implantacao_ia', label:'Harmony IA'}, {id:'meu_painel', label:'Meu Painel'}] },
                     { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
                     { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'gestao_laudos', label:'Gestão de Laudos'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Guias', icon: 'fa-book-open', items: [{id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Calc. Produtividade'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
@@ -20642,13 +20850,14 @@ storage: {
                             if (!base.includes('treinamentos')) base.push('treinamentos');
                         }
                         if (g !== 'Dev') {
-                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
+                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
                         } else {
+                            if (!base.includes('visao_gerencial_dev')) base.push('visao_gerencial_dev');
                             if (!base.includes('bi_banco_horas')) base.push('bi_banco_horas');
                             if (!base.includes('mint_zen_teste')) base.push('mint_zen_teste');
                         }
                         if (g === 'R&S') {
-                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'gestao_laudos' && id !== 'laudos_atendimento');
+                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'gestao_laudos' && id !== 'laudos_atendimento');
                             if (!base.includes('faltas_integracao')) base.push('faltas_integracao');
                         } else if (!['Gestor', 'Gerente', 'Dev'].includes(g)) {
                             base = base.filter(id => id !== 'faltas_integracao' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'gestao_laudos');
@@ -20738,10 +20947,11 @@ storage: {
                     }
 
                     if (['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo)) {
-                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['visao_gerencial_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         if (tipo !== 'Dev') {
-                            savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
+                            savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
                         } else {
+                            if (!savedTabs.includes('visao_gerencial_dev')) savedTabs.push('visao_gerencial_dev');
                             if (!savedTabs.includes('bi_banco_horas')) savedTabs.push('bi_banco_horas');
                             if (!savedTabs.includes('mint_zen_teste')) savedTabs.push('mint_zen_teste');
                         }
@@ -20762,19 +20972,19 @@ storage: {
                         if (!hasAnyAdminSaved || savedTabs.length <= 2) {
                             const merged = [...new Set([...savedTabs, ...presetTabs])].filter(id => id !== 'demandas_gestores');
                             if (tipo === 'Dev') return merged;
-                            if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
-                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'mint_zen_teste');
+                            if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
+                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
                         }
                         if (['Gestor', 'Gerente', 'Dev', 'Jovem Aprendiz'].includes(tipo) && !savedTabs.includes('hierarquia')) savedTabs.push('hierarquia');
                         return [...new Set(savedTabs)];
                     }
                     if (tipo === 'R&S') {
-                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'laudos_atendimento' && id !== 'demandas_gestores' && id !== 'mint_zen_teste');
+                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'laudos_atendimento' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
                         if (!savedTabs.includes('faltas_integracao')) savedTabs.push('faltas_integracao');
                         return [...new Set(savedTabs)];
                     }
-                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao');
-                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'faltas_integracao'))];
+                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'faltas_integracao');
+                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'faltas_integracao'))];
                 },
 
                 alterarGrupoAcessoRapido(matricula, novoGrupo) {
@@ -24165,7 +24375,7 @@ storage: {
                         const userAbas = this.getEffectiveUserTabs(app.currentUser);
                         const tipo = app.currentUser.tipoAcesso || 'Qualidade';
                         const isPerfilGestao = ['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo);
-                        const adminOnlyIds = ['dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['visao_gerencial_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         const hasAdminTabs = isPerfilGestao || userAbas.some(id => adminOnlyIds.includes(id));
 
                         if (hasAdminTabs) {
@@ -24366,6 +24576,11 @@ storage: {
 
                     app.currentTab = tabId;
                     localStorage.setItem('soft_session_tab', tabId);
+                    if (!opts || (!opts.fromHistory && !opts.silent)) {
+                        if (app.navHistory && typeof app.navHistory.record === 'function') {
+                            app.navHistory.record(tabId);
+                        }
+                    }
 
                     // Rastreamento automático dos módulos mais acessados pelo usuário para o Speed Dial
                     if (tabId && tabId !== 'home') {
@@ -24491,6 +24706,13 @@ storage: {
                                     app.mintZenTeste.renderView(viewDiv);
                                 }
                             }
+                            else if(tabId === 'visao_gerencial_dev') {
+                                if (!app.hasAdminAccess('visao_gerencial_dev')) {
+                                    viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">Esta Visão Gerencial Executiva 360° está em homologação exclusiva para o perfil Desenvolvedor.</p></div>';
+                                } else if (app.visaoGerencialExec) {
+                                    app.visaoGerencialExec.renderView(viewDiv);
+                                }
+                            }
                             else if(tabId === 'gestao_reportes') { this.abrirModalGestaoReportesDev(); return; }
                             else if(tabId === 'calc_monitorias') this.renderView_CalcMonitorias(viewDiv);
                             else if(tabId === 'legal') this.renderView_Legal(viewDiv);
@@ -24607,9 +24829,10 @@ storage: {
                     
                     viewDiv.classList.remove('hidden');
 
-                    // Sincroniza filtros e estado na URL, digitação suave e alternadores de senha
+                    // Sincroniza filtros e estado na URL, histórico de abas, digitação suave e alternadores de senha
                     try {
-                        if (app.urlState && typeof app.urlState.sync === 'function') app.urlState.sync(tabId);
+                        if (app.urlState && typeof app.urlState.sync === 'function') app.urlState.sync(tabId, opts);
+                        if (app.navHistory && typeof app.navHistory.updateButtons === 'function') app.navHistory.updateButtons();
                         if (typeof this.attachPasswordToggles === 'function') this.attachPasswordToggles();
                         if (typeof this.initSmoothTyping === 'function') this.initSmoothTyping(viewDiv);
                     } catch (e) {}
@@ -40426,24 +40649,31 @@ storage: {
                         }
                     }
                     const isOpMat = (mat) => Boolean(app.admin && typeof app.admin._isMatriculaOperador === 'function' && app.admin._isMatriculaOperador(mat));
-                    let rankingArray = (state.ranking || []).filter(r => r && !isOpMat(r.matricula));
+                    const normMat = (m) => (app.storage && typeof app.storage._normalizeMat === 'function')
+                        ? app.storage._normalizeMat(m)
+                        : String(m || '').trim().toUpperCase();
+                    const qualUsersAll = (typeof app.getQualidadeUsers === 'function' ? app.getQualidadeUsers() : (app.users || []).filter(u => u && typeof app.isUserQualidade === 'function' && app.isUserQualidade(u)))
+                        .filter(u => u && !isOpMat(u.matricula));
+
+                    let rankingArray = (state.ranking || []).filter(r => r && !isOpMat(r.matricula)).map(r => ({ ...r }));
                     let usandoFallbackUsersMonitorias = false;
-                    if (rankingArray.length === 0 && canManageMon) {
-                        const fallbackUsers = (app.users || []).filter(u => {
-                            if (!u || typeof u !== 'object') return false;
-                            if (typeof app.isUserQualidade === 'function' && !app.isUserQualidade(u)) return false;
-                            if (isOpMat(u.matricula)) return false;
-                            const resM = u.results && u.results[app.currentMonth];
-                            const realG1 = Number(resM && resM.g1 ? resM.g1.real : 0) || 0;
-                            const hasG2 = Number(resM && resM.g2 ? resM.g2.meta : 0) > 0;
-                            return realG1 > 0 || hasG2;
-                        }).map(u => {
-                            const resM = u.results[app.currentMonth] || {};
+
+                    if (canManageMon) {
+                        if (rankingArray.length === 0 && qualUsersAll.length > 0) {
+                            usandoFallbackUsersMonitorias = true;
+                        }
+                        const presentMats = new Set(rankingArray.map(r => normMat(r.matricula)).filter(Boolean));
+                        qualUsersAll.forEach(u => {
+                            const km = normMat(u.matricula);
+                            if (!km || presentMats.has(km)) return;
+                            presentMats.add(km);
+                            const resM = (u.results && u.results[app.currentMonth]) ? u.results[app.currentMonth] : {};
                             const total = Math.round(Number(resM.g1 ? resM.g1.real : 0) || 0);
                             const isentaMeta = Boolean(resM.g1 && resM.g1.isento);
-                            const meta = isentaMeta ? 0 : (Number(resM.g1 && resM.g1.meta) || 400);
+                            const baseMeta = Number(resM.g1 && resM.g1.meta) || 400;
+                            const meta = baseMeta;
                             const falta = isentaMeta ? 0 : Math.max(0, meta - total);
-                            return {
+                            rankingArray.push({
                                 matricula: u.matricula,
                                 nome: u.nome,
                                 total,
@@ -40451,13 +40681,10 @@ storage: {
                                 falta,
                                 isentaMeta,
                                 pendenteFeedback: 0,
-                                status: isentaMeta ? 'Isento' : (total >= meta ? 'Concluído' : 'Em Andamento')
-                            };
-                        }).sort((a, b) => (b.total || 0) - (a.total || 0));
-                        if (fallbackUsers.length > 0) {
-                            rankingArray = fallbackUsers;
-                            usandoFallbackUsersMonitorias = true;
-                        }
+                                operacao: (Array.isArray(u.operacoes) && u.operacoes[0]) || 'Geral',
+                                status: isentaMeta ? 'Isento' : (total >= meta ? 'Concluído' : (total > 0 ? 'Em Andamento' : 'Zerado'))
+                            });
+                        });
                     }
                     const projCtx = app.utils.getMonitoriaProjectionContext(app.currentMonth, state);
                     
@@ -40827,8 +41054,9 @@ storage: {
                                         <tbody class="divide-y divide-slate-200/50 dark:divide-slate-800/60">
                         `;
                         
-                        rankingArray.sort((a,b) => b.total - a.total).forEach(r => {
-                            const userObj = app.users.find(u => u.matricula === r.matricula) || { nome: r.nome, foto: null };
+                        rankingArray.sort((a, b) => (b.total || 0) - (a.total || 0) || String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR')).forEach(r => {
+                            const rMatNorm = normMat(r.matricula);
+                            const userObj = app.users.find(u => normMat(u.matricula) === rMatNorm) || { nome: r.nome, foto: null };
                             const avatar = userObj.foto || `https://ui-avatars.com/api/?name=${encodeURIComponent(userObj.nome)}&background=cbd5e1&color=ffffff`;
                             
                             let isIsento = r.isentaMeta === true;
@@ -40842,18 +41070,21 @@ storage: {
                             let pct = mCalc.pct;
                             
                             html += `
-                                <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                                <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${r.total === 0 && !isIsento ? 'bg-rose-50/30 dark:bg-rose-950/10' : ''}">
                                     <td class="py-3.5 px-4 flex items-center gap-3">
                                         <img src="${avatar}" class="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 shadow-sm object-cover">
                                         <div>
                                             <div class="font-bold text-sm flex items-center gap-2 flex-wrap">
                                                 <span onclick="app.admin.abrirModalMonitoriaManual('${r.matricula}')" class="cursor-pointer hover:underline transition-colors" style="color: var(--theme-color, #2563eb);" title="Abrir Calculadora / Editar Lançamento">${userObj.nome}</span> 
+                                                ${(r.total === 0 && !isIsento) ? `
+                                                    <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800 px-1.5 py-0.5 rounded-md text-[9px] uppercase tracking-wider font-black">Sem produção</span>
+                                                ` : ''}
                                                 ${(r.totalManual > 0 || (app.monitoriasData?.lancamentosManuais?.[r.matricula]?.totalManual > 0)) ? `
                                                     <span onclick="app.admin.abrirModalMonitoriaManual('${r.matricula}')" class="cursor-pointer bg-emerald-100/90 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/80 dark:border-emerald-800 px-1.5 py-0.5 rounded-md text-[9px] uppercase tracking-wider font-black flex items-center gap-1" title="Lançamento manual fixado (não apaga ao atualizar relatórios)">
                                                         <i class="fa-solid fa-lock text-[8px]"></i> Manual +${r.totalManual || app.monitoriasData?.lancamentosManuais?.[r.matricula]?.totalManual}
                                                     </span>
                                                 ` : ''}
-                                                <button onclick="app.admin.toggleIsentarMeta('${r.matricula}')" class="bg-slate-100/90 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 hover:bg-teal-100 dark:hover:bg-teal-900/40 hover:text-teal-700 dark:hover:text-teal-300 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700 text-[9px] uppercase tracking-widest font-black transition-colors" title="Isentar Colaborador da Meta de 400 Mensal">
+                                                <button type="button" data-mat="${String(r.matricula || '').replace(/"/g, '&quot;')}" onclick="app.admin.toggleIsentarMeta(this.dataset.mat)" class="cursor-pointer ${isIsento ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border-teal-300/80 dark:border-teal-700' : 'bg-slate-100/90 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700'} hover:bg-teal-100 dark:hover:bg-teal-900/40 hover:text-teal-700 dark:hover:text-teal-300 px-2 py-0.5 rounded-md border text-[9px] uppercase tracking-widest font-black transition-colors" title="Isentar Colaborador da Meta de 400 Mensal">
                                                     <i class="fa-solid ${isIsento ? 'fa-star text-teal-500' : 'fa-star-half-stroke'}"></i> ${isIsento ? 'Isento' : 'Isentar'}
                                                 </button>
                                             </div>
@@ -54239,11 +54470,22 @@ storage: {
                         rankingMap[man.matricula].isManual = true;
                     });
             
-                    // Recupera isenções anteriores antes de reescrever o ranking
+                    // Recupera isenções anteriores e garante inclusão de todos os Monitores (Qualidade) mesmo zerados
+                    const qualMatSet = new Set(
+                        (typeof app.getQualidadeUsers === 'function' ? app.getQualidadeUsers() : (app.users || []).filter(u => u && typeof app.isUserQualidade === 'function' && app.isUserQualidade(u)))
+                            .map(u => String(u.matricula || '').trim().toUpperCase())
+                            .filter(Boolean)
+                    );
+                    const normMatRecalc = (m) => (app.storage && typeof app.storage._normalizeMat === 'function')
+                        ? app.storage._normalizeMat(m)
+                        : String(m || '').trim().toUpperCase();
                     let oldRanking = (app.monitoriasData && app.monitoriasData.ranking) ? app.monitoriasData.ranking : [];
-                    let novoRanking = Object.values(rankingMap).filter(r => r.total > 0 || r.totalManual > 0).sort((a,b) => b.total - a.total).map(r => {
-                        let oldR = oldRanking.find(x => x.matricula === r.matricula);
-                        if(oldR && oldR.isentaMeta) {
+                    let novoRanking = Object.values(rankingMap).filter(r => r.total > 0 || r.totalManual > 0 || qualMatSet.has(String(r.matricula || '').trim().toUpperCase())).sort((a,b) => (b.total - a.total) || String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR')).map(r => {
+                        const rNorm = normMatRecalc(r.matricula);
+                        let oldR = oldRanking.find(x => x && normMatRecalc(x.matricula) === rNorm);
+                        const usrMatch = (app.users || []).find(u => u && normMatRecalc(u.matricula) === rNorm);
+                        const userIsento = Boolean(usrMatch?.results?.[app.currentMonth]?.g1?.isento);
+                        if ((oldR && oldR.isentaMeta) || (!oldR && userIsento)) {
                             r.isentaMeta = true;
                             r.falta = 0;
                         }
@@ -54279,6 +54521,7 @@ storage: {
                             
                             if (r) {
                                 usr.results[app.currentMonth]['g1'].real = r.total;
+                                usr.results[app.currentMonth]['g1'].isento = Boolean(r.isentaMeta);
                                 if(!usr.results[app.currentMonth]['g2']) usr.results[app.currentMonth]['g2'] = {meta: 0, real: 0};
                                 let metaCalculada = Math.max(r.metaFb || 0, r.pendenteFeedback || 0);
                                 usr.results[app.currentMonth]['g2'].meta = metaCalculada;
@@ -62377,21 +62620,88 @@ storage: {
                 },
 
                 toggleIsentarMeta(matricula) {
-                    if(!app.monitoriasData || !app.monitoriasData.ranking) return;
-                    const idx = app.monitoriasData.ranking.findIndex(r => r.matricula === matricula);
-                    if (idx > -1) {
-                        const row = app.monitoriasData.ranking[idx];
-                        row.isentaMeta = !row.isentaMeta;
-                        const metaBase = Number(row.meta) || 400;
-                        row.falta = row.isentaMeta ? 0 : Math.max(0, metaBase - (Number(row.total) || 0));
-                        app.allMonitorias[app.currentMonth] = app.monitoriasData;
-                        const savePromise = (app.storage && typeof app.storage.saveMonitorias === 'function')
-                            ? app.storage.saveMonitorias()
-                            : firebase.database().ref('sistema_bonificacao/monitorias').set(app.allMonitorias);
-                        savePromise.then(() => {
-                            app.ui.renderTab('import_monitorias', true);
-                        });
+                    const normMat = (m) => (app.storage && typeof app.storage._normalizeMat === 'function')
+                        ? app.storage._normalizeMat(m)
+                        : String(m || '').trim().toUpperCase();
+                    const targetNorm = normMat(matricula);
+                    if (!targetNorm) return;
+
+                    if (!app.monitoriasData || typeof app.monitoriasData !== 'object') {
+                        app.monitoriasData = { ranking: [], detalhes: {}, lancamentosManuais: {} };
                     }
+                    if (!Array.isArray(app.monitoriasData.ranking)) {
+                        app.monitoriasData.ranking = [];
+                    }
+
+                    let idx = app.monitoriasData.ranking.findIndex(r => r && normMat(r.matricula) === targetNorm);
+                    const usrMatch = (app.users || []).find(u => u && normMat(u.matricula) === targetNorm) || null;
+
+                    if (idx === -1) {
+                        if (!usrMatch) return;
+                        const resM = (usrMatch.results && usrMatch.results[app.currentMonth]) ? usrMatch.results[app.currentMonth] : {};
+                        const total = Math.round(Number(resM.g1 ? resM.g1.real : 0) || 0);
+                        const wasIsento = Boolean(resM.g1 && resM.g1.isento);
+                        const baseMeta = Number(resM.g1 && resM.g1.meta) || 400;
+                        app.monitoriasData.ranking.push({
+                            matricula: usrMatch.matricula || matricula,
+                            nome: usrMatch.nome || 'Monitor',
+                            total,
+                            meta: baseMeta,
+                            falta: wasIsento ? 0 : Math.max(0, baseMeta - total),
+                            isentaMeta: wasIsento,
+                            pendenteFeedback: 0,
+                            operacao: (Array.isArray(usrMatch.operacoes) && usrMatch.operacoes[0]) || 'Geral',
+                            status: wasIsento ? 'Isento' : (total >= baseMeta ? 'Concluído' : (total > 0 ? 'Em Andamento' : 'Zerado'))
+                        });
+                        idx = app.monitoriasData.ranking.length - 1;
+                    }
+
+                    const row = app.monitoriasData.ranking[idx];
+                    row.isentaMeta = !row.isentaMeta;
+                    const metaBase = Number(row.meta) || 400;
+                    const totalAtual = Number(row.total) || 0;
+                    row.meta = metaBase;
+                    row.falta = row.isentaMeta ? 0 : Math.max(0, metaBase - totalAtual);
+                    row.status = row.isentaMeta ? 'Isento' : (totalAtual >= metaBase ? 'Concluído' : (totalAtual > 0 ? 'Em Andamento' : 'Zerado'));
+
+                    if (usrMatch) {
+                        if (!usrMatch.results) usrMatch.results = {};
+                        if (!usrMatch.results[app.currentMonth]) usrMatch.results[app.currentMonth] = { status: 'pendente' };
+                        if (!usrMatch.results[app.currentMonth].g1) usrMatch.results[app.currentMonth].g1 = { meta: metaBase, real: totalAtual };
+                        usrMatch.results[app.currentMonth].g1.isento = row.isentaMeta;
+                    }
+
+                    if (!app.allMonitorias || typeof app.allMonitorias !== 'object') app.allMonitorias = {};
+                    app.allMonitorias[app.currentMonth] = app.monitoriasData;
+                    if (typeof localforage !== 'undefined') {
+                        localforage.setItem('soft_all_monitorias_hd', app.allMonitorias || {}).catch(() => {});
+                    }
+
+                    // Atualiza a tela imediatamente (evita esperar upload completo do nó monitorias)
+                    app.ui.renderTab('import_monitorias', true);
+
+                    const cleanRanking = (app.storage && typeof app.storage.sanitizeFirebaseObject === 'function')
+                        ? app.storage.sanitizeFirebaseObject(app.monitoriasData.ranking)
+                        : app.monitoriasData.ranking;
+
+                    const saveRankingPromise = (app.storage && typeof app.storage._writeFirebaseNodeFast === 'function' && app.currentMonth)
+                        ? app.storage._writeFirebaseNodeFast(`sistema_bonificacao/monitorias/${app.currentMonth}/ranking`, cleanRanking, 'PUT')
+                        : ((app.storage && typeof app.storage.saveMonitorias === 'function')
+                            ? app.storage.saveMonitorias()
+                            : firebase.database().ref('sistema_bonificacao/monitorias').set(app.allMonitorias));
+
+                    const saveUserPromise = (usrMatch && app.storage && typeof app.storage.saveUserByMatricula === 'function' && app.currentMonth)
+                        ? app.storage.saveUserByMatricula(usrMatch.matricula, {
+                            results: usrMatch.results
+                        }).catch(() => {})
+                        : Promise.resolve();
+
+                    Promise.all([saveRankingPromise, saveUserPromise]).catch((err) => {
+                        console.error('Erro ao salvar isenção de meta:', err);
+                        if (app.ui && typeof app.ui.showToast === 'function') {
+                            app.ui.showToast('Isenção aplicada localmente; erro ao sincronizar na nuvem.', 'warning');
+                        }
+                    });
                 },
 
                 execReprocessarPontuacoes() {
@@ -82164,17 +82474,26 @@ app.mintZenTeste = {
                     display: none !important;
                 }
                 body.portal-rail-test-mode #view-app > header {
-                    margin: 12px 16px 0 90px !important;
-                    top: 12px !important;
+                    margin: 0 16px 0 92px !important;
+                    top: 0 !important;
+                    z-index: 45 !important;
                     width: auto !important;
-                    border-radius: 20px !important;
-                    border: 1px solid rgba(255, 255, 255, 0.72) !important;
-                    box-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.14) !important;
+                    border-radius: 0 0 16px 16px !important;
+                    border: 1px solid rgba(15, 23, 42, 0.08) !important;
+                    border-top: 0 !important;
+                    background-color: rgba(255, 255, 255, 0.96) !important;
+                    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05) !important;
                     transition: margin-left 0.25s ease;
                 }
                 html.dark body.portal-rail-test-mode #view-app > header {
-                    border-color: rgba(51, 65, 85, 0.75) !important;
-                    box-shadow: 0 12px 30px -12px rgba(2, 6, 23, 0.5) !important;
+                    background-color: rgba(15, 23, 42, 0.96) !important;
+                    border-color: rgba(51, 65, 85, 0.85) !important;
+                    border-top: 0 !important;
+                    box-shadow: 0 2px 6px rgba(2, 6, 23, 0.45) !important;
+                }
+                @media print {
+                    #mz-global-icon-rail, #view-app > header, #trein-exec-drawer, .exec-no-print { display: none !important; }
+                    body.portal-rail-test-mode #main-content-shell { padding-left: 0 !important; margin: 0 !important; }
                 }
                 body.portal-rail-test-mode #main-content-shell {
                     padding-left: 92px !important;
@@ -82217,38 +82536,49 @@ app.mintZenTeste = {
                 animation: none !important;
             }
 
-            /* Cards elegantes em dashboards comuns (preserva intactos Apresentação de Resultados & Dental Uni) */
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .glass-card,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-2xl.bg-white,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-3xl.bg-white,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-2xl[class*="bg-white/"],
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-3xl[class*="bg-white/"],
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-2xl.border.shadow-sm,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-3xl.border.shadow-sm,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .sl-dash-card {
+            /* Cards elegantes em dashboards comuns (preserva intactos Apresentação de Resultados, Dental Uni e Visão Executiva 360°) */
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .glass-card,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-2xl.bg-white,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-3xl.bg-white,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-2xl[class*="bg-white/"],
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-3xl[class*="bg-white/"],
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-2xl.border.shadow-sm,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-3xl.border.shadow-sm,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .sl-dash-card {
                 border-radius: 22px !important;
                 border-color: rgba(15, 23, 42, 0.06) !important;
                 box-shadow: 0 2px 12px -3px rgba(15, 23, 42, 0.05) !important;
                 transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.26s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease !important;
             }
-            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .glass-card,
-            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-2xl.bg-white,
-            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-3xl.bg-white,
-            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-2xl.border.shadow-sm,
-            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-3xl.border.shadow-sm,
-            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .sl-dash-card {
+            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .glass-card,
+            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-2xl.bg-white,
+            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-3xl.bg-white,
+            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-2xl.border.shadow-sm,
+            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-3xl.border.shadow-sm,
+            html.dark body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .sl-dash-card {
                 border-color: rgba(255, 255, 255, 0.07) !important;
                 box-shadow: 0 4px 18px -4px rgba(0, 0, 0, 0.35) !important;
             }
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .glass-card:hover,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-2xl.bg-white:hover,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-3xl.bg-white:hover,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-2xl[class*="bg-white/"]:hover,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .rounded-3xl[class*="bg-white/"]:hover,
-            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni) .sl-dash-card:hover {
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .glass-card:hover,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-2xl.bg-white:hover,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-3xl.bg-white:hover,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-2xl[class*="bg-white/"]:hover,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .rounded-3xl[class*="bg-white/"]:hover,
+            body.portal-rail-test-mode .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) .sl-dash-card:hover {
                 transform: translateY(-4px) !important;
                 box-shadow: 0 20px 40px -14px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(var(--theme-r), var(--theme-g), var(--theme-b), 0.14) !important;
                 border-color: rgba(var(--theme-r), var(--theme-g), var(--theme-b), 0.30) !important;
+            }
+            #view-container-visao_gerencial_dev .exec-surface {
+                border: 1px solid rgba(15, 23, 42, 0.06);
+                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+            }
+            html.dark #view-container-visao_gerencial_dev .exec-surface {
+                border-color: rgba(255, 255, 255, 0.08);
+                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+            }
+            #view-container-visao_gerencial_dev .tabular-nums {
+                font-variant-numeric: tabular-nums;
             }
         `;
         document.head.appendChild(style);
@@ -83028,6 +83358,15 @@ app.mintZenTeste = {
                         </div>
                     </div>
                 </div>
+                <!-- Botões rápidos Voltar / Avançar sempre visíveis na lateral -->
+                <div class="flex items-center justify-center gap-1 w-full">
+                    <button id="rail-hist-back-btn" type="button" onclick="app.navHistory && app.navHistory.back()" disabled class="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer" title="Voltar">
+                        <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
+                    </button>
+                    <button id="rail-hist-fwd-btn" type="button" onclick="app.navHistory && app.navHistory.forward()" disabled class="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer" title="Avançar">
+                        <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+                    </button>
+                </div>
             </div>
 
             <div class="flex flex-col items-center gap-3 py-2 w-full">
@@ -83075,21 +83414,29 @@ app.mintZenTeste = {
             let subBar = existingSubBar || document.createElement('div');
             subBar.id = 'sl-active-subnav-bar';
             if (activeGroup && activeGroup.items.length > 1) {
-                subBar.className = 'hidden md:flex items-center gap-1.5 w-full px-3.5 py-2 overflow-x-auto no-scrollbar';
+                subBar.className = 'hidden md:flex flex-nowrap items-center gap-1 w-full px-5 py-0 overflow-x-auto no-scrollbar';
                 subBar.innerHTML = `
-                    <span class="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1 shrink-0">${activeGroup.group}:</span>
+                    <div class="inline-flex items-center gap-0.5 mr-2 pr-2 border-r border-slate-200 dark:border-slate-700 shrink-0">
+                        <button id="subbar-hist-back-btn" type="button" onclick="app.navHistory && app.navHistory.back()" disabled class="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer" title="Voltar">
+                            <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
+                        </button>
+                        <button id="subbar-hist-fwd-btn" type="button" onclick="app.navHistory && app.navHistory.forward()" disabled class="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer" title="Avançar">
+                            <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </div>
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-2 shrink-0">${activeGroup.group}:</span>
                     ${activeGroup.items.map(sub => {
                         const subActive = normTab(sub.id) === currentNorm;
                         const subPend = pendingMap[sub.id] || pendingMap[normTab(sub.id)];
                         return `
                             <button type="button" onclick="app.ui.renderTab('${sub.id}', true)"
-                                class="relative px-3 py-1.5 rounded-xl text-xs whitespace-nowrap flex items-center gap-1.5 transition-all cursor-pointer ${subActive
-                                    ? 'font-bold text-white shadow-xs'
-                                    : 'font-medium text-slate-500 dark:text-slate-400 bg-slate-100/70 dark:bg-slate-800/70 hover:bg-slate-200/70 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-white'}"
-                                style="${subActive ? 'background-color: var(--theme-color);' : ''}">
-                                <i data-lucide="${this._getTabIcon(sub.id)}" class="w-3.5 h-3.5"></i>
+                                class="relative px-2.5 py-2.5 text-[12px] whitespace-nowrap flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${subActive
+                                    ? 'font-bold text-slate-900 dark:text-white'
+                                    : 'font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white border-transparent'}"
+                                style="${subActive ? 'border-bottom-color: var(--theme-color);' : ''}">
+                                <i data-lucide="${this._getTabIcon(sub.id)}" class="w-3.5 h-3.5 ${subActive ? 'opacity-100' : 'opacity-70'}"></i>
                                 <span>${sub.label}</span>
-                                ${subPend ? `<span class="w-2 h-2 rounded-full ${subActive ? 'bg-white' : 'bg-rose-500'} shrink-0" title="${subPend.label}"></span>` : ''}
+                                ${subPend ? `<span class="w-1.5 h-1.5 rounded-full ${subActive ? 'bg-indigo-600' : 'bg-rose-500'} shrink-0" title="${subPend.label}"></span>` : ''}
                             </button>
                         `;
                     }).join('')}
@@ -83101,6 +83448,9 @@ app.mintZenTeste = {
         }
 
         this.refreshIcons();
+        if (app.navHistory && typeof app.navHistory.updateButtons === 'function') {
+            app.navHistory.updateButtons();
+        }
     },
 
     _renderClay3DAsset(variant) {
@@ -87551,6 +87901,2602 @@ app.laudosAtendimento = {
 
                 <!-- Lista Completa -->
                 <div>${this._buildLaudosListHtml(filtered, true)}</div>
+            </div>
+        `;
+    }
+};
+
+
+app.visaoGerencialExec = {
+    _ui: {
+        viewMode: 'geral',
+        opFilter: 'TODAS',
+        gestorFilter: 'TODOS',
+        treinPeriodo: 'mes',
+        treinInstrutor: 'TODOS',
+        treinSortBy: 'prev',
+        treinSortDir: 'desc',
+        treinDrawerOp: '',
+        bonSearch: '',
+        bonStatus: 'TODOS'
+    },
+    _syncInFlight: false,
+    _lastSyncTs: 0,
+    _lastSyncLabel: '',
+    _aprCache: {},
+
+    _esc(v) {
+        if (app.utils && typeof app.utils.escapeHtml === 'function') return app.utils.escapeHtml(v);
+        return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    },
+
+    _norm(v) {
+        return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+    },
+
+    _pl(n, singular, plural) {
+        return Number(n) === 1 ? singular : plural;
+    },
+
+    _fmtNum(val, decimals = 1) {
+        const n = Number(val);
+        return (Number.isFinite(n) ? n : 0).toLocaleString('pt-BR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    },
+
+    _fmtPct(val, decimals = 1) {
+        return `${this._fmtNum(val, decimals)}%`;
+    },
+
+    _fmtBrl(val) {
+        const n = Number(val);
+        return (Number.isFinite(n) ? n : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    },
+
+    _getPrevMonthYm(ym) {
+        const m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
+        if (!m) return '';
+        let y = Number(m[1]), mo = Number(m[2]) - 1;
+        if (mo < 1) { mo = 12; y -= 1; }
+        return `${y}-${String(mo).padStart(2, '0')}`;
+    },
+
+    _formatMonthShortBr(ym) {
+        const meses = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+        const m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
+        if (!m) return ym || '';
+        return meses[Math.max(0, Math.min(11, Number(m[2]) - 1))] || '';
+    },
+
+    _isCategoriaInternaOp(nome) {
+        const n = this._norm(nome);
+        if (!n) return true;
+        return /^(QUALIDADE\s*[-–]|FORMULARIOS?\s*NEUTROS?|TREINAMENTO\s*INTERNO|ADMINISTRATIVO|DIRETORIA|RECURSOS\s*HUMANOS)\b/.test(n) ||
+            /\bFORMULARIOS?\s*NEUTROS?\b/.test(n);
+    },
+
+    _matchOp(opVal) {
+        if (!this._ui.opFilter || this._ui.opFilter === 'TODAS') return true;
+        return this._norm(opVal) === this._norm(this._ui.opFilter);
+    },
+
+    _formatDataBr(iso) {
+        if (!iso) return '--/--/----';
+        const s = String(iso).trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10).split('-').reverse().join('/');
+        return s;
+    },
+
+    _toArr(v) {
+        if (Array.isArray(v)) return v;
+        if (v && typeof v === 'object') return Object.values(v);
+        return [];
+    },
+
+    setFilter(patch = {}) {
+        Object.assign(this._ui, patch);
+        const container = document.getElementById('view-container-visao_gerencial_dev');
+        if (container) this.renderView(container, { skipAutoSync: true });
+    },
+
+    syncAll(force = false) {
+        if (window.__TEST_MODE__) return Promise.resolve();
+        const now = Date.now();
+        if (this._syncInFlight) return Promise.resolve();
+        if (!force && (now - this._lastSyncTs < 25000)) return Promise.resolve();
+
+        this._syncInFlight = true;
+        const maxAge = force ? 0 : 25000;
+        const jobs = [];
+        try {
+            if (app.storage) {
+                if (typeof app.storage.ensureActionsLoaded === 'function') jobs.push(Promise.resolve(app.storage.ensureActionsLoaded(null, { maxAgeMs: maxAge })).catch(() => {}));
+                if (typeof app.storage.ensureAtasLoaded === 'function') jobs.push(Promise.resolve(app.storage.ensureAtasLoaded(null, { maxAgeMs: maxAge })).catch(() => {}));
+                if (typeof app.storage.ensureMonitoriasLoaded === 'function') jobs.push(Promise.resolve(app.storage.ensureMonitoriasLoaded()).catch(() => {}));
+                if (typeof app.storage.refreshApresentacoesFromCloud === 'function') jobs.push(Promise.resolve(app.storage.refreshApresentacoesFromCloud(force)).catch(() => {}));
+                if (typeof app.storage.ensureAnatelLoaded === 'function') jobs.push(Promise.resolve(app.storage.ensureAnatelLoaded(force)).catch(() => {}));
+            }
+            if (app.pdcaTeste && typeof app.pdcaTeste.ensureLoaded === 'function') jobs.push(Promise.resolve(app.pdcaTeste.ensureLoaded(force)).catch(() => {}));
+            if (app.chamadosGlpi && typeof app.chamadosGlpi.ensureLoaded === 'function') jobs.push(Promise.resolve(app.chamadosGlpi.ensureLoaded(force)).catch(() => {}));
+            if (app.laudosAtendimento && typeof app.laudosAtendimento.ensureLoaded === 'function') jobs.push(Promise.resolve(app.laudosAtendimento.ensureLoaded(force)).catch(() => {}));
+        } catch (e) {}
+
+        return Promise.all(jobs).finally(() => {
+            this._syncInFlight = false;
+            this._lastSyncTs = Date.now();
+            try { this._lastSyncLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); } catch (e) {}
+            if (app.currentTab === 'visao_gerencial_dev') {
+                const container = document.getElementById('view-container-visao_gerencial_dev');
+                if (container) this.renderView(container, { skipAutoSync: true });
+            }
+        });
+    },
+
+    _getCanonicalOpsList() {
+        if (typeof app.syncOperacoesFromSetorial === 'function') {
+            try { app.syncOperacoesFromSetorial(); } catch (e) {}
+        }
+        const opsSet = typeof app.getOperacoesSetoriais === 'function' ? (app.getOperacoesSetoriais() || []) : [];
+        const byNorm = new Map();
+        opsSet.forEach(o => {
+            if (!o || !o.nome) return;
+            const nome = app.utils?.fixEncoding ? app.utils.fixEncoding(String(o.nome).trim()) : String(o.nome).trim();
+            const k = this._norm(nome);
+            if (!k) return;
+            const prev = byNorm.get(k);
+            const hc = parseInt(o.headcount, 10) || 0;
+            if (!prev || hc > prev.hc) byNorm.set(k, { nome, key: k, hc });
+        });
+        const list = Array.from(byNorm.values()).filter(o => !this._isCategoriaInternaOp(o.nome));
+        const hasAnyHc = list.some(o => o.hc > 0);
+        return (hasAnyHc ? list.filter(o => o.hc > 0) : list).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    },
+
+    _collectQualidadeMonitorias() {
+        const prevGestorFilter = app.ui.dashAdmGestorFilter;
+        let dataDash;
+        try {
+            app.ui.dashAdmGestorFilter = this._ui.gestorFilter || 'TODOS';
+            dataDash = (typeof app.ui._computeDashboardAdmData === 'function') ? app.ui._computeDashboardAdmData() : {
+                qualidadeUsers: [], gestoresList: [], totalCusto: 0, somaPct: 0, usersComResultado: 0,
+                goalCards: [], agentRows: [], pendentes: [], totalMetaMonitorias: 0, totalRealizadoMonitorias: 0
+            };
+        } finally {
+            app.ui.dashAdmGestorFilter = prevGestorFilter;
+        }
+
+        const monState = app.monitoriasData || {};
+        const hasProjCtx = Boolean(app.utils && typeof app.utils.getMonitoriaProjectionContext === 'function' && typeof app.utils.calcMonitoriaProjection === 'function');
+        const projCtx = hasProjCtx
+            ? app.utils.getMonitoriaProjectionContext(app.currentMonth, monState)
+            : { totalWorkingDays: 22, effectivePassedDays: 1, remainingWorkingDays: 21, isPastMonth: false, isFutureMonth: false, basisLabel: '' };
+
+        const isOpMat = (mat) => Boolean(app.admin && typeof app.admin._isMatriculaOperador === 'function' && app.admin._isMatriculaOperador(mat));
+        const rankingRaw = (monState.ranking || []).filter(r => r && !isOpMat(r.matricula));
+        const rankByMat = new Map();
+        const rankByName = new Map();
+        rankingRaw.forEach(r => {
+            const km = app.storage && app.storage._normalizeMat ? app.storage._normalizeMat(r.matricula) : String(r.matricula || '').trim().toUpperCase();
+            if (km) rankByMat.set(km, r);
+            const kn = this._norm(r.nome);
+            if (kn) rankByName.set(kn, r);
+        });
+
+        let agentRows = (dataDash.agentRows || []).map(a => {
+            const km = app.storage && app.storage._normalizeMat ? app.storage._normalizeMat(a.matricula) : String(a.matricula || '').trim().toUpperCase();
+            const rMon = rankByMat.get(km) || rankByName.get(this._norm(a.nome)) || null;
+            const resM = (app.users || []).find(u => (app.storage?._normalizeMat ? app.storage._normalizeMat(u.matricula) : u.matricula) === km)?.results?.[app.currentMonth];
+            const g1 = resM && resM.g1 ? resM.g1 : {};
+            const monReal = rMon ? Number(rMon.total || 0) : Number(g1.real || 0);
+            const isentoMon = rMon ? Boolean(rMon.isentaMeta) : Boolean(g1.isento);
+            const monMeta = isentoMon ? 0 : (rMon ? Number(rMon.meta || 400) : (Number(g1.meta) || 400));
+
+            const calcP = hasProjCtx
+                ? app.utils.calcMonitoriaProjection(monReal, monMeta, isentoMon, projCtx)
+                : { projecao: monReal, mediaDiaria: '0.0', metaDiariaRes: '0.0', pctProj: 0 };
+            const monProj = calcP.projecao;
+            const monProjPct = monMeta > 0 ? Math.round((monProj / monMeta) * 100) : 100;
+
+            return {
+                ...a,
+                monReal,
+                monMeta,
+                isentoMon,
+                monProj,
+                monProjPct,
+                mediaDiaria: calcP.mediaDiaria,
+                metaDiariaRes: calcP.metaDiariaRes
+            };
+        });
+
+        if (this._ui.opFilter !== 'TODAS') {
+            agentRows = agentRows.filter(a => (a.operacoes || []).some(op => this._matchOp(op)));
+        }
+
+        const avaliadosRows = agentRows.filter(a => a.hasResult);
+        const totalCustoFiltrado = avaliadosRows.reduce((acc, a) => acc + (Number(a.received) || 0), 0);
+        const somaPctFiltrado = avaliadosRows.reduce((acc, a) => acc + (Number(a.pct) || 0), 0);
+        const mediaBonusPct = avaliadosRows.length > 0 ? (somaPctFiltrado / avaliadosRows.length) : null;
+
+        const monAtivos = agentRows.filter(a => !a.isentoMon && a.monMeta > 0);
+        const totalMonReal = monAtivos.reduce((acc, a) => acc + a.monReal, 0);
+        const totalMonMeta = monAtivos.reduce((acc, a) => acc + a.monMeta, 0);
+        const totalProjGlobal = hasProjCtx
+            ? app.utils.calcMonitoriaProjection(totalMonReal, totalMonMeta, false, projCtx)
+            : { projecao: totalMonReal, mediaDiaria: '0.0', metaDiariaRes: '0.0', pctProj: 0 };
+        const totalMonProj = totalProjGlobal.projecao;
+        const pctMonReal = totalMonMeta > 0 ? Math.round((totalMonReal / totalMonMeta) * 100) : 0;
+        const pctMonProj = totalMonMeta > 0 ? Math.round((totalMonProj / totalMonMeta) * 100) : 0;
+        const pctEsperadoHoje = (projCtx?.totalWorkingDays > 0 && !projCtx?.isPastMonth && !projCtx?.isFutureMonth)
+            ? Math.round((projCtx.effectivePassedDays / projCtx.totalWorkingDays) * 100)
+            : null;
+
+        // Comparativo real vs mes anterior usando resultados salvos dos monitores filtrados
+        const prevYm = this._getPrevMonthYm(app.currentMonth);
+        let prevMonRealTotal = 0, prevMonMetaTotal = 0;
+        if (prevYm) {
+            monAtivos.forEach(a => {
+                const km = app.storage && app.storage._normalizeMat ? app.storage._normalizeMat(a.matricula) : String(a.matricula || '').trim().toUpperCase();
+                const uObj = (app.users || []).find(u => (app.storage?._normalizeMat ? app.storage._normalizeMat(u.matricula) : u.matricula) === km);
+                const g1Prev = uObj?.results?.[prevYm]?.g1;
+                if (g1Prev && !g1Prev.isento) {
+                    const pm = Number(g1Prev.meta || 400);
+                    const pr = Number(g1Prev.real || 0);
+                    if (pm > 0 && pr > 0) {
+                        prevMonRealTotal += pr;
+                        prevMonMetaTotal += pm;
+                    }
+                }
+            });
+        }
+        const prevMonPctFechado = prevMonMetaTotal > 0 ? Math.round((prevMonRealTotal / prevMonMetaTotal) * 100) : null;
+        const deltaProjVsPrevMes = (prevMonPctFechado !== null && totalMonMeta > 0) ? (pctMonProj - prevMonPctFechado) : null;
+
+        const criticosRitmo = monAtivos
+            .filter(a => a.monProjPct < 85)
+            .sort((a, b) => a.monProjPct - b.monProjPct || a.monReal - b.monReal || String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+        const zeradosRitmoCount = criticosRitmo.filter(a => a.monReal === 0).length;
+        const validadosCount = avaliadosRows.filter(a => a.statusFb === 'validado').length;
+        const noRitmoCount = monAtivos.filter(a => a.monProjPct >= 100).length;
+        const atencaoRitmoCount = monAtivos.filter(a => a.monProjPct >= 85 && a.monProjPct < 100).length;
+
+        return {
+            gestoresList: dataDash.gestoresList || [],
+            semGestorCount: Number(dataDash.semGestorCount || 0),
+            goalCards: dataDash.goalCards || [],
+            agentRows,
+            totalMonitores: agentRows.length,
+            avaliados: avaliadosRows.length,
+            validadosCount,
+            semFechamentoCount: Math.max(0, agentRows.length - avaliadosRows.length),
+            mediaBonusPct,
+            totalCusto: totalCustoFiltrado,
+            pendentesFeedback: (dataDash.pendentes || []).length,
+            totalMonReal,
+            totalMonMeta,
+            totalMonProj,
+            pctMonReal,
+            pctMonProj,
+            pctEsperadoHoje,
+            prevMonthShort: prevYm ? this._formatMonthShortBr(prevYm) : '',
+            prevMonPctFechado,
+            deltaProjVsPrevMes,
+            monAtivosCount: monAtivos.length,
+            noRitmoCount,
+            atencaoRitmoCount,
+            criticosRitmo,
+            zeradosRitmoCount,
+            projCtx
+        };
+    },
+
+    _collectSetorialVG() {
+        const rawStore = (app.allVisaoGeralData && app.allVisaoGeralData[app.currentMonth])
+            ? app.allVisaoGeralData[app.currentMonth]
+            : (app.visaoGeralData || {});
+        const qualidadeRaw = (app.storage && typeof app.storage.normalizeVisaoGeralKeys === 'function')
+            ? app.storage.normalizeVisaoGeralKeys(rawStore)
+            : rawStore;
+        const ignorados = Array.isArray(app.config?.ignoredSetoresRH) ? app.config.ignoredSetoresRH : [];
+        const dePara = app.config?.deParaSetoresVG || {};
+        const headcounts = app.config?.headcountRH || {};
+        const metaPadraoMon = app.config?.metaPadraoVG_Monitor !== undefined ? parseFloat(app.config.metaPadraoVG_Monitor) : 2;
+        const metaPadraoSup = app.config?.metaPadraoVG_Supervisor !== undefined ? parseFloat(app.config.metaPadraoVG_Supervisor) : 4;
+        const metasSetoresMon = app.config?.metasSetoresVG_Monitor || {};
+        const metasSetoresSup = app.config?.metasSetoresVG_Supervisor || {};
+
+        const qualidade = {};
+        Object.keys(qualidadeRaw).forEach(sQual => {
+            const destinoRH = dePara[sQual] || sQual;
+            if (!qualidade[destinoRH]) qualidade[destinoRH] = { count: 0, somaNotas: 0, monitor: { count: 0 }, supervisor: { count: 0 } };
+            const item = qualidadeRaw[sQual] || {};
+            const itemTot = item.count || 0;
+            qualidade[destinoRH].count += itemTot;
+            qualidade[destinoRH].somaNotas += (item.somaNotas || 0);
+            qualidade[destinoRH].monitor.count += item.monitor ? (item.monitor.count || 0) : (item.supervisor ? 0 : itemTot);
+            qualidade[destinoRH].supervisor.count += item.supervisor ? (item.supervisor.count || 0) : 0;
+        });
+
+        const todosSetores = new Set([...Object.keys(headcounts), ...Object.keys(qualidade)]);
+        const linhas = [];
+        todosSetores.forEach(setor => {
+            const safeS = app.storage?.sanitizeFirebaseKey ? app.storage.sanitizeFirebaseKey(setor) : setor;
+            const upperS = this._norm(setor);
+            if (ignorados.includes(setor) || ignorados.includes(safeS) || ignorados.includes(upperS)) return;
+            if (!this._matchOp(setor)) return;
+
+            const dq = qualidade[setor] || { count: 0, somaNotas: 0, monitor: { count: 0 }, supervisor: { count: 0 } };
+            let hc = parseInt(headcounts[setor], 10) || parseInt(headcounts[safeS], 10) || 0;
+            if (!hc && typeof app.getHeadcountOperacao === 'function') hc = app.getHeadcountOperacao(setor) || 0;
+            const effHC = hc > 0 ? hc : (dq.count > 0 ? 1 : 0);
+
+            const metaOpMon = parseFloat(metasSetoresMon[setor] ?? metasSetoresMon[safeS] ?? metaPadraoMon) || 2;
+            const metaOpSup = parseFloat(metasSetoresSup[setor] ?? metasSetoresSup[safeS] ?? metaPadraoSup) || 4;
+            const metaMon = effHC > 0 ? Math.max(1, Math.round(effHC * metaOpMon)) : metaOpMon;
+            const metaSup = effHC > 0 ? Math.max(1, Math.round(effHC * metaOpSup)) : metaOpSup;
+            const realMon = dq.monitor.count || 0;
+            const realSup = dq.supervisor.count || 0;
+            const pctMon = metaMon > 0 ? (realMon / metaMon) * 100 : 100;
+            const pctSup = metaSup > 0 ? (realSup / metaSup) * 100 : 100;
+            const mediaNota = dq.count > 0 ? (dq.somaNotas / dq.count) : null;
+            linhas.push({ setor, hc, realMon, metaMon, pctMon, realSup, metaSup, pctSup, mediaNota });
+        });
+
+        linhas.sort((a, b) => a.pctMon - b.pctMon);
+        const totalHcRH = linhas.reduce((acc, r) => acc + (r.hc || 0), 0);
+        const totalRealMon = linhas.reduce((acc, r) => acc + r.realMon, 0);
+        const totalMetaMon = linhas.reduce((acc, r) => acc + r.metaMon, 0);
+        const totalRealSup = linhas.reduce((acc, r) => acc + r.realSup, 0);
+        const totalMetaSup = linhas.reduce((acc, r) => acc + r.metaSup, 0);
+        const pctMonGeral = totalMetaMon > 0 ? Math.round((totalRealMon / totalMetaMon) * 100) : 0;
+
+        // Comparativo vs competencia anterior no Setorial (se houver CSV carregado no mes anterior)
+        const prevYm = this._getPrevMonthYm(app.currentMonth);
+        let prevRealMon = 0;
+        const prevStore = prevYm && app.allVisaoGeralData?.[prevYm] ? app.allVisaoGeralData[prevYm] : null;
+        if (prevStore) {
+            const normPrev = (app.storage && typeof app.storage.normalizeVisaoGeralKeys === 'function')
+                ? app.storage.normalizeVisaoGeralKeys(prevStore)
+                : prevStore;
+            Object.keys(normPrev).forEach(sQual => {
+                const dest = dePara[sQual] || sQual;
+                const upperD = this._norm(dest);
+                if (ignorados.includes(dest) || ignorados.includes(upperD) || !this._matchOp(dest)) return;
+                const item = normPrev[sQual] || {};
+                prevRealMon += item.monitor ? (item.monitor.count || 0) : (item.supervisor ? 0 : (item.count || 0));
+            });
+        }
+        const prevPctMonGeral = (prevRealMon > 0 && totalMetaMon > 0) ? Math.round((prevRealMon / totalMetaMon) * 100) : null;
+        const deltaSetorialPp = prevPctMonGeral !== null ? (pctMonGeral - prevPctMonGeral) : null;
+
+        return {
+            hasDadosSetoriais: (totalRealMon + totalRealSup) > 0,
+            linhas,
+            topGaps: linhas.filter(l => l.metaMon > 0).slice(0, 5),
+            totalHcRH,
+            totalRealMon,
+            totalMetaMon,
+            pctMonGeral,
+            prevMonthShort: prevYm ? this._formatMonthShortBr(prevYm) : '',
+            prevRealMon,
+            deltaSetorialPp,
+            totalRealSup,
+            totalMetaSup,
+            pctSupGeral: totalMetaSup > 0 ? Math.round((totalRealSup / totalMetaSup) * 100) : 0
+        };
+    },
+
+    _extractApresentacaoPayload(apr) {
+        if (!apr || !apr.payloadData) return null;
+        const key = `${apr.id || ''}_${apr.timestamp || ''}`;
+        if (this._aprCache[key]) return this._aprCache[key];
+        try {
+            if (typeof LZString !== 'undefined' && typeof LZString.decompressFromBase64 === 'function') {
+                const rawJson = LZString.decompressFromBase64(apr.payloadData);
+                if (rawJson) {
+                    const parsed = JSON.parse(rawJson);
+                    this._aprCache[key] = parsed;
+                    return parsed;
+                }
+            }
+        } catch (e) {}
+        return null;
+    },
+
+    _collectResultadosAtendimento() {
+        const savedAprs = Object.entries(app.apresentacoesList || {})
+            .map(([id, a]) => ({ id, ...(a || {}) }))
+            .filter(a => a && (a.nome || a.titulo))
+            .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
+
+        let fonteNome = '';
+        let consolidado = null;
+        let activeAprId = '';
+        const matchingAprs = savedAprs.filter(a => this._matchOp(a.operacao || a.setor || a.pasta || ''));
+        const sessaoAtual = app.analiseCSVDinamicoData;
+        if (sessaoAtual && sessaoAtual.consolidado && this._matchOp(sessaoAtual.operacao || sessaoAtual.setor || '')) {
+            consolidado = sessaoAtual.consolidado;
+            fonteNome = sessaoAtual.operacao ? `Sessão Ativa (${sessaoAtual.operacao})` : 'Base Ativa de Resultados';
+            activeAprId = sessaoAtual.apresentacaoId || '';
+        } else {
+            const matchApr = matchingAprs[0] || null;
+            if (matchApr) {
+                const decoded = this._extractApresentacaoPayload(matchApr);
+                if (decoded && decoded.consolidado) {
+                    consolidado = decoded.consolidado;
+                    fonteNome = matchApr.nome || matchApr.titulo || 'Apresentação Salva';
+                    activeAprId = matchApr.id;
+                }
+            }
+        }
+
+        const totalAval = Number(consolidado?.totalLinhas ?? consolidado?.totalLigs ?? consolidado?.totalAvaliacoes ?? 0);
+        const mediaGeral = parseFloat(consolidado?.mediaTotal ?? consolidado?.mediaGeral ?? 0) || 0;
+        const conformidadePct = parseFloat(consolidado?.conformidadePct ?? consolidado?.pctConformidade ?? 0) || 0;
+
+        // Compara com a apresentacao imediatamente anterior no mesmo recorte (se existir)
+        let deltaConformidadePp = null;
+        let deltaMediaGeral = null;
+        if (consolidado && totalAval > 0) {
+            const prevApr = matchingAprs.find(a => a.id !== activeAprId && (a.nome || a.titulo) !== fonteNome) || null;
+            if (prevApr) {
+                const prevDecoded = this._extractApresentacaoPayload(prevApr);
+                const pCons = prevDecoded?.consolidado;
+                const pTot = Number(pCons?.totalLinhas ?? pCons?.totalLigs ?? pCons?.totalAvaliacoes ?? 0);
+                if (pCons && pTot > 0) {
+                    const pConf = parseFloat(pCons.conformidadePct ?? pCons.pctConformidade ?? 0) || 0;
+                    const pMed = parseFloat(pCons.mediaTotal ?? pCons.mediaGeral ?? 0) || 0;
+                    deltaConformidadePp = conformidadePct - pConf;
+                    deltaMediaGeral = mediaGeral - pMed;
+                }
+            }
+        }
+        const falhasNormais = Array.isArray(consolidado?.falhasComunsArray)
+            ? consolidado.falhasComunsArray.reduce((acc, f) => acc + (Number(f?.count) || 0), 0)
+            : 0;
+        const falhasCriticas = Array.isArray(consolidado?.falhasCriticasArray)
+            ? consolidado.falhasCriticasArray.reduce((acc, f) => acc + (Number(f?.count) || 0), 0)
+            : 0;
+        const topCriticas = Array.isArray(consolidado?.falhasCriticasArray)
+            ? [...consolidado.falhasCriticasArray].sort((a, b) => (b.count || 0) - (a.count || 0)).slice(0, 3)
+            : [];
+        const topComuns = Array.isArray(consolidado?.falhasComunsArray)
+            ? [...consolidado.falhasComunsArray].sort((a, b) => (b.count || 0) - (a.count || 0)).slice(0, 3)
+            : [];
+
+        // Kantar / Anatel usando exatamente a formula oficial de renderView_PesquisasAnatel (auditoria / realizadas vs meta %)
+        const projsObj = app.anatelData?.projetos || {};
+        const kantarProjetos = Object.values(projsObj).filter(Boolean).map(p => {
+            const regs = this._toArr(p.registros);
+            const canc = this._toArr(p.canceladasNovas);
+            let qReals = 0, qEscuta = 0, qCanc = 0;
+            regs.forEach(r => { qReals += (Number(r?.realizadas) || 0); qEscuta += (Number(r?.escuta) || 0); });
+            canc.forEach(c => { qCanc += (Number(c?.qtd) || 0); });
+            const qAuditado = qEscuta + qCanc;
+            const metaPct = Number(p.meta || 10);
+            const pctAuditoria = qReals > 0 ? ((qAuditado / qReals) * 100) : 0;
+            const metaAbsoluta = Math.ceil(qReals * (metaPct / 100));
+            const atingimentoMeta = metaAbsoluta > 0 ? Math.min(100, Math.round((qAuditado / metaAbsoluta) * 100)) : 0;
+            return {
+                id: p.id,
+                nome: p.nome || 'Projeto Kantar',
+                realizadas: qReals,
+                auditadas: qAuditado,
+                metaPct,
+                pctAuditoria,
+                atingimentoMeta,
+                bateuMeta: pctAuditoria >= metaPct
+            };
+        });
+
+        // Laudos de Atendimento
+        let laudos = Object.values(app.laudosAtendimento?.items || {}).filter(Boolean);
+        if (this._ui.opFilter !== 'TODAS') laudos = laudos.filter(l => this._matchOp(l.operacao));
+        const proc = laudos.filter(l => l.reclamacaoProcedente === 'Procedente').length;
+        const parc = laudos.filter(l => l.reclamacaoProcedente === 'Parcialmente Procedente').length;
+        const improc = laudos.filter(l => l.reclamacaoProcedente === 'Improcedente').length;
+        const topMotivosMap = {};
+        laudos.forEach(l => {
+            const m = String(l.motivoLaudo || 'Não informado').trim();
+            topMotivosMap[m] = (topMotivosMap[m] || 0) + 1;
+        });
+        const topMotivos = Object.entries(topMotivosMap).sort((a, b) => b[1] - a[1]).slice(0, 3);
+
+        const audios = this._toArr(app.calibragemAudio?.state?.audios);
+        const audioCommentsCount = audios.reduce((acc, a) => acc + this._toArr(a?.comments).length, 0);
+
+        return {
+            savedCount: savedAprs.length,
+            hasConsolidado: Boolean(consolidado && totalAval > 0),
+            fonteNome,
+            totalAval,
+            mediaGeral,
+            conformidadePct,
+            deltaConformidadePp,
+            deltaMediaGeral,
+            falhasNormais,
+            falhasCriticas,
+            topCriticas,
+            topComuns,
+            kantarProjetos,
+            laudosTotal: laudos.length,
+            laudosProc: proc,
+            laudosParc: parc,
+            laudosImproc: improc,
+            topMotivos,
+            audiosCount: audios.length,
+            audioCommentsCount
+        };
+    },
+
+    _collectTreinamentoDiario() {
+        const db = app.diarioBordo;
+        const mesAtivo = app.currentMonth || new Date().toISOString().slice(0, 7);
+        const now = new Date();
+        const hojeIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+        let turmas = Object.values(app.turmasTreinamentoList || {}).filter(Boolean);
+        if (this._ui.opFilter !== 'TODAS') turmas = turmas.filter(t => this._matchOp(t.operacao));
+        let diarios = Object.values(app.diarioBordoList || {}).filter(Boolean);
+        if (this._ui.opFilter !== 'TODAS') diarios = diarios.filter(d => this._matchOp(d.operacao));
+
+        const isInt = (t) => t.tipoTurma === 'integracao';
+        const isConcluida = (t) => t.status === 'Entregue' || t.status === 'Integrados';
+        const formacoes = turmas.filter(t => !isInt(t));
+        const emAndamento = formacoes.filter(t => !isConcluida(t));
+        const concluidas = formacoes.filter(isConcluida);
+        const vencidas = emAndamento.filter(t => t.previsaoEntrega && String(t.previsaoEntrega) < hojeIso);
+        const integracoesAbertas = turmas.filter(t => isInt(t) && !isConcluida(t)).length;
+
+        const activeTurmaIds = new Set(emAndamento.map(t => t.id).filter(Boolean));
+        const activeTurmaKeys = new Set(emAndamento.map(t => `${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`).filter(k => k !== '::'));
+        const diariosRecorte = diarios.filter(d => {
+            if (d.turmaBaseId && activeTurmaIds.has(d.turmaBaseId)) return true;
+            const k = `${this._norm(d.operacao)}::${this._norm(d.turma)}`;
+            if (activeTurmaKeys.has(k)) return true;
+            const dMes = String(d.data || '').slice(0, 7);
+            return Boolean(dMes && dMes === mesAtivo);
+        });
+
+        const hasTurmasNoContexto = (emAndamento.length + concluidas.length) > 0;
+        const presencaIsHistorica = hasTurmasNoContexto && diariosRecorte.length === 0 && diarios.length > 0;
+        // Se nao ha turma ativa nem entregue no recorte, nunca exibe media/TO orfaos junto de "0 Ativas e 0 entregues"
+        const diariosBase = hasTurmasNoContexto ? (diariosRecorte.length > 0 ? diariosRecorte : (presencaIsHistorica ? diarios : [])) : [];
+
+        let qdAnexadasAtivas = 0;
+        let qdPendentesAtivas = 0;
+        emAndamento.forEach(t => {
+            const qd = db && typeof db.getAnexosQualityDay === 'function' ? db.getAnexosQualityDay(t) : this._toArr(t.anexosQualityDay);
+            if (qd.length > 0) qdAnexadasAtivas++;
+            else qdPendentesAtivas++;
+        });
+
+        let somaPrev = 0, somaPres = 0, totalAbs = 0, totalTO = 0;
+        diariosBase.forEach(d => {
+            if (db && typeof db.getDiarioContagens === 'function') {
+                const c = db.getDiarioContagens(d);
+                somaPrev += Number(c?.P || 0);
+                somaPres += Number(c?.PR || 0);
+                totalAbs += Number(c?.A || 0);
+                totalTO += Number(c?.D || 0);
+            } else {
+                const pSala = Number(d.previstoTotal ?? d.previstos ?? d.previstosSala ?? 0);
+                const aQtd = Number(d.absTotal ?? d.faltas ?? d.absQtd ?? 0);
+                const dQtd = Number(d.desligamentosTotal ?? d.to ?? d.deslQtd ?? 0);
+                somaPrev += pSala;
+                somaPres += Number(d.presentesTotal ?? d.presentes ?? Math.max(0, pSala - aQtd - dQtd));
+                totalAbs += aQtd;
+                totalTO += dQtd;
+            }
+        });
+        const mediaPresencaPct = somaPrev > 0 ? Math.round((somaPres / somaPrev) * 100) : null;
+
+        // Somente turmas com pendencia critica (vencidas ou sem Quality Day) para visao executiva enxuta
+        const turmasAtencao = emAndamento.map(t => {
+            const qd = db && typeof db.getAnexosQualityDay === 'function' ? db.getAnexosQualityDay(t) : this._toArr(t.anexosQualityDay);
+            const vencida = Boolean(t.previsaoEntrega && String(t.previsaoEntrega) < hojeIso);
+            return {
+                operacao: t.operacao || '-',
+                numeroTurma: t.numeroTurma || '-',
+                previsaoEntrega: t.previsaoEntrega || '',
+                vencida,
+                qdPendente: qd.length === 0
+            };
+        }).filter(x => x.vencida || x.qdPendente)
+          .sort((a, b) => (b.vencida ? 1 : 0) - (a.vencida ? 1 : 0) || String(a.previsaoEntrega).localeCompare(String(b.previsaoEntrega)))
+          .slice(0, 4);
+
+        let faltasList = (app.faltasIntegracao && typeof app.faltasIntegracao.getFaltasList === 'function')
+            ? app.faltasIntegracao.getFaltasList()
+            : [];
+        if (this._ui.opFilter !== 'TODAS') {
+            faltasList = faltasList.filter(i => this._matchOp(i.turma?.operacao || i.colab?.operacao || ''));
+        }
+        const faltasPendentes = faltasList.filter(i => i.situacao === 'pendente_rh').length;
+
+        const csatAprovados = Object.values(app.csatNpsProvas || {}).filter(p => p && p.status === 'aprovado').length;
+        const fcrAprovados = Object.values(app.fcrProvas || {}).filter(p => p && p.status === 'aprovado').length;
+
+        return {
+            hasVolume: (emAndamento.length + integracoesAbertas + concluidas.length + faltasList.length) > 0,
+            emAndamentoCount: emAndamento.length,
+            concluidasCount: concluidas.length,
+            vencidasCount: vencidas.length,
+            integracoesAbertas,
+            qdAnexadasAtivas,
+            qdPendentesAtivas,
+            mediaPresencaPct,
+            presencaIsHistorica,
+            totalAbs,
+            totalTO,
+            totalDiarios: diariosBase.length,
+            turmasAtencao,
+            faltasTotal: faltasList.length,
+            faltasPendentes,
+            csatAprovados,
+            fcrAprovados
+        };
+    },
+
+    _collectOperacoesSpanIA(canonicalOps) {
+        const dedup = (list) => {
+            const m = new Map();
+            (list || []).forEach(u => {
+                const k = app.storage?._normalizeMat ? app.storage._normalizeMat(u?.matricula) : u?.matricula;
+                if (k && !m.has(k)) m.set(k, u);
+            });
+            return Array.from(m.values());
+        };
+        const qualUsers = dedup((app.users || []).filter(u => u && !app.isUserOperador?.(u) && String(u.tipoAcesso || 'Qualidade').trim() === 'Qualidade'));
+        const treinUsers = dedup((app.users || []).filter(u => u && !app.isUserOperador?.(u) && String(u.tipoAcesso || '').trim() === 'Treinamento'));
+
+        const mapaQual = {}, mapaTrein = {};
+        qualUsers.forEach(m => (m.operacoes || []).forEach(o => { const k = this._norm(o); if (k) (mapaQual[k] = mapaQual[k] || []).push(m.nome); }));
+        treinUsers.forEach(t => (t.operacoes || []).forEach(o => { const k = this._norm(o); if (k) (mapaTrein[k] = mapaTrein[k] || []).push(t.nome); }));
+
+        const opsFiltradas = canonicalOps
+            .filter(o => this._matchOp(o.nome) && !this._isCategoriaInternaOp(o.nome));
+        const hasAnyHc = opsFiltradas.some(o => Number(o.hc) > 0);
+        const opsLinhas = (hasAnyHc ? opsFiltradas.filter(o => Number(o.hc) > 0) : opsFiltradas)
+            .map(o => ({
+                nome: o.nome,
+                hc: o.hc,
+                respQual: mapaQual[o.key] || [],
+                respTrein: mapaTrein[o.key] || []
+            }))
+            .sort((a, b) => b.hc - a.hc);
+
+        const totalHcOps = opsLinhas.reduce((acc, o) => acc + o.hc, 0);
+        const descobertasQual = opsLinhas.filter(o => o.respQual.length === 0);
+        const descobertasTrein = opsLinhas.filter(o => o.respTrein.length === 0);
+        const hcDescobertoQual = descobertasQual.reduce((acc, o) => acc + o.hc, 0);
+        const hcDescobertoTrein = descobertasTrein.reduce((acc, o) => acc + o.hc, 0);
+        const coberturaQualPct = totalHcOps > 0 ? Math.round(((totalHcOps - hcDescobertoQual) / totalHcOps) * 100) : 100;
+        const coberturaTreinPct = totalHcOps > 0 ? Math.round(((totalHcOps - hcDescobertoTrein) / totalHcOps) * 100) : 100;
+
+        const now = new Date();
+        const hojeIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        let deploys = Object.values(app.harmonyDeployList || {}).filter(Boolean);
+        if (this._ui.opFilter !== 'TODAS') deploys = deploys.filter(p => this._matchOp(p.operacao || p.id || ''));
+
+        let etapasTotal = 0, etapasConcluidas = 0, etapasAtrasadas = 0;
+        let maxAtuTs = 0;
+        const planosComAtraso = [];
+        deploys.forEach(p => {
+            const etapas = Array.isArray(p.etapas) ? p.etapas : [];
+            const tot = etapas.length;
+            const conc = etapas.filter(e => e && (e.concluido || e.status === 'Concluído' || e.progresso === 100)).length;
+            const atr = etapas.filter(e => e && !e.concluido && e.status !== 'Concluído' && e.dataFim && /^\d{4}-\d{2}-\d{2}/.test(e.dataFim) && e.dataFim < hojeIso).length;
+            etapasTotal += tot;
+            etapasConcluidas += conc;
+            etapasAtrasadas += atr;
+            const pTs = p.atualizadoEm ? Date.parse(p.atualizadoEm) : 0;
+            if (pTs && pTs > maxAtuTs) maxAtuTs = pTs;
+            if (atr > 0) planosComAtraso.push({ operacao: p.operacao || p.id || '-', atr, pct: tot > 0 ? Math.round((conc / tot) * 100) : 0 });
+        });
+        planosComAtraso.sort((a, b) => b.atr - a.atr);
+        const harmonyDiasSemAtu = maxAtuTs > 0 ? Math.max(0, Math.floor((Date.now() - maxAtuTs) / 86400000)) : null;
+        const harmonyFreshLabel = harmonyDiasSemAtu === null ? ''
+            : (harmonyDiasSemAtu === 0 ? 'Atualizado hoje'
+                : (harmonyDiasSemAtu === 1 ? 'Atualizado ontem'
+                    : (harmonyDiasSemAtu >= 7 ? `Sem avanço há ${harmonyDiasSemAtu} dias` : `Atualizado há ${harmonyDiasSemAtu} dias`)));
+
+        return {
+            totalOps: opsLinhas.length,
+            totalHcOps,
+            descobertasQual,
+            descobertasQualCount: descobertasQual.length,
+            descobertasTreinCount: descobertasTrein.length,
+            hcDescobertoQual,
+            coberturaQualPct,
+            coberturaTreinPct,
+            harmonyPlanos: deploys.length,
+            harmonyEtapasTotal: etapasTotal,
+            harmonyEtapasConcluidas: etapasConcluidas,
+            harmonyEtapasAtrasadas: etapasAtrasadas,
+            harmonyPctGlobal: etapasTotal > 0 ? Math.round((etapasConcluidas / etapasTotal) * 100) : 0,
+            harmonyDiasSemAtu,
+            harmonyFreshLabel,
+            planosComAtraso: planosComAtraso.slice(0, 4)
+        };
+    },
+
+    _collectGovernancaRotina() {
+        const mesAtivo = app.currentMonth || new Date().toISOString().slice(0, 7);
+        const now = new Date();
+        const hojeIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+        // PDCA
+        let ciclos = Object.values(app.pdcaTeste?.ciclos || {}).filter(Boolean);
+        if (this._ui.opFilter !== 'TODAS') ciclos = ciclos.filter(c => this._matchOp(c.operacao || ''));
+        const pdcaByStage = { P: 0, D: 0, C: 0, A: 0 };
+        let pdcaPRecente = 0;
+        ciclos.forEach(c => {
+            const st = String(c.etapa || 'P').toUpperCase();
+            if (pdcaByStage[st] !== undefined) pdcaByStage[st]++;
+            if (st === 'P') {
+                const dtMes = String(c.atualizadoEm || c.criadoEm || '').slice(0, 7);
+                if (dtMes === mesAtivo || !String(c.id || '').startsWith('pdca_auto_')) pdcaPRecente++;
+            }
+        });
+        const pdcaEmAndamento = pdcaByStage.D + pdcaByStage.C + pdcaByStage.A;
+        const pdcaBaseRecente = pdcaEmAndamento + pdcaPRecente;
+        const pdcaExecPct = pdcaBaseRecente > 0 ? Math.round((pdcaEmAndamento / pdcaBaseRecente) * 100) : 0;
+
+        // Acoes
+        let acts = Object.values(app.actionsList || {}).filter(Boolean);
+        if (this._ui.opFilter !== 'TODAS') acts = acts.filter(a => this._matchOp(a.op || ''));
+        const actsMes = acts.filter(a => {
+            const mk = (app.calc && typeof app.calc.getActionMonthKey === 'function')
+                ? app.calc.getActionMonthKey(a)
+                : ((a.data && a.data.includes('-')) ? a.data.slice(0, 7) : (a.month || mesAtivo));
+            return !mk || mk === mesAtivo;
+        });
+        const acoesPendentes = actsMes.filter(a => !a.status || a.status === 'pendente').length;
+        const acoesAprovadas = actsMes.filter(a => a.status === 'aprovado').length;
+
+        // Atas
+        let atas = Object.values(app.atasList || {}).filter(Boolean);
+        if (this._ui.opFilter !== 'TODAS') atas = atas.filter(a => this._matchOp(a.operacao || a.op || ''));
+        const atasPendentes = atas.filter(a => a.status !== 'aprovado' && a.status !== 'devolvido').length;
+        const atasDevolvidas = atas.filter(a => a.status === 'devolvido').length;
+
+        // GLPI
+        const tickets = Object.values(app.chamadosGlpi?.tickets || {}).filter(Boolean);
+        const ticketsAbertos = tickets.filter(t => ['pendente', 'em_atendimento', 'aguardando'].includes(t.status || 'pendente')).length;
+        const ticketsCriticos = tickets.filter(t => ['pendente', 'em_atendimento', 'aguardando'].includes(t.status || 'pendente') && (t.prioridade === 'critica' || t.prioridade === 'alta')).length;
+
+        // GTD Equipe
+        let gtdTeamActive = 0, gtdTeamOverdue = 0;
+        (app.users || []).forEach(u => {
+            if (!u || !u.gtd || typeof u.gtd !== 'object') return;
+            (Array.isArray(u.gtd.notes) ? u.gtd.notes : []).forEach(n => {
+                if (n && !n.done && n.gtdStatus !== 'concluida') {
+                    gtdTeamActive++;
+                    if (n.dueDate && n.dueDate < hojeIso) gtdTeamOverdue++;
+                }
+            });
+        });
+
+        // Calendario
+        const evtsFuturosCount = Object.values(app.eventsList || {}).filter(e => e && e.date && String(e.date) >= hojeIso && e.status !== 'Finalizado').length;
+
+        // BI Banco de Horas
+        const biState = (app.ui && typeof app.ui._initBiBancoHorasState === 'function') ? app.ui._initBiBancoHorasState() : null;
+        if (biState && Array.isArray(biState.rawRecords) && biState.rawRecords.length > 0 && !biState.kpis && typeof app.ui._biBancoHorasRecompute === 'function') {
+            try { app.ui._biBancoHorasRecompute(); } catch (e) {}
+        }
+
+        return {
+            pdcaTotal: ciclos.length,
+            pdcaByStage,
+            pdcaPRecente,
+            pdcaEmAndamento,
+            pdcaExecPct,
+            acoesPendentes,
+            acoesAprovadas,
+            acoesTotalMes: actsMes.length,
+            atasTotal: atas.length,
+            atasPendentes,
+            atasDevolvidas,
+            ticketsAbertos,
+            ticketsCriticos,
+            gtdTeamActive,
+            gtdTeamOverdue,
+            evtsFuturosCount,
+            biHasData: Boolean(biState && Array.isArray(biState.rawRecords) && biState.rawRecords.length > 0),
+            biKpis: biState?.kpis || null,
+            biRefDate: biState?.refDateLabel || biState?.fileName || ''
+        };
+    },
+
+    _buildTop3Riscos(snap) {
+        const riscos = [];
+        if (snap.spanIA.descobertasQualCount > 0) {
+            const n = snap.spanIA.descobertasQualCount;
+            riscos.push({
+                peso: 100 + snap.spanIA.hcDescobertoQual,
+                sev: 'critico',
+                area: 'Cobertura Span',
+                titulo: `${n} ${this._pl(n, 'operação descoberta', 'operações descobertas')} na Qualidade`,
+                detalhe: `${snap.spanIA.hcDescobertoQual.toLocaleString('pt-BR')} ${this._pl(snap.spanIA.hcDescobertoQual, 'colaborador sem monitor responsável', 'colaboradores sem monitor responsável')}.`,
+                tab: 'span_operacoes'
+            });
+        }
+        if (snap.spanIA.harmonyEtapasAtrasadas > 0) {
+            const n = snap.spanIA.harmonyEtapasAtrasadas;
+            const nOps = snap.spanIA.planosComAtraso.length;
+            riscos.push({
+                peso: 95 + n,
+                sev: 'critico',
+                area: 'Harmony IA',
+                titulo: `${n} ${this._pl(n, 'etapa', 'etapas')} de implantação IA em atraso`,
+                detalhe: `Avanço global em ${snap.spanIA.harmonyPctGlobal}% (${nOps} ${this._pl(nOps, 'operação afetada', 'operações afetadas')}).`,
+                tab: 'implantacao_ia'
+            });
+        }
+        if (snap.res.falhasCriticas > 0) {
+            const n = snap.res.falhasCriticas;
+            riscos.push({
+                peso: 90 + n,
+                sev: 'critico',
+                area: 'Qualidade Técnica',
+                titulo: `${n} ${this._pl(n, 'falha crítica', 'falhas críticas')} na auditoria`,
+                detalhe: `Conformidade em ${this._fmtPct(snap.res.conformidadePct)} (${snap.res.totalAval.toLocaleString('pt-BR')} ${this._pl(snap.res.totalAval, 'avaliação', 'avaliações')}).`,
+                tab: 'analise_csv_dinamico'
+            });
+        }
+        if (snap.qual.totalMonMeta > 0 && snap.qual.pctMonProj < 85 && snap.qual.criticosRitmo.length > 0) {
+            const nCrit = snap.qual.criticosRitmo.length;
+            riscos.push({
+                peso: 80 + nCrit,
+                sev: 'atencao',
+                area: 'Ritmo Monitorias',
+                titulo: `Projeção global em ${snap.qual.pctMonProj}% (${nCrit} abaixo de 85%)`,
+                detalhe: `Realizado ${snap.qual.totalMonReal.toLocaleString('pt-BR')}/${snap.qual.totalMonMeta.toLocaleString('pt-BR')} • Projeção de ${snap.qual.totalMonProj.toLocaleString('pt-BR')} até o fim do mês.`,
+                tab: 'import_monitorias'
+            });
+        }
+        if (snap.trein.faltasPendentes > 0) {
+            const n = snap.trein.faltasPendentes;
+            riscos.push({
+                peso: 70 + n,
+                sev: 'atencao',
+                area: 'Faltas Integração',
+                titulo: `${n} ${this._pl(n, 'falta aguardando', 'faltas aguardando')} tratativa do RH`,
+                detalhe: `Impacto direto na entrega de quadro das novas turmas.`,
+                tab: 'faltas_integracao'
+            });
+        }
+        if (snap.trein.vencidasCount > 0) {
+            const n = snap.trein.vencidasCount;
+            riscos.push({
+                peso: 60 + n,
+                sev: 'atencao',
+                area: 'Diário de Bordo',
+                titulo: `${n} ${this._pl(n, 'turma com previsão vencida', 'turmas com previsão vencida')}`,
+                detalhe: `Verificar encerramento ou replanejamento no Diário de Bordo.`,
+                tab: 'diario_bordo'
+            });
+        }
+        return riscos.sort((a, b) => b.peso - a.peso).slice(0, 3);
+    },
+
+    _computeSnapshot() {
+        const canonicalOps = this._getCanonicalOpsList();
+        const qual = this._collectQualidadeMonitorias();
+        const vg = this._collectSetorialVG();
+        const res = this._collectResultadosAtendimento();
+        const trein = this._collectTreinamentoDiario();
+        const spanIA = this._collectOperacoesSpanIA(canonicalOps);
+        const gov = this._collectGovernancaRotina();
+
+        const opsDisponiveis = canonicalOps.map(o => o.nome);
+        const snap = { qual, vg, res, trein, spanIA, gov, opsDisponiveis };
+        snap.topRiscos = this._buildTop3Riscos(snap);
+        return snap;
+    },
+
+    _kpiCard(label, mainVal, subText, iconCls, tone = 'neutral', footerLeft = '', footerRight = '', targetTab = '', opts = {}) {
+        const toneText = tone === 'emerald' ? 'text-emerald-600 dark:text-emerald-400'
+            : (tone === 'amber' ? 'text-amber-700 dark:text-amber-400'
+                : (tone === 'rose' ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-indigo-600 dark:text-indigo-400'));
+        const fillBg = tone === 'emerald' ? 'bg-emerald-500'
+            : (tone === 'amber' ? 'bg-amber-500'
+                : (tone === 'rose' ? 'bg-rose-500' : 'bg-indigo-600'));
+        const clickAttr = targetTab ? `onclick="app.ui.renderTab('${targetTab}', true)"` : '';
+        const prog = opts && opts.progress ? opts.progress : null;
+        const pctFill = prog ? Math.max(0, Math.min(100, Number(prog.pct) || 0)) : 0;
+        const expectedMarker = prog && prog.expectedPct > 0 && prog.expectedPct <= 100 ? Number(prog.expectedPct) : null;
+        const badgeInline = opts && opts.badgeInline ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums shrink-0">${this._esc(opts.badgeInline)}</span>` : '';
+
+        return `
+            <div ${clickAttr} class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-4 sm:p-5 hover:border-slate-300 dark:hover:border-slate-600 transition-colors flex flex-col justify-between ${targetTab ? 'cursor-pointer' : ''}">
+                <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0 flex-1">
+                        <span class="text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500 block truncate">${this._esc(label)}</span>
+                        <div class="flex items-baseline flex-wrap gap-2 mt-1.5">
+                            <div class="text-2xl sm:text-[26px] font-bold tracking-[-0.02em] text-slate-900 dark:text-white tabular-nums leading-none">${this._esc(mainVal)}</div>
+                            ${badgeInline}
+                        </div>
+                        <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-2 leading-snug">${this._esc(subText)}</p>
+                        ${prog ? `
+                            <div class="mt-2.5 relative h-1 rounded-full bg-slate-100 dark:bg-slate-700/80 overflow-visible" title="${this._esc(prog.title || '')}">
+                                <div class="h-full rounded-full ${fillBg}" style="width: ${pctFill}%"></div>
+                                ${expectedMarker !== null ? `<span class="absolute -top-[3px] w-0.5 h-2.5 bg-slate-700 dark:bg-slate-200 rounded-full" style="left: ${expectedMarker}%" title="Esperado até hoje: ${expectedMarker}%"></span>` : ''}
+                            </div>
+                        ` : ''}
+                    </div>
+                    <div class="w-9 h-9 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 flex items-center justify-center shrink-0 text-slate-500 dark:text-slate-400">
+                        <i class="fa-solid ${iconCls} text-sm"></i>
+                    </div>
+                </div>
+                ${(footerLeft || footerRight) ? `
+                    <div class="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/70 flex items-center justify-between gap-2 text-[11px]">
+                        <span class="text-slate-500 dark:text-slate-400 truncate">${this._esc(footerLeft)}</span>
+                        <span class="font-bold ${toneText} tabular-nums shrink-0">${this._esc(footerRight)}</span>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    },
+
+    _renderBlocoTopoKpisERiscos(snap) {
+        const e = (v) => this._esc(v);
+        const q = snap.qual;
+        const r = snap.res;
+        const t = snap.trein;
+        const s = snap.spanIA;
+        const isMesAberto = !q.projCtx?.isPastMonth;
+
+        const toneRes = !r.hasConsolidado ? 'neutral' : (r.falhasCriticas > 0 ? 'rose' : (r.conformidadePct >= 80 ? 'emerald' : 'amber'));
+        const toneMon = q.pctMonProj >= 100 ? 'emerald' : (q.pctMonProj >= 85 ? 'amber' : 'rose');
+        const toneBonus = q.mediaBonusPct === null
+            ? 'neutral'
+            : (isMesAberto ? 'neutral' : (q.mediaBonusPct >= 100 ? 'emerald' : (q.mediaBonusPct >= 80 ? 'amber' : 'rose')));
+        const toneOps = (s.descobertasQualCount > 0 || s.harmonyEtapasAtrasadas > 0) ? 'amber' : 'emerald';
+
+        const basisShort = q.projCtx?.totalWorkingDays
+            ? `${q.projCtx.effectivePassedDays}/${q.projCtx.totalWorkingDays} dias úteis`
+            : 'Ritmo mensal';
+
+        const kpi4Extras = [];
+        if (t.emAndamentoCount > 0) {
+            kpi4Extras.push(`${t.emAndamentoCount} ${this._pl(t.emAndamentoCount, 'turma ativa', 'turmas ativas')}`);
+        }
+        if (s.harmonyPlanos > 0) {
+            kpi4Extras.push(`Harmony ${s.harmonyPctGlobal}%`);
+        }
+        const kpi4Sub = kpi4Extras.length > 0
+            ? `${s.coberturaQualPct}% HC com monitor (Span) • ${kpi4Extras.join(' • ')}`
+            : `${s.coberturaQualPct}% HC com monitor no Span • ${s.coberturaTreinPct}% com instrutor`;
+
+        const monSubPartes = [`Equipe monitoria (meta individual): ${q.totalMonReal.toLocaleString('pt-BR')} / ${q.totalMonMeta.toLocaleString('pt-BR')}`];
+        if (q.pctEsperadoHoje !== null) {
+            monSubPartes.push(`Ritmo: ${q.pctMonReal}% vs. ${q.pctEsperadoHoje}% esperado hoje`);
+        } else {
+            monSubPartes.push(`Proj.: ~${q.totalMonProj.toLocaleString('pt-BR')}`);
+        }
+        const monFooterLeft = q.deltaProjVsPrevMes !== null
+            ? `${basisShort} (${q.deltaProjVsPrevMes >= 0 ? '+' : ''}${q.deltaProjVsPrevMes} pp vs. ${q.prevMonthShort})`
+            : basisShort;
+
+        const resSub = r.hasConsolidado
+            ? `Conformidade: ${this._fmtPct(r.conformidadePct)} em ${r.totalAval.toLocaleString('pt-BR')} aval.${r.deltaConformidadePp !== null ? ` (${r.deltaConformidadePp >= 0 ? '+' : ''}${this._fmtNum(r.deltaConformidadePp)} pp vs. ant.)` : ''}`
+            : 'Nenhuma apresentação consolidada carregada';
+
+        const cards = [
+            this._kpiCard(
+                'Qualidade Técnica (Auditoria)',
+                r.hasConsolidado ? `${this._fmtNum(r.mediaGeral, 2)}` : 'Sem base',
+                resSub,
+                'fa-chart-line',
+                toneRes,
+                'Ofensores / Laudos',
+                r.hasConsolidado ? `${r.falhasCriticas} crít. • ${r.laudosTotal} ${this._pl(r.laudosTotal, 'laudo', 'laudos')}` : `${r.laudosTotal} ${this._pl(r.laudosTotal, 'laudo', 'laudos')}`,
+                'analise_csv_dinamico'
+            ),
+            this._kpiCard(
+                'Projeção • Equipe Monitores',
+                q.totalMonMeta > 0 ? `${q.pctMonProj}%` : '--',
+                monSubPartes.join(' • '),
+                'fa-headphones',
+                toneMon,
+                monFooterLeft,
+                `${q.criticosRitmo.length} ${this._pl(q.criticosRitmo.length, 'monitor', 'monitores')} < 85%`,
+                'import_monitorias',
+                q.totalMonMeta > 0 ? {
+                    progress: {
+                        pct: q.pctMonReal,
+                        expectedPct: q.pctEsperadoHoje,
+                        title: q.pctEsperadoHoje !== null
+                            ? `Realizado: ${q.pctMonReal}% | Esperado até hoje: ${q.pctEsperadoHoje}%`
+                            : `Realizado: ${q.pctMonReal}%`
+                    }
+                } : {}
+            ),
+            this._kpiCard(
+                isMesAberto ? 'Bonificação (Parcial do Mês)' : 'Fechamento de Bônus',
+                q.mediaBonusPct !== null ? this._fmtPct(q.mediaBonusPct) : 'Em aberto',
+                isMesAberto
+                    ? `Apuração parcial de ${q.avaliados}/${q.totalMonitores} monitores (${basisShort} — mês em curso)`
+                    : (q.avaliados > 0
+                        ? `Aderência média entre ${q.avaliados} de ${q.totalMonitores} monitores fechados`
+                        : `Nenhum fechamento lançado entre ${q.totalMonitores} monitores`),
+                'fa-award',
+                toneBonus,
+                isMesAberto ? 'Orçamento parcial apurado' : 'Orçamento apurado no mês',
+                this._fmtBrl(q.totalCusto),
+                'dashboard_adm',
+                q.mediaBonusPct !== null ? {
+                    progress: {
+                        pct: q.mediaBonusPct,
+                        expectedPct: q.pctEsperadoHoje,
+                        title: q.pctEsperadoHoje !== null
+                            ? `Aderência atual: ${this._fmtPct(q.mediaBonusPct)} | Marcador de ritmo esperado: ${q.pctEsperadoHoje}%`
+                            : `Aderência apurada: ${this._fmtPct(q.mediaBonusPct)}`
+                    }
+                } : {}
+            ),
+            this._kpiCard(
+                'Cobertura & Estrutura (Span)',
+                `${s.totalOps} ops`,
+                kpi4Sub,
+                'fa-sitemap',
+                toneOps,
+                'Operações descobertas',
+                `${s.descobertasQualCount} Qualidade • ${s.descobertasTreinCount} Treino`,
+                'span_operacoes',
+                { badgeInline: `${s.totalHcOps.toLocaleString('pt-BR')} HC` }
+            )
+        ].join('');
+
+        const riscosHtml = snap.topRiscos.length === 0
+            ? `<div class="exec-surface px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800/95 border-l-4 border-l-emerald-500 flex items-center gap-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                <i class="fa-solid fa-circle-check text-emerald-600"></i>
+                <span>Sem riscos prioritários no recorte atual. Operação dentro da meta gerencial.</span>
+               </div>`
+            : `<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                ${snap.topRiscos.map((a, idx) => {
+                    const isCrit = a.sev === 'critico';
+                    const wrapCls = isCrit
+                        ? 'border-l-4 border-l-rose-500'
+                        : 'border-l-4 border-l-amber-500';
+                    const pillCls = isCrit
+                        ? 'bg-rose-50 text-rose-800 border border-rose-200/80 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800'
+                        : 'bg-amber-100 text-amber-800 border border-amber-200/80 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800';
+                    return `
+                        <button type="button" onclick="app.ui.renderTab('${e(a.tab)}', true)" class="exec-surface text-left px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800/95 ${wrapCls} hover:bg-slate-50/70 dark:hover:bg-slate-800 transition cursor-pointer flex items-center justify-between gap-3">
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-2 mb-1">
+                                    <span class="px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${pillCls}">Risco #${idx + 1} • ${e(a.area)}</span>
+                                </div>
+                                <div class="text-xs font-bold text-slate-900 dark:text-white leading-snug">${e(a.titulo)}</div>
+                                <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug truncate">${e(a.detalhe)}</div>
+                            </div>
+                            <span class="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 shrink-0">Agir &rarr;</span>
+                        </button>
+                    `;
+                }).join('')}
+               </div>`;
+
+        return `<div class="space-y-4"><div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">${cards}</div>${riscosHtml}</div>`;
+    },
+
+    _renderGridConsolidado(snap, monthLabel) {
+        const e = (v) => this._esc(v);
+        const r = snap.res;
+        const q = snap.qual;
+        const vg = snap.vg;
+        const t = snap.trein;
+        const s = snap.spanIA;
+        const isMesAberto = !q.projCtx?.isPastMonth;
+        const gridColsCls = t.hasVolume ? 'xl:grid-cols-2' : 'xl:grid-cols-3';
+
+        return `
+            <div class="grid grid-cols-1 ${gridColsCls} gap-5">
+                <!-- Quadrante 1: Qualidade Técnica (Resultados, Laudos & Kantar) -->
+                <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/90 dark:border-slate-700/80 shadow-xs flex flex-col justify-between space-y-4">
+                    <div class="space-y-4">
+                        <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+                            <div>
+                                <span class="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Qualidade Técnica</span>
+                                <h3 class="text-base font-black text-slate-900 dark:text-white">Resultados, Laudos &amp; Kantar</h3>
+                            </div>
+                            <div class="flex gap-2 text-[11px] font-bold">
+                                <button type="button" onclick="app.ui.renderTab('analise_csv_dinamico', true)" class="text-indigo-600 hover:underline cursor-pointer">Resultados &rarr;</button>
+                                <button type="button" onclick="app.ui.renderTab('gestao_laudos', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Laudos &rarr;</button>
+                                <button type="button" onclick="app.ui.renderTab('pesquisas_anatel', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Kantar &rarr;</button>
+                            </div>
+                        </div>
+
+                        ${r.hasConsolidado ? `
+                            <div class="grid grid-cols-4 gap-2 text-center tabular-nums">
+                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black text-slate-900 dark:text-white">${this._fmtNum(r.mediaGeral, 2)}</div><div class="text-[10px] font-bold text-slate-400">Média</div></div>
+                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black ${r.conformidadePct >= 80 ? 'text-emerald-600' : 'text-amber-600'}">${this._fmtPct(r.conformidadePct)}</div><div class="text-[10px] font-bold text-slate-400">Conform.</div></div>
+                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black text-amber-600">${r.falhasNormais}</div><div class="text-[10px] font-bold text-slate-400">Desvios</div></div>
+                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black ${r.falhasCriticas > 0 ? 'text-rose-600' : 'text-emerald-600'}">${r.falhasCriticas}</div><div class="text-[10px] font-bold text-slate-400">Críticas</div></div>
+                            </div>
+                        ` : `<div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 text-xs text-slate-500">Nenhuma base de Apresentação de Resultados ativa (${r.savedCount} ${this._pl(r.savedCount, 'salva', 'salvas')} na nuvem).</div>`}
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                            <!-- Laudos -->
+                            <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 space-y-1.5">
+                                <div class="text-[10px] font-black uppercase text-slate-400">Laudos (${r.laudosTotal})</div>
+                                <div class="flex items-center gap-3 text-xs font-extrabold tabular-nums">
+                                    <span class="text-rose-600">${r.laudosProc} proc.</span>
+                                    <span class="text-amber-600">${r.laudosParc} parc.</span>
+                                    <span class="text-emerald-600">${r.laudosImproc} improc.</span>
+                                </div>
+                                ${r.topMotivos[0] ? `<div class="text-[11px] text-slate-500 truncate">Principal motivo: <strong>${e(r.topMotivos[0][0])}</strong> (${r.topMotivos[0][1]})</div>` : ''}
+                            </div>
+
+                            <!-- Kantar -->
+                            <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 space-y-1.5">
+                                <div class="text-[10px] font-black uppercase text-slate-400">Auditoria Kantar (${r.kantarProjetos.length} proj.)</div>
+                                ${r.kantarProjetos.length === 0 ? `<div class="text-xs text-slate-400 italic">Nenhum projeto ativo.</div>`
+                                    : r.kantarProjetos.slice(0, 3).map(p => `
+                                        <div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                                            <span class="truncate font-semibold text-slate-700 dark:text-slate-200">${e(p.nome)}</span>
+                                            <span class="font-black ${p.bateuMeta ? 'text-emerald-600' : 'text-amber-600'} shrink-0">${this._fmtPct(p.pctAuditoria)} / ${p.metaPct}%</span>
+                                        </div>
+                                    `).join('')}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Quadrante 2: Monitorias & Bônus -->
+                <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/90 dark:border-slate-700/80 shadow-xs flex flex-col justify-between space-y-4">
+                    <div class="space-y-4">
+                        <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+                            <div>
+                                <span class="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Performance Qualidade</span>
+                                <h3 class="text-base font-black text-slate-900 dark:text-white">${isMesAberto ? 'Monitorias & Parcial de Bônus' : 'Monitorias & Fechamento'}</h3>
+                            </div>
+                            <div class="flex gap-2.5 text-[11px] font-bold">
+                                <button type="button" onclick="app.visaoGerencialExec.setFilter({viewMode:'bonificacao'})" class="text-indigo-600 hover:underline cursor-pointer">Por Indicador &amp; Operador &rarr;</button>
+                                <button type="button" onclick="app.ui.renderTab('import_monitorias', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Monitorias &rarr;</button>
+                                <button type="button" onclick="app.ui.renderTab('dashboard_adm', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Bônus &rarr;</button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-3 gap-2.5 text-center tabular-nums">
+                            <div class="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800"><div class="text-lg font-black text-emerald-700 dark:text-emerald-300">${q.noRitmoCount}</div><div class="text-[10px] font-bold text-emerald-600">No ritmo (&ge;100%)</div></div>
+                            <div class="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800"><div class="text-lg font-black text-amber-700 dark:text-amber-300">${q.atencaoRitmoCount}</div><div class="text-[10px] font-bold text-amber-600">Atenção (85-99%)</div></div>
+                            <div class="p-2.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800"><div class="text-lg font-black text-rose-700 dark:text-rose-300">${q.criticosRitmo.length}</div><div class="text-[10px] font-bold text-rose-600">Crítico (&lt;85%)</div></div>
+                        </div>
+
+                        ${q.criticosRitmo.length > 0 ? `
+                            <div class="space-y-1.5 pt-1">
+                                <div class="flex items-center justify-between gap-2 text-[10px] font-black uppercase text-slate-400">
+                                    <span>Exibindo ${Math.min(5, q.criticosRitmo.length)} de ${q.criticosRitmo.length} ${this._pl(q.criticosRitmo.length, 'crítico', 'críticos')}${q.zeradosRitmoCount > 0 ? ` (${q.zeradosRitmoCount} ${this._pl(q.zeradosRitmoCount, 'zerado', 'zerados')})` : ''}</span>
+                                    <span class="shrink-0">Real &rarr; Proj.</span>
+                                </div>
+                                ${q.criticosRitmo.slice(0, 5).map(m => `
+                                    <div class="flex items-center justify-between gap-2 text-xs py-1 border-b border-slate-100 dark:border-slate-800 last:border-0 tabular-nums">
+                                        <span class="font-bold text-slate-700 dark:text-slate-200 truncate">${e(m.nome)}</span>
+                                        <span class="font-black text-rose-600 shrink-0">${m.monReal}/${m.monMeta} &rarr; ${m.monProj} (${m.monProjPct}%)</span>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        ` : `<div class="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 text-xs font-bold text-emerald-700">Todos os monitores ativos estão dentro ou acima da projeção.</div>`}
+
+                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+                            <span class="text-slate-500 dark:text-slate-400">${isMesAberto ? 'Parcial de Bônus' : 'Fechamento de Notas'} (${e(monthLabel)}): <strong>${q.avaliados}/${q.totalMonitores}</strong> • ${q.pendentesFeedback} ${this._pl(q.pendentesFeedback, 'feedback', 'feedbacks')}</span>
+                            ${q.semFechamentoCount > 0 ? `<button type="button" onclick="app.ui.renderTab('cadastros', true)" class="font-bold text-indigo-600 shrink-0 cursor-pointer">Lançar &rarr;</button>` : ''}
+                        </div>
+                    </div>
+                </div>
+
+                ${t.hasVolume ? `
+                <!-- Quadrante 3: Treinamento, Diário & Capacitação (somente se houver volume ativo) -->
+                <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/90 dark:border-slate-700/80 shadow-xs flex flex-col justify-between space-y-4">
+                    <div class="space-y-4">
+                        <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+                            <div>
+                                <span class="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Formação &amp; Entrega</span>
+                                <h3 class="text-base font-black text-slate-900 dark:text-white">Treinamento, Diário &amp; Quality Day</h3>
+                            </div>
+                            <div class="flex gap-2.5 text-[11px] font-bold">
+                                <button type="button" onclick="app.visaoGerencialExec.setFilter({viewMode:'treinamento'})" class="text-indigo-600 hover:underline cursor-pointer">Funil Executivo &rarr;</button>
+                                <button type="button" onclick="app.ui.renderTab('diario_bordo', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Diário &rarr;</button>
+                                <button type="button" onclick="app.ui.renderTab('faltas_integracao', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Faltas RH &rarr;</button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-4 gap-2 text-center tabular-nums">
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black text-slate-900 dark:text-white">${t.emAndamentoCount}</div><div class="text-[10px] font-bold text-slate-400">Ativas</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60" title="${t.mediaPresencaPct === null ? 'Nenhum diário com chamada ou previsto lançado neste recorte' : (t.presencaIsHistorica ? 'Média histórica das turmas entregues neste recorte' : 'Percentual de presença nos diários lançados')}"><div class="text-lg font-black ${t.mediaPresencaPct !== null && t.mediaPresencaPct >= 85 ? 'text-emerald-600' : (t.mediaPresencaPct !== null ? 'text-amber-600' : 'text-slate-400')}">${t.mediaPresencaPct !== null ? t.mediaPresencaPct + '%' : '--'}</div><div class="text-[10px] font-bold text-slate-400">${t.presencaIsHistorica && t.mediaPresencaPct !== null ? 'Presença (hist.)' : 'Presença'}</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black ${t.emAndamentoCount === 0 ? 'text-slate-400' : (t.qdPendentesAtivas > 0 ? 'text-amber-600' : 'text-emerald-600')}">${t.emAndamentoCount > 0 ? `${t.qdAnexadasAtivas}/${t.emAndamentoCount}` : '--'}</div><div class="text-[10px] font-bold text-slate-400">QD Anexo</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black ${t.faltasPendentes > 0 ? 'text-rose-600' : 'text-slate-800 dark:text-white'}">${t.faltasPendentes}</div><div class="text-[10px] font-bold text-slate-400">Faltas RH</div></div>
+                        </div>
+
+                        ${t.turmasAtencao.length > 0 ? `
+                            <div class="space-y-1.5 pt-1">
+                                <div class="text-[10px] font-black uppercase text-slate-400">Turmas que requerem atenção</div>
+                                ${t.turmasAtencao.map(tr => `
+                                    <div class="flex items-center justify-between gap-2 text-xs py-1 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                                        <span class="font-bold text-slate-700 dark:text-slate-200 truncate">${e(tr.operacao)} • ${e(tr.numeroTurma)}</span>
+                                        <span class="text-[11px] font-extrabold shrink-0 ${tr.vencida ? 'text-rose-600' : 'text-amber-600'}">${tr.vencida ? `Vencida (${this._formatDataBr(tr.previsaoEntrega)})` : 'Sem foto Quality Day'}</span>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        ` : (t.emAndamentoCount === 0
+                            ? `<div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 text-xs font-semibold text-slate-500">Nenhuma turma ativa neste recorte (${t.concluidasCount} ${this._pl(t.concluidasCount, 'turma entregue', 'turmas entregues')}).</div>`
+                            : `<div class="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 text-xs font-bold text-emerald-700">Todas as turmas ativas estão no prazo e com Quality Day em dia.</div>`)}
+
+                        <div class="text-[11px] text-slate-500 flex items-center justify-between pt-1">
+                            <span>Integrações abertas: <strong>${t.integracoesAbertas}</strong> • Evasão (T.O): <strong>${t.totalTO} ${this._pl(t.totalTO, 'colab.', 'colabs.')}</strong></span>
+                            <span>Certificações: <strong>${t.csatAprovados} CSAT / ${t.fcrAprovados} FCR</strong></span>
+                        </div>
+                    </div>
+                </div>
+                ` : ''}
+
+                <!-- Quadrante 4: Estrutura, Cobertura Setorial & Harmony IA -->
+                <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/90 dark:border-slate-700/80 shadow-xs flex flex-col justify-between space-y-4">
+                    <div class="space-y-4">
+                        <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+                            <div>
+                                <span class="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Estrutura &amp; Projetos</span>
+                                <h3 class="text-base font-black text-slate-900 dark:text-white">Span, Visão Setorial &amp; Harmony IA</h3>
+                            </div>
+                            <div class="flex gap-2 text-[11px] font-bold">
+                                <button type="button" onclick="app.ui.renderTab('analitico_visao_geral', true)" class="text-indigo-600 hover:underline cursor-pointer">Setorial &rarr;</button>
+                                <button type="button" onclick="app.ui.renderTab('span_operacoes', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Span &rarr;</button>
+                                <button type="button" onclick="app.ui.renderTab('implantacao_ia', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Harmony &rarr;</button>
+                            </div>
+                        </div>
+
+                        ${vg.hasDadosSetoriais ? `
+                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs tabular-nums">
+                                <div class="min-w-0">
+                                    <span class="font-bold text-slate-700 dark:text-slate-200 block">Auditoria Global Softmarketing (CSV &times; Base RH)</span>
+                                    <span class="text-[10px] text-slate-400">Meta global da empresa: ${vg.totalMetaMon.toLocaleString('pt-BR')} aval. de monitor (${vg.totalHcRH.toLocaleString('pt-BR')} HC RH) &bull; Card do topo reflete só meta individual de monitores (${q.totalMonMeta.toLocaleString('pt-BR')})${vg.totalRealMon !== q.totalMonReal ? ` &bull; CSV global apura ${vg.totalRealMon.toLocaleString('pt-BR')} aval.` : ''}</span>
+                                </div>
+                                <div class="text-right shrink-0">
+                                    <span class="font-black ${vg.pctMonGeral >= 80 ? 'text-emerald-600' : 'text-amber-600'} block">Mon ${vg.pctMonGeral}% (${vg.totalRealMon}/${vg.totalMetaMon} aval.) &bull; Sup ${vg.pctSupGeral}%</span>
+                                    ${vg.deltaSetorialPp !== null ? `<span class="text-[10px] font-bold text-slate-400">${vg.deltaSetorialPp >= 0 ? '+' : ''}${vg.deltaSetorialPp} pp vs. ${e(vg.prevMonthShort)}</span>` : ''}
+                                </div>
+                            </div>
+                        ` : `
+                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+                                <span class="text-slate-500 dark:text-slate-400">CSV Setorial (${e(monthLabel)}) ainda não importado — monitorias em <strong>${q.totalMonReal}</strong> vêm do Controle de Monitorias.</span>
+                                <button type="button" onclick="app.ui.renderTab('analitico_visao_geral', true)" class="font-bold text-indigo-600 shrink-0 cursor-pointer">Importar &rarr;</button>
+                            </div>
+                        `}
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 space-y-1.5">
+                                <div class="text-[10px] font-black uppercase text-slate-400">Lacunas no Span (${s.totalOps} ops)</div>
+                                <div class="text-xs font-extrabold ${s.descobertasQualCount > 0 ? 'text-rose-600' : 'text-emerald-600'} tabular-nums">${s.descobertasQualCount} ${this._pl(s.descobertasQualCount, 'operação', 'operações')} sem Qualidade (${s.hcDescobertoQual} HC)</div>
+                                ${s.descobertasQual.slice(0, 3).map(o => `<div class="text-[11px] text-slate-500 truncate">• ${e(o.nome)} (${o.hc} HC)</div>`).join('')}
+                            </div>
+
+                            <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 space-y-1.5">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-[10px] font-black uppercase text-slate-400">Harmony IA (${s.harmonyPlanos} ${this._pl(s.harmonyPlanos, 'plano', 'planos')})</span>
+                                    ${s.harmonyFreshLabel ? `<span class="text-[10px] font-bold ${s.harmonyDiasSemAtu >= 7 ? 'text-amber-600' : 'text-slate-400'}">${e(s.harmonyFreshLabel)}</span>` : ''}
+                                </div>
+                                ${s.harmonyPlanos === 0 ? `
+                                    <div class="text-xs font-extrabold text-slate-500">Sem planos ativos</div>
+                                    <div class="text-[11px] text-slate-400">Nenhum cronograma de implantação cadastrado neste recorte.</div>
+                                ` : `
+                                    <div class="text-xs font-extrabold text-slate-800 dark:text-white tabular-nums">${s.harmonyPctGlobal}% concluído (${s.harmonyEtapasConcluidas}/${s.harmonyEtapasTotal})</div>
+                                    ${s.planosComAtraso.length > 0
+                                        ? s.planosComAtraso.slice(0, 3).map(p => `<div class="text-[11px] text-rose-600 font-semibold truncate">• ${e(p.operacao)}: ${p.atr} ${this._pl(p.atr, 'etapa atrasada', 'etapas atrasadas')}</div>`).join('')
+                                        : `<div class="text-[11px] text-emerald-600 font-semibold">Sem etapas em atraso no cronograma.</div>`}
+                                `}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    },
+
+    _renderFaixaGovernanca(snap) {
+        const e = (v) => this._esc(v);
+        const g = snap.gov;
+        const cards = [];
+        const vazios = [];
+
+        if (!snap.trein.hasVolume) {
+            vazios.push('Treinamento & Diário (0 turmas ativas)');
+        }
+
+        if (g.pdcaTotal > 0) {
+            cards.push(`
+                <div onclick="app.ui.renderTab('pdca_teste', true)" class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition tabular-nums flex flex-col justify-between gap-2">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1"><span class="text-[10px] font-black uppercase text-slate-400">Ciclo PDCA</span><span class="text-[11px] font-bold text-indigo-600 shrink-0">${g.pdcaEmAndamento > 0 ? 'Tratar ciclos &rarr;' : 'Priorizar gaps &rarr;'}</span></div>
+                        <div class="text-sm font-black text-slate-900 dark:text-white">${g.pdcaEmAndamento} em tratativa (D+C+A)</div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">${g.pdcaByStage.D} Exec. &bull; ${g.pdcaByStage.C} Conf. &bull; ${g.pdcaByStage.A} ${this._pl(g.pdcaByStage.A, 'Consol.', 'Consols.')}</div>
+                    </div>
+                    <div class="text-[11px] text-slate-400 pt-1.5 border-t border-slate-100 dark:border-slate-700/60">${g.pdcaPRecente} ${this._pl(g.pdcaPRecente, 'novo gap no mês', 'novos gaps no mês')} &bull; ${g.pdcaByStage.P} em P (Identificar)</div>
+                </div>
+            `);
+        } else vazios.push('PDCA (0)');
+
+        if (g.atasPendentes > 0 || g.atasDevolvidas > 0) {
+            cards.push(`
+                <div onclick="app.ui.renderTab('gestao_atas', true)" class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition tabular-nums flex flex-col justify-between gap-2">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1"><span class="text-[10px] font-black uppercase text-slate-400">Atas de Reunião</span><span class="text-[11px] font-bold text-indigo-600 shrink-0">Revisar atas &rarr;</span></div>
+                        <div class="text-sm font-black text-slate-900 dark:text-white">${g.atasPendentes} ${this._pl(g.atasPendentes, 'pendente', 'pendentes')}</div>
+                        <div class="text-[11px] ${g.atasDevolvidas > 0 ? 'text-rose-600 font-bold' : 'text-slate-500'} mt-0.5">${g.atasDevolvidas} ${this._pl(g.atasDevolvidas, 'devolvida para correção', 'devolvidas para correção')}</div>
+                    </div>
+                    <div class="text-[11px] text-slate-400 pt-1.5 border-t border-slate-100 dark:border-slate-700/60">${g.atasTotal} ${this._pl(g.atasTotal, 'ata registrada', 'atas registradas')}</div>
+                </div>
+            `);
+        } else vazios.push('Atas pendentes (0)');
+
+        if (g.acoesTotalMes > 0) {
+            cards.push(`
+                <div onclick="app.ui.renderTab('validar_acoes', true)" class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition tabular-nums flex flex-col justify-between gap-2">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1"><span class="text-[10px] font-black uppercase text-slate-400">Ações Presenciais</span><span class="text-[11px] font-bold text-indigo-600 shrink-0">${g.acoesPendentes > 0 ? `Validar (${g.acoesPendentes}) &rarr;` : 'Ver ações &rarr;'}</span></div>
+                        <div class="text-sm font-black text-slate-900 dark:text-white">${g.acoesPendentes} para validar</div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">${g.acoesTotalMes} ${this._pl(g.acoesTotalMes, 'registrada', 'registradas')} no mês</div>
+                    </div>
+                    <div class="text-[11px] text-emerald-600 font-bold pt-1.5 border-t border-slate-100 dark:border-slate-700/60">${g.acoesAprovadas} ${this._pl(g.acoesAprovadas, 'aprovada', 'aprovadas')}</div>
+                </div>
+            `);
+        } else vazios.push('Ações no mês (0)');
+
+        if (g.ticketsAbertos > 0) {
+            cards.push(`
+                <div onclick="app.ui.renderTab('chamados_glpi', true)" class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition tabular-nums flex flex-col justify-between gap-2">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1"><span class="text-[10px] font-black uppercase text-slate-400">Chamados GLPI</span><span class="text-[11px] font-bold text-indigo-600 shrink-0">Atender &rarr;</span></div>
+                        <div class="text-sm font-black text-slate-900 dark:text-white">${g.ticketsAbertos} ${this._pl(g.ticketsAbertos, 'aberto', 'abertos')}</div>
+                    </div>
+                    <div class="text-[11px] ${g.ticketsCriticos > 0 ? 'text-rose-600 font-bold' : 'text-amber-600'} pt-1.5 border-t border-slate-100 dark:border-slate-700/60">${g.ticketsCriticos} crít./alta</div>
+                </div>
+            `);
+        } else vazios.push('Chamados GLPI (0)');
+
+        if (g.gtdTeamActive > 0) {
+            cards.push(`
+                <div onclick="app.ui.renderTab('produtividade_gtd', true)" class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition tabular-nums flex flex-col justify-between gap-2">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1"><span class="text-[10px] font-black uppercase text-slate-400">GTD da Equipe</span><span class="text-[11px] font-bold text-indigo-600 shrink-0">Acompanhar &rarr;</span></div>
+                        <div class="text-sm font-black text-slate-900 dark:text-white">${g.gtdTeamActive} ${this._pl(g.gtdTeamActive, 'demanda ativa', 'demandas ativas')}</div>
+                    </div>
+                    <div class="text-[11px] ${g.gtdTeamOverdue > 0 ? 'text-rose-600 font-bold' : 'text-emerald-600'} pt-1.5 border-t border-slate-100 dark:border-slate-700/60">${g.gtdTeamOverdue} ${this._pl(g.gtdTeamOverdue, 'atrasada', 'atrasadas')}</div>
+                </div>
+            `);
+        } else vazios.push('GTD (0)');
+
+        if (g.evtsFuturosCount > 0) {
+            cards.push(`
+                <div onclick="app.ui.renderTab('calendario', true)" class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition tabular-nums flex flex-col justify-between gap-2">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1"><span class="text-[10px] font-black uppercase text-slate-400">Calendário Global</span><span class="text-[11px] font-bold text-indigo-600 shrink-0">Agenda &rarr;</span></div>
+                        <div class="text-sm font-black text-slate-900 dark:text-white">${g.evtsFuturosCount} ${this._pl(g.evtsFuturosCount, 'evento agendado', 'eventos agendados')}</div>
+                    </div>
+                </div>
+            `);
+        } else vazios.push('Calendário (0)');
+
+        if (snap.res.audiosCount > 0) {
+            cards.push(`
+                <div onclick="app.ui.renderTab('calibragem_audio', true)" class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition tabular-nums flex flex-col justify-between gap-2">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1"><span class="text-[10px] font-black uppercase text-slate-400">Calibragem de Áudio</span><span class="text-[11px] font-bold text-indigo-600 shrink-0">Ouvir &rarr;</span></div>
+                        <div class="text-sm font-black text-slate-900 dark:text-white">${snap.res.audiosCount} ${this._pl(snap.res.audiosCount, 'áudio', 'áudios')} &bull; ${snap.res.audioCommentsCount} ${this._pl(snap.res.audioCommentsCount, 'nota', 'notas')}</div>
+                    </div>
+                </div>
+            `);
+        } else vazios.push('Calibragem áudio (0)');
+
+        if (g.biHasData && g.biKpis) {
+            cards.push(`
+                <div onclick="app.ui.renderTab('bi_banco_horas', true)" class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition tabular-nums flex flex-col justify-between gap-2">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1"><span class="text-[10px] font-black uppercase text-slate-400">Banco de Horas</span><span class="text-[11px] font-bold text-indigo-600 shrink-0">Consultar &rarr;</span></div>
+                        <div class="text-sm font-black text-slate-900 dark:text-white">${g.biKpis.credoresCount || 0} credores &bull; ${g.biKpis.devedoresCount || 0} devedores</div>
+                    </div>
+                    <div class="text-[11px] text-slate-400 pt-1.5 border-t border-slate-100 dark:border-slate-700/60 truncate">${e(g.biRefDate)}</div>
+                </div>
+            `);
+        } else vazios.push('Banco de Horas (sem snapshot)');
+
+        const govColsCls = cards.length === 1 ? 'grid-cols-1'
+            : (cards.length === 2 ? 'grid-cols-1 md:grid-cols-2'
+                : (cards.length === 3 ? 'grid-cols-1 lg:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4'));
+
+        return `
+            <div class="space-y-2.5">
+                ${cards.length > 0 ? `<div class="grid ${govColsCls} gap-3.5">${cards.join('')}</div>` : ''}
+                ${vazios.length > 0 ? `<div class="px-1 text-[11px] text-slate-400">Módulos sem movimentação neste recorte: ${e(vazios.join(' • '))}</div>` : ''}
+            </div>
+        `;
+    },
+
+    openTreinDrawer(opName) {
+        this._ui.treinDrawerOp = opName || '';
+        const container = document.getElementById('view-container-visao_gerencial_dev');
+        if (container) this.renderView(container, { skipAutoSync: true });
+    },
+
+    closeTreinDrawer() {
+        this._ui.treinDrawerOp = '';
+        const container = document.getElementById('view-container-visao_gerencial_dev');
+        if (container) this.renderView(container, { skipAutoSync: true });
+    },
+
+    setTreinSort(col) {
+        if (this._ui.treinSortBy === col) {
+            this._ui.treinSortDir = this._ui.treinSortDir === 'desc' ? 'asc' : 'desc';
+        } else {
+            this._ui.treinSortBy = col;
+            this._ui.treinSortDir = col === 'operacao' ? 'asc' : 'desc';
+        }
+        const container = document.getElementById('view-container-visao_gerencial_dev');
+        if (container) this.renderView(container, { skipAutoSync: true });
+    },
+
+    exportarResumo() {
+        try {
+            if (typeof window.print === 'function') window.print();
+        } catch (e) {}
+    },
+
+    _countBusinessDaysBetween(isoA, isoB) {
+        if (!isoA || !isoB) return 0;
+        const da = new Date(isoA.slice(0, 10) + 'T12:00:00');
+        const db = new Date(isoB.slice(0, 10) + 'T12:00:00');
+        if (isNaN(da.getTime()) || isNaN(db.getTime()) || da >= db) return 0;
+        let c = 0;
+        const cur = new Date(da);
+        cur.setDate(cur.getDate() + 1);
+        while (cur <= db && c < 90) {
+            const dow = cur.getDay();
+            if (dow !== 0 && dow !== 6) c++;
+            cur.setDate(cur.getDate() + 1);
+        }
+        return c;
+    },
+
+    _collectTreinamentoExecutivo() {
+        const db = app.diarioBordo;
+        const mesAtivo = app.currentMonth || new Date().toISOString().slice(0, 7);
+        const now = new Date();
+        const pad2 = (n) => String(n).padStart(2, '0');
+        const toIso = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+        const hojeIso = toIso(now);
+        const calYm = hojeIso.slice(0, 7);
+        const isClosedMonth = Boolean(mesAtivo && mesAtivo !== calYm);
+
+        // Quando outra competencia fechada esta selecionada, evita ambiguidade mantendo "Competencia" e ajustando janela
+        if (isClosedMonth && (this._ui.treinPeriodo === 'hoje' || this._ui.treinPeriodo === '7d')) {
+            this._ui.treinPeriodo = 'mes';
+        }
+        const periodo = this._ui.treinPeriodo || 'mes';
+
+        const d7Ago = new Date(now); d7Ago.setDate(d7Ago.getDate() - 6);
+        const d14Ago = new Date(now); d14Ago.setDate(d14Ago.getDate() - 13);
+        const d1Ago = new Date(now); d1Ago.setDate(d1Ago.getDate() - 1);
+        const cut7d = toIso(d7Ago);
+        const cut14d = toIso(d14Ago);
+        const ontemIso = toIso(d1Ago);
+        const prevYm = this._getPrevMonthYm(mesAtivo);
+        const instrFiltro = this._ui.treinInstrutor || 'TODOS';
+
+        let turmas = Object.values(app.turmasTreinamentoList || {}).filter(Boolean);
+        let diarios = Object.values(app.diarioBordoList || {}).filter(Boolean);
+        if (this._ui.opFilter !== 'TODAS') {
+            turmas = turmas.filter(t => this._matchOp(t.operacao));
+            diarios = diarios.filter(d => this._matchOp(d.operacao));
+        }
+
+        const instrutoresSet = new Set();
+        turmas.forEach(t => { const n = String(t.treinadorNome || t.responsavelIntegracaoNome || '').trim(); if (n) instrutoresSet.add(n); });
+        diarios.forEach(d => { const n = String(d.treinadorNome || '').trim(); if (n) instrutoresSet.add(n); });
+        const instrutoresList = Array.from(instrutoresSet).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+        if (instrFiltro !== 'TODOS') {
+            const ni = this._norm(instrFiltro);
+            turmas = turmas.filter(t => this._norm(t.treinadorNome || t.responsavelIntegracaoNome) === ni);
+            diarios = diarios.filter(d => this._norm(d.treinadorNome) === ni);
+        }
+
+        const inPeriodo = (isoStr, pMode) => {
+            const dt = String(isoStr || '').slice(0, 10);
+            if (!dt) return pMode === 'historico';
+            if (pMode === 'hoje') return dt === hojeIso;
+            if (pMode === '7d') return dt >= cut7d && dt <= hojeIso;
+            if (pMode === 'mes') return dt.slice(0, 7) === mesAtivo;
+            return true;
+        };
+        const inPrevPeriodo = (isoStr, pMode) => {
+            const dt = String(isoStr || '').slice(0, 10);
+            if (!dt) return false;
+            if (pMode === 'hoje') return dt === ontemIso;
+            if (pMode === '7d') return dt >= cut14d && dt < cut7d;
+            if (pMode === 'mes') return Boolean(prevYm && dt.slice(0, 7) === prevYm);
+            return false;
+        };
+
+        const isInt = (t) => t.tipoTurma === 'integracao';
+        const isConcluida = (t) => t.status === 'Entregue' || t.status === 'Integrados';
+        const getDiarioVals = (d) => {
+            if (db && typeof db.getDiarioContagens === 'function') {
+                const c = db.getDiarioContagens(d);
+                return { P: Number(c?.P || 0), PR: Number(c?.PR || 0), A: Number(c?.A || 0), D: Number(c?.D || 0) };
+            }
+            const P = Number(d.previstoTotal ?? d.previstos ?? d.previstosSala ?? 0);
+            const A = Number(d.absTotal ?? d.faltas ?? d.absQtd ?? 0);
+            const D = Number(d.desligamentosTotal ?? d.to ?? d.deslQtd ?? 0);
+            return { P, PR: Math.max(0, P - A - D), A, D };
+        };
+
+        const diariosCur = diarios.filter(d => inPeriodo(d.data, periodo));
+        const diariosPrev = diarios.filter(d => inPrevPeriodo(d.data, periodo));
+
+        const aggDiarios = (list) => {
+            let P = 0, PR = 0, A = 0, D = 0;
+            list.forEach(d => {
+                const v = getDiarioVals(d);
+                P += v.P; PR += v.PR; A += v.A; D += v.D;
+            });
+            return {
+                P, PR, A, D,
+                presPct: P > 0 ? (PR / P) * 100 : null,
+                absPct: P > 0 ? (A / P) * 100 : null,
+                toPct: P > 0 ? (D / P) * 100 : null
+            };
+        };
+        const curStats = aggDiarios(diariosCur);
+        const prevStats = aggDiarios(diariosPrev);
+
+        const deltaPresPp = (curStats.presPct !== null && prevStats.presPct !== null) ? (curStats.presPct - prevStats.presPct) : null;
+        const deltaAbsPp = (curStats.absPct !== null && prevStats.absPct !== null) ? (curStats.absPct - prevStats.absPct) : null;
+        const deltaToPp = (curStats.toPct !== null && prevStats.toPct !== null) ? (curStats.toPct - prevStats.toPct) : null;
+
+        // 1. Integracao: comparecimento/aproveitamento na propria integracao (0..100%)
+        const intTurmasPeriodo = turmas.filter(t => isInt(t) && (periodo === 'historico' || inPeriodo(t.dataInicio || t.criadoEm, periodo) || (!isClosedMonth && !isConcluida(t))));
+        let previstosInt = 0;
+        let integradosTotal = 0;
+        intTurmasPeriodo.forEach(t => {
+            const colabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
+            if (colabs.length > 0) {
+                previstosInt += colabs.length;
+                integradosTotal += colabs.filter(c => !['Falta', 'Ausente', 'Desistência'].includes(c?.presenca || '')).length;
+            } else {
+                const q = parseInt(t.quantidadeAlunos, 10) || 0;
+                previstosInt += q;
+                integradosTotal += q;
+            }
+        });
+        const convIntegracaoPct = previstosInt > 0 ? (integradosTotal / previstosInt) * 100 : null;
+
+        // 2. Funil de Headcount (100% Pessoas Unicas por Turma de Formacao - nunca soma diarias!)
+        const diariosByTurmaKey = {};
+        diariosCur.forEach(d => {
+            const tk = d.turmaBaseId || `${this._norm(d.operacao)}::${this._norm(d.turma)}`;
+            if (!diariosByTurmaKey[tk]) diariosByTurmaKey[tk] = [];
+            diariosByTurmaKey[tk].push(d);
+        });
+
+        const formTurmas = turmas.filter(t => !isInt(t));
+        const formTurmasPeriodo = formTurmas.filter(t => {
+            if (periodo === 'historico') return true;
+            if (!isClosedMonth && !isConcluida(t)) return true;
+            if (inPeriodo(t.dataInicio || t.previsaoEntrega || t.dataEntregaReal, periodo)) return true;
+            const tkId = t.id || '';
+            const tkKey = `${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`;
+            return Boolean((tkId && diariosByTurmaKey[tkId]) || diariosByTurmaKey[tkKey]);
+        });
+
+        let matriculadosUnicos = 0;
+        let matriculadosAnteriores = 0;
+        let desligadosUnicos = 0;
+        const formMatchedTurmas = new Set();
+        formTurmasPeriodo.forEach(t => {
+            if (t.id) formMatchedTurmas.add(t.id);
+            formMatchedTurmas.add(`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`);
+            const colabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
+            const tDiarios = diariosByTurmaKey[t.id] || diariosByTurmaKey[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] || [];
+            const maxDiarioP = tDiarios.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
+            const sumDiarioD = tDiarios.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
+
+            const tPrev = colabs.length > 0 ? colabs.length : ((parseInt(t.quantidadeAlunos, 10) || 0) || maxDiarioP);
+            const tTo = colabs.length > 0
+                ? colabs.filter(c => c && (c.statusGeral === 'T.O' || c.statusGeral === 'Declínio')).length
+                : Math.min(tPrev, sumDiarioD);
+
+            matriculadosUnicos += tPrev;
+            if (periodo !== 'historico' && !inPeriodo(t.dataInicio || t.criadoEm, periodo)) {
+                matriculadosAnteriores += tPrev;
+            }
+            desligadosUnicos += tTo;
+        });
+
+        // Diarios orfaos (ex: reciclagem sem objeto em turmas) entram pelo maior P diario por turma, sem multiplicar dias
+        Object.entries(diariosByTurmaKey).forEach(([tk, list]) => {
+            if (formMatchedTurmas.has(tk)) return;
+            const maxP = list.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
+            const sumD = list.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
+            matriculadosUnicos += maxP;
+            const firstDt = list.reduce((mn, d) => (!mn || (d.data && d.data < mn)) ? (d.data || mn) : mn, '');
+            if (periodo !== 'historico' && firstDt && !inPeriodo(firstDt, periodo)) {
+                matriculadosAnteriores += maxP;
+            }
+            desligadosUnicos += Math.min(maxP, sumD);
+        });
+        const ativosUnicos = Math.max(0, matriculadosUnicos - desligadosUnicos);
+        const matriculadosNovos = Math.max(0, matriculadosUnicos - matriculadosAnteriores);
+        const toUniquePct = matriculadosUnicos > 0 ? (desligadosUnicos / matriculadosUnicos) * 100 : null;
+
+        let deltaToUniquePp = null;
+        if (toUniquePct !== null && (periodo === 'mes' && prevYm)) {
+            const diariosPrevByTurmaKey = {};
+            diariosPrev.forEach(d => {
+                const tk = d.turmaBaseId || `${this._norm(d.operacao)}::${this._norm(d.turma)}`;
+                if (!diariosPrevByTurmaKey[tk]) diariosPrevByTurmaKey[tk] = [];
+                diariosPrevByTurmaKey[tk].push(d);
+            });
+            const formTurmasPrev = formTurmas.filter(t => {
+                if (inPrevPeriodo(t.dataInicio || t.previsaoEntrega || t.dataEntregaReal, periodo)) return true;
+                const tkId = t.id || '';
+                const tkKey = `${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`;
+                return Boolean((tkId && diariosPrevByTurmaKey[tkId]) || diariosPrevByTurmaKey[tkKey]);
+            });
+            let prevMatUnicos = 0;
+            let prevDeslUnicos = 0;
+            const prevMatched = new Set();
+            formTurmasPrev.forEach(t => {
+                if (t.id) prevMatched.add(t.id);
+                prevMatched.add(`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`);
+                const colabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
+                const tDiarios = diariosPrevByTurmaKey[t.id] || diariosPrevByTurmaKey[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] || [];
+                const maxP = tDiarios.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
+                const sumD = tDiarios.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
+                const pCnt = colabs.length > 0 ? colabs.length : ((parseInt(t.quantidadeAlunos, 10) || 0) || maxP);
+                const dCnt = colabs.length > 0 ? colabs.filter(c => c && (c.statusGeral === 'T.O' || c.statusGeral === 'Declínio')).length : Math.min(pCnt, sumD);
+                prevMatUnicos += pCnt;
+                prevDeslUnicos += dCnt;
+            });
+            Object.entries(diariosPrevByTurmaKey).forEach(([tk, list]) => {
+                if (prevMatched.has(tk)) return;
+                const maxP = list.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
+                const sumD = list.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
+                prevMatUnicos += maxP;
+                prevDeslUnicos += Math.min(maxP, sumD);
+            });
+            if (prevMatUnicos > 0) {
+                deltaToUniquePp = toUniquePct - ((prevDeslUnicos / prevMatUnicos) * 100);
+            }
+        }
+
+        // 3. Remanejamentos unicos por turma+colaborador
+        const remanejSet = new Set();
+        let remanejQtdRaw = 0;
+        diariosCur.forEach(d => {
+            const turmaKey = d.turmaBaseId || `${this._norm(d.operacao)}::${this._norm(d.turma)}`;
+            const chamada = Array.isArray(d.chamada) ? d.chamada : [];
+            chamada.forEach(c => {
+                if (c && c.remanejado) {
+                    const ck = `${turmaKey}::${this._norm(c.matricula || c.nome || '')}`;
+                    if (ck !== `${turmaKey}::`) remanejSet.add(ck);
+                    else remanejQtdRaw++;
+                }
+            });
+            const alts = this._toArr(d.alteracoesQuadro);
+            alts.forEach(a => {
+                if (a) {
+                    const ak = `${turmaKey}::${this._norm(a.matricula || a.nome || '')}`;
+                    if (ak !== `${turmaKey}::`) remanejSet.add(ak);
+                    else remanejQtdRaw++;
+                }
+            });
+        });
+        const remanejadosTotal = remanejSet.size + remanejQtdRaw;
+
+        // Regra unificada de Status: Desatualizado (ativa >= 5 DU s/ diario) -> Amostra baixa -> Metas (Pres >= 85%, ABS <= 5%, T.O <= 5%; Critico >= dobro desvio)
+        const minSample = (periodo === 'hoje') ? 1 : 15;
+        const classifyStatus = (P, presPct, absPct, toPct, ativasCount, duSemDiario = 0, hasNoDiarioAtiva = false) => {
+            if (ativasCount > 0 && (P === 0 || hasNoDiarioAtiva || duSemDiario >= 5)) return 'desatualizado';
+            if (P === 0) return 'sem_dados';
+            if (P < minSample) return 'amostra_baixa';
+            const okPres = presPct >= 85;
+            const okAbs = absPct <= 5;
+            const okTo = toPct <= 5;
+            if (okPres && okAbs && okTo) return 'saudavel';
+            if (presPct < 75 || absPct > 10 || toPct > 10) return 'critico';
+            return 'atencao';
+        };
+
+        // 4. Curva de tendencia diaria (ultimos 20 dias com diario no recorte)
+        const byDay = {};
+        diarios.forEach(d => {
+            const dt = String(d.data || '').slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return;
+            if (periodo === 'mes' && dt.slice(0, 7) !== mesAtivo) return;
+            if (periodo === '7d' && (dt < cut7d || dt > hojeIso)) return;
+            if (periodo === 'hoje' && dt !== hojeIso) return;
+            const v = getDiarioVals(d);
+            if (!byDay[dt]) byDay[dt] = { dt, P: 0, PR: 0, A: 0, D: 0 };
+            byDay[dt].P += v.P; byDay[dt].PR += v.PR; byDay[dt].A += v.A; byDay[dt].D += v.D;
+        });
+        const trendSeries = Object.values(byDay)
+            .sort((a, b) => a.dt.localeCompare(b.dt))
+            .slice(-20)
+            .map(row => ({
+                dt: row.dt,
+                label: `${row.dt.slice(8, 10)}/${row.dt.slice(5, 7)}`,
+                P: row.P,
+                PR: row.PR,
+                A: row.A,
+                presPct: row.P > 0 ? (row.PR / row.P) * 100 : 0,
+                absPct: row.P > 0 ? (row.A / row.P) * 100 : 0
+            }));
+
+        // 5. Ultima data global de diario em turmas ativas + Consolidado por Operacao & por Treinador
+        const activeLastDiarioByOp = {};
+        const activeLastDiarioByTurma = {};
+        diarios.forEach(d => {
+            const dt = String(d.data || '').slice(0, 10);
+            if (!dt) return;
+            const k = this._norm(d.operacao);
+            if (k && (!activeLastDiarioByOp[k] || dt > activeLastDiarioByOp[k])) activeLastDiarioByOp[k] = dt;
+            const tkId = d.turmaBaseId || '';
+            const tkKey = `${k}::${this._norm(d.turma)}`;
+            if (tkId && (!activeLastDiarioByTurma[tkId] || dt > activeLastDiarioByTurma[tkId])) activeLastDiarioByTurma[tkId] = dt;
+            if (tkKey !== '::' && (!activeLastDiarioByTurma[tkKey] || dt > activeLastDiarioByTurma[tkKey])) activeLastDiarioByTurma[tkKey] = dt;
+        });
+
+        const opMap = {};
+        const ensureOp = (opNome) => {
+            const k = this._norm(opNome) || 'GERAL';
+            if (!opMap[k]) {
+                opMap[k] = {
+                    key: k,
+                    operacao: String(opNome || 'Geral').trim().toUpperCase(),
+                    turmas: [], diarios: [], instrutores: new Set(),
+                    P: 0, PR: 0, A: 0, D: 0, ativasCount: 0, qdPendentes: 0
+                };
+            }
+            return opMap[k];
+        };
+
+        const instMap = {};
+        const ensureInst = (nome) => {
+            const raw = String(nome || '').trim() || 'Sem instrutor';
+            const k = this._norm(raw) || 'SEM INSTRUTOR';
+            if (!instMap[k]) {
+                instMap[k] = {
+                    key: k,
+                    nome: raw,
+                    turmas: [],
+                    operacoes: new Set(),
+                    ativasCount: 0,
+                    qdOk: 0,
+                    qdTotal: 0,
+                    atrasadasDiario: 0,
+                    defasadas5Du: 0,
+                    maxDuSemDiario: 0,
+                    P: 0, PR: 0, A: 0, D: 0, diariosCount: 0
+                };
+            }
+            return instMap[k];
+        };
+
+        const turmaIdToInst = {};
+        const turmaKeyToInst = {};
+        formTurmasPeriodo.forEach(t => {
+            const tNomeInst = String(t.treinadorNome || '').trim() || 'Sem instrutor';
+            if (t.id) turmaIdToInst[t.id] = tNomeInst;
+            turmaKeyToInst[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] = tNomeInst;
+
+            const o = ensureOp(t.operacao);
+            o.turmas.push(t);
+            const inst = ensureInst(tNomeInst);
+            inst.turmas.push(t);
+            if (t.operacao) inst.operacoes.add(String(t.operacao).trim().toUpperCase());
+
+            if (!isConcluida(t)) {
+                o.ativasCount++;
+                inst.ativasCount++;
+                inst.qdTotal++;
+                const qd = db && typeof db.getAnexosQualityDay === 'function' ? db.getAnexosQualityDay(t) : this._toArr(t.anexosQualityDay);
+                if (qd.length === 0) o.qdPendentes++;
+                else inst.qdOk++;
+
+                const tLastDt = activeLastDiarioByTurma[t.id] || activeLastDiarioByTurma[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] || t.dataInicio || '';
+                const duTurma = tLastDt ? this._countBusinessDaysBetween(tLastDt, hojeIso) : 0;
+                if (duTurma >= 3) inst.atrasadasDiario++;
+                if (duTurma >= 5) inst.defasadas5Du++;
+                if (duTurma > inst.maxDuSemDiario) inst.maxDuSemDiario = duTurma;
+            }
+            if (t.treinadorNome) o.instrutores.add(String(t.treinadorNome).trim());
+        });
+
+        diariosCur.forEach(d => {
+            const o = ensureOp(d.operacao);
+            o.diarios.push(d);
+            const v = getDiarioVals(d);
+            o.P += v.P; o.PR += v.PR; o.A += v.A; o.D += v.D;
+            if (d.treinadorNome) o.instrutores.add(String(d.treinadorNome).trim());
+
+            const tInstName = String(d.treinadorNome || '').trim() || turmaIdToInst[d.turmaBaseId] || turmaKeyToInst[`${this._norm(d.operacao)}::${this._norm(d.turma)}`] || 'Sem instrutor';
+            const inst = ensureInst(tInstName);
+            inst.diariosCount++;
+            inst.P += v.P; inst.PR += v.PR; inst.A += v.A; inst.D += v.D;
+            if (d.operacao) inst.operacoes.add(String(d.operacao).trim().toUpperCase());
+        });
+
+        const alertasGovernanca = [];
+        const opRows = Object.values(opMap)
+            .filter(o => o.P > 0 || o.ativasCount > 0 || o.turmas.length > 0)
+            .map(o => {
+                const presPct = o.P > 0 ? (o.PR / o.P) * 100 : null;
+                const absPct = o.P > 0 ? (o.A / o.P) * 100 : null;
+                const toPct = o.P > 0 ? (o.D / o.P) * 100 : null;
+                const perdasVol = o.A + o.D;
+
+                let duSemDiario = 0;
+                let lastDt = activeLastDiarioByOp[o.key] || '';
+                let isDiarioDefasado = false;
+                let hasNoDiarioAtiva = false;
+                if (o.ativasCount > 0) {
+                    if (!lastDt) lastDt = o.turmas.find(t => !isConcluida(t))?.dataInicio || '';
+                    duSemDiario = lastDt ? this._countBusinessDaysBetween(lastDt, hojeIso) : 0;
+                    hasNoDiarioAtiva = !activeLastDiarioByOp[o.key] && o.P === 0;
+                    if (duSemDiario >= 3 || hasNoDiarioAtiva) {
+                        isDiarioDefasado = true;
+                        alertasGovernanca.push({
+                            operacao: o.operacao,
+                            lastDt: activeLastDiarioByOp[o.key] || '',
+                            diasUteisSemDiario: duSemDiario,
+                            ativas: o.ativasCount
+                        });
+                    }
+                }
+                const status = classifyStatus(o.P, presPct, absPct, toPct, o.ativasCount, duSemDiario, hasNoDiarioAtiva);
+
+                return {
+                    operacao: o.operacao,
+                    P: o.P, PR: o.PR, A: o.A, D: o.D,
+                    perdasVol, presPct, absPct, toPct, status,
+                    ativasCount: o.ativasCount,
+                    qdPendentes: o.qdPendentes,
+                    duSemDiario,
+                    lastDt,
+                    isDiarioDefasado,
+                    instrutores: Array.from(o.instrutores),
+                    turmas: o.turmas,
+                    diarios: o.diarios.sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')))
+                };
+            });
+
+        alertasGovernanca.sort((a, b) => b.diasUteisSemDiario - a.diasUteisSemDiario);
+
+        const instrutorRows = Object.values(instMap)
+            .filter(r => r.turmas.length > 0 || r.P > 0 || r.diariosCount > 0)
+            .map(r => {
+                const presPct = r.P > 0 ? (r.PR / r.P) * 100 : null;
+                const absPct = r.P > 0 ? (r.A / r.P) * 100 : null;
+                const toPct = r.P > 0 ? (r.D / r.P) * 100 : null;
+                const perdasVol = r.A + r.D;
+                const allActiveStale = r.ativasCount > 0 && r.defasadas5Du >= r.ativasCount;
+                return {
+                    nome: r.nome,
+                    turmasTotal: r.turmas.length,
+                    ativasCount: r.ativasCount,
+                    operacoes: Array.from(r.operacoes).sort(),
+                    P: r.P, PR: r.PR, A: r.A, D: r.D,
+                    perdasVol,
+                    presPct, absPct, toPct,
+                    qdOk: r.qdOk, qdTotal: r.qdTotal,
+                    atrasadasDiario: r.atrasadasDiario,
+                    diariosCount: r.diariosCount,
+                    status: classifyStatus(r.P, presPct, absPct, toPct, r.ativasCount, allActiveStale ? r.maxDuSemDiario : 0, r.P === 0 && r.ativasCount > 0)
+                };
+            })
+            .sort((a, b) => b.perdasVol - a.perdasVol || b.ativasCount - a.ativasCount || a.nome.localeCompare(b.nome, 'pt-BR'));
+
+        // Top 5 Criticas por IMPACTO REAL DE VOLUME (ABS + T.O), ignorando micro-amostras (< minSample) quando ha base suficiente
+        const elegiveisImpacto = opRows.filter(r => r.perdasVol > 0 && r.P >= minSample);
+        const top5Impacto = (elegiveisImpacto.length > 0 ? elegiveisImpacto : opRows.filter(r => r.perdasVol > 0))
+            .sort((a, b) => b.perdasVol - a.perdasVol || b.P - a.P || (a.presPct || 100) - (b.presPct || 100))
+            .slice(0, 5);
+
+        const sortBy = this._ui.treinSortBy || 'perdas';
+        const sortDir = this._ui.treinSortDir === 'asc' ? 1 : -1;
+        const sortedRows = [...opRows].sort((a, b) => {
+            if (sortBy === 'operacao') return sortDir * a.operacao.localeCompare(b.operacao, 'pt-BR');
+            if (sortBy === 'presenca') return sortDir * ((a.presPct ?? -1) - (b.presPct ?? -1));
+            if (sortBy === 'abs') return sortDir * (a.A - b.A);
+            if (sortBy === 'to') return sortDir * (a.D - b.D);
+            if (sortBy === 'perdas') return sortDir * (a.perdasVol - b.perdasVol || a.P - b.P);
+            return sortDir * (a.P - b.P || b.ativasCount - a.ativasCount);
+        });
+
+        return {
+            periodo,
+            isClosedMonth,
+            monthShort: this._formatMonthShortBr(mesAtivo),
+            instrFiltro,
+            instrutoresList,
+            curStats,
+            deltaPresPp,
+            deltaAbsPp,
+            deltaToPp,
+            toUniquePct,
+            deltaToUniquePp,
+            previstosInt,
+            integradosTotal,
+            convIntegracaoPct,
+            matriculadosUnicos,
+            matriculadosNovos,
+            matriculadosAnteriores,
+            ativosUnicos,
+            desligadosUnicos,
+            remanejadosTotal,
+            trendSeries,
+            top5Impacto,
+            alertasGovernanca,
+            instrutorRows,
+            opRows: sortedRows
+        };
+    },
+
+    _renderSvgTrendChart(series) {
+        if (!series || series.length < 2) {
+            return `<div class="h-52 flex items-center justify-center text-xs text-slate-400 italic bg-slate-50/70 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">Lançamentos em pelo menos 2 dias distintos são necessários para traçar a curva de tendência.</div>`;
+        }
+        const W = 540, H = 190, padL = 34, padR = 14, padT = 16, padB = 26;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        const xAt = (i) => padL + (series.length === 1 ? plotW / 2 : (i / (series.length - 1)) * plotW);
+        const yAt = (pct) => padT + plotH - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
+
+        const ptsPres = series.map((s, i) => `${xAt(i).toFixed(1)},${yAt(s.presPct).toFixed(1)}`).join(' ');
+        const ptsAbs = series.map((s, i) => `${xAt(i).toFixed(1)},${yAt(s.absPct).toFixed(1)}`).join(' ');
+        const gridTicks = [0, 25, 50, 75, 100];
+        const stepX = Math.max(1, Math.ceil(series.length / 6));
+
+        return `
+            <div class="w-full">
+                <svg viewBox="0 0 ${W} ${H}" class="w-full h-48 overflow-visible">
+                    ${gridTicks.map(t => {
+                        const y = yAt(t).toFixed(1);
+                        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(148,163,184,0.22)" stroke-dasharray="3 3" /><text x="${padL - 6}" y="${Number(y) + 3}" text-anchor="end" font-size="9" fill="#94a3b8" font-weight="600">${t}%</text>`;
+                    }).join('')}
+                    <polyline fill="none" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${ptsPres}" />
+                    <polyline fill="none" stroke="#f43f5e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${ptsAbs}" />
+                    ${series.map((s, i) => {
+                        const cx = xAt(i).toFixed(1);
+                        const cyP = yAt(s.presPct).toFixed(1);
+                        const cyA = yAt(s.absPct).toFixed(1);
+                        const tip = `${s.label}: Presença ${this._fmtPct(s.presPct)} (${s.PR}/${s.P}) | ABS ${this._fmtPct(s.absPct)} (${s.A})`;
+                        return `
+                            <circle cx="${cx}" cy="${cyP}" r="3.2" fill="#10b981" stroke="#fff" stroke-width="1"><title>${this._esc(tip)}</title></circle>
+                            <circle cx="${cx}" cy="${cyA}" r="2.8" fill="#f43f5e" stroke="#fff" stroke-width="1"><title>${this._esc(tip)}</title></circle>
+                            ${(i % stepX === 0 || i === series.length - 1) ? `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="9" fill="#64748b" font-weight="600">${s.label}</text>` : ''}
+                        `;
+                    }).join('')}
+                </svg>
+                <div class="flex items-center justify-end gap-4 text-[11px] font-semibold text-slate-500 mt-1 px-1">
+                    <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> % Presença</span>
+                    <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> % Absenteísmo (ABS)</span>
+                </div>
+            </div>
+        `;
+    },
+
+    _renderTreinDrawerHtml(td) {
+        const opName = this._ui.treinDrawerOp;
+        if (!opName) return '';
+        const opRow = td.opRows.find(r => this._norm(r.operacao) === this._norm(opName));
+        if (!opRow) return '';
+        const e = (v) => this._esc(v);
+
+        return `
+            <div id="trein-exec-drawer" class="fixed inset-0 z-[110] flex justify-end bg-slate-900/40 backdrop-blur-[2px]" onclick="if(event.target===this) app.visaoGerencialExec.closeTreinDrawer()">
+                <div class="w-full max-w-lg bg-white dark:bg-slate-900 h-full shadow-2xl border-l border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Detalhamento por Operação</span>
+                            <h3 class="text-lg font-bold text-slate-900 dark:text-white">${e(opRow.operacao)}</h3>
+                        </div>
+                        <button type="button" onclick="app.visaoGerencialExec.closeTreinDrawer()" class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
+                    <div class="p-5 overflow-y-auto space-y-5 flex-1 text-xs tabular-nums">
+                        <div class="grid grid-cols-4 gap-2 text-center">
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-slate-900 dark:text-white">${opRow.P}</div><div class="text-[10px] text-slate-500">Previstos</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold ${(opRow.presPct ?? 0) >= 85 ? 'text-emerald-600' : 'text-amber-600'}">${opRow.presPct !== null ? this._fmtPct(opRow.presPct) : '--'}</div><div class="text-[10px] text-slate-500">Presença</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-amber-600">${opRow.A}</div><div class="text-[10px] text-slate-500">ABS</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-rose-600">${opRow.D}</div><div class="text-[10px] text-slate-500">T.O</div></div>
+                        </div>
+
+                        <div>
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Turmas &amp; Instrutores (${opRow.turmas.length})</div>
+                            ${opRow.turmas.length === 0 ? `<div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-400 italic">Nenhuma turma de formação vinculada no filtro.</div>` : `
+                                <div class="space-y-2">
+                                    ${opRow.turmas.map(t => {
+                                        const isDone = t.status === 'Entregue' || t.status === 'Integrados';
+                                        const qdCount = (app.diarioBordo && typeof app.diarioBordo.getAnexosQualityDay === 'function') ? app.diarioBordo.getAnexosQualityDay(t).length : this._toArr(t.anexosQualityDay).length;
+                                        return `
+                                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
+                                                <div class="min-w-0">
+                                                    <div class="font-bold text-slate-800 dark:text-white truncate">Turma ${e(t.numeroTurma || '-')} &bull; ${e(t.treinadorNome || 'Sem instrutor')}</div>
+                                                    <div class="text-[11px] text-slate-500 mt-0.5">Entrega: ${this._formatDataBr(t.previsaoEntrega)} &bull; QD: ${qdCount > 0 ? `<span class="text-emerald-600 font-semibold">${qdCount} anexo</span>` : '<span class="text-amber-600">Pendente</span>'}</div>
+                                                </div>
+                                                <span class="px-2 py-0.5 rounded text-[10px] font-bold ${isDone ? 'bg-slate-200 text-slate-700' : 'bg-indigo-50 text-indigo-700'} shrink-0">${e(t.status || 'Em Andamento')}</span>
+                                            </div>
+                                        `;
+                                    }).join('')}
+                                </div>
+                            `}
+                        </div>
+
+                        <div>
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Últimos Diários Lançados (${opRow.diarios.length})</div>
+                            ${opRow.diarios.length === 0 ? `<div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-400 italic">Sem diários no período selecionado.</div>` : `
+                                <div class="space-y-2">
+                                    ${opRow.diarios.slice(0, 6).map(d => {
+                                        const res = (app.diarioBordo && typeof app.diarioBordo._buildResumoDiarioItem === 'function') ? app.diarioBordo._buildResumoDiarioItem(d) : null;
+                                        const dtBr = this._formatDataBr(d.data);
+                                        const resumo = res ? res.resumoCurto : (d.relatoGeral || 'Diário registrado');
+                                        const pStr = res ? `${res.presentes}/${res.prev} pres. (${res.taxaPresenca}%) • ${res.absCount} ABS • ${res.deslCount} T.O` : '';
+                                        return `
+                                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700 space-y-1">
+                                                <div class="flex items-center justify-between font-bold text-slate-800 dark:text-white">
+                                                    <span>${e(dtBr)} &bull; Turma ${e(d.turma || '-')}</span>
+                                                    <span class="text-[11px] text-slate-500">${e(pStr)}</span>
+                                                </div>
+                                                <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">${e(resumo)}</p>
+                                            </div>
+                                        `;
+                                    }).join('')}
+                                </div>
+                            `}
+                        </div>
+                    </div>
+                    <div class="p-4 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+                        <button type="button" onclick="app.visaoGerencialExec.closeTreinDrawer()" class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">Fechar</button>
+                        <button type="button" onclick="app.ui.renderTab('diario_bordo', true)" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer">Abrir Diário de Bordo &rarr;</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    },
+
+    _renderSubTabTreinamento(snap, monthLabel) {
+        const td = this._collectTreinamentoExecutivo();
+        const e = (v) => this._esc(v);
+        const st = td.curStats;
+
+        const periodos = td.isClosedMonth
+            ? [
+                { id: 'mes', label: `Competência (${td.monthShort})` },
+                { id: 'historico', label: 'Histórico' }
+            ]
+            : [
+                { id: 'hoje', label: 'Hoje' },
+                { id: '7d', label: '7 dias' },
+                { id: 'mes', label: `Competência (${td.monthShort})` },
+                { id: 'historico', label: 'Histórico' }
+            ];
+
+        const fmtDeltaOrBench = (deltaVal, invertGood, fallbackText) => {
+            if (deltaVal !== null && deltaVal !== undefined && Number.isFinite(deltaVal)) {
+                const arrow = deltaVal >= 0 ? '&uarr;' : '&darr;';
+                const good = invertGood ? deltaVal <= 0 : deltaVal >= 0;
+                return `<span class="font-bold ${good ? 'text-emerald-600' : 'text-rose-600'}">${arrow} ${deltaVal >= 0 ? '+' : ''}${this._fmtNum(deltaVal)} pp vs. ant.</span>`;
+            }
+            return `<span class="text-slate-400 font-medium">${e(fallbackText)}</span>`;
+        };
+
+        const renderKpiMeta = (idLabel, mainTxt, subInline, barPct, targetPct, lowerIsBetter, deltaVal, benchText, targetMarkerLeft, extraFooterHtml = '') => {
+            let tone = 'neutral', badgeTxt = '';
+            if (barPct !== null && barPct !== undefined && Number.isFinite(barPct)) {
+                const diff = lowerIsBetter ? (barPct - targetPct) : (barPct - targetPct);
+                const isOk = lowerIsBetter ? (barPct <= targetPct) : (barPct >= targetPct);
+                const isSevere = lowerIsBetter ? (barPct >= targetPct * 2) : (barPct < targetPct - 10);
+                tone = isOk ? 'emerald' : (isSevere ? 'rose' : 'amber');
+                badgeTxt = isOk
+                    ? 'No alvo'
+                    : `${diff >= 0 ? '+' : ''}${this._fmtNum(diff)} p.p. vs meta`;
+            }
+            const borderCls = tone === 'emerald' ? 'border-l-4 border-l-emerald-500' : (tone === 'rose' ? 'border-l-4 border-l-rose-500' : (tone === 'amber' ? 'border-l-4 border-l-amber-500' : ''));
+            const badgeCls = tone === 'emerald' ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70' : (tone === 'rose' ? 'bg-rose-50 text-rose-700 border-rose-200/70' : (tone === 'amber' ? 'bg-amber-100 text-amber-800 border-amber-200/70' : 'bg-slate-100 text-slate-500 border-slate-200'));
+            const fillCls = tone === 'emerald' ? 'bg-emerald-500' : (tone === 'rose' ? 'bg-rose-500' : (tone === 'amber' ? 'bg-amber-500' : 'bg-indigo-500'));
+            const fillWidth = barPct !== null && Number.isFinite(barPct) ? Math.min(100, Math.max(barPct > 0 ? 4 : 0, Math.round(lowerIsBetter ? (barPct / Math.max(25, targetPct * 4)) * 100 : barPct))) : 0;
+            const markerPct = lowerIsBetter ? Math.round((targetPct / Math.max(25, targetPct * 4)) * 100) : targetMarkerLeft;
+
+            return `
+                <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-3.5 ${borderCls} flex flex-col justify-between gap-2">
+                    <div>
+                        <div class="flex items-center justify-between gap-1.5">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">${e(idLabel)}</span>
+                            ${badgeTxt ? `<span class="px-1.5 py-0.5 rounded border text-[9px] font-bold shrink-0 ${badgeCls}">${e(badgeTxt)}</span>` : ''}
+                        </div>
+                        <div class="flex items-baseline gap-1.5 mt-1.5">
+                            <span class="text-2xl font-bold tracking-[-0.02em] text-slate-900 dark:text-white leading-none">${e(mainTxt)}</span>
+                            ${subInline ? `<span class="text-[11px] font-semibold text-slate-500 truncate">${e(subInline)}</span>` : ''}
+                        </div>
+                        <div class="mt-2 relative h-1 rounded-full bg-slate-100 dark:bg-slate-700 overflow-visible" title="Meta: ${lowerIsBetter ? '≤' : '≥'} ${targetPct}%">
+                            <div class="h-full rounded-full ${fillCls}" style="width:${fillWidth}%"></div>
+                            ${markerPct > 0 && markerPct <= 100 ? `<span class="absolute -top-[3px] w-0.5 h-2.5 bg-slate-700 dark:bg-slate-200 rounded-full" style="left:${markerPct}%" title="Meta alvo: ${targetPct}%"></span>` : ''}
+                        </div>
+                    </div>
+                    <div class="pt-1.5 border-t border-slate-100 dark:border-slate-700 space-y-1 text-[10px]">
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-400">Meta: ${lowerIsBetter ? '&le;' : '&ge;'} ${targetPct}%</span>
+                            ${fmtDeltaOrBench(deltaVal, lowerIsBetter, benchText)}
+                        </div>
+                        ${extraFooterHtml || ''}
+                    </div>
+                </div>
+            `;
+        };
+
+        const remanejPctSalvos = (td.remanejadosTotal + td.desligadosUnicos) > 0
+            ? (td.remanejadosTotal / (td.remanejadosTotal + td.desligadosUnicos)) * 100
+            : null;
+        const funilComposicaoTxt = (td.integradosTotal > 0 && td.matriculadosUnicos > td.integradosTotal)
+            ? `${td.matriculadosUnicos} em turma (${td.integradosTotal} integrados em ${td.monthShort.toLowerCase()} + ${td.matriculadosUnicos - td.integradosTotal} ${td.matriculadosAnteriores > 0 ? 'ativos de meses anteriores / outras entradas' : 'sem integração vinculada no recorte'})`
+            : (td.matriculadosAnteriores > 0
+                ? `${td.matriculadosUnicos} em turma (${td.matriculadosNovos} novos no recorte + ${td.matriculadosAnteriores} de meses anteriores)`
+                : '');
+
+        // Funil 100% Pessoas Unicas (nunca mistura diarias com matriculados!)
+        const funilBase = Math.max(1, td.matriculadosUnicos);
+        const funilSteps = [
+            { label: 'Matriculados em Turma (Pessoas Únicas)', val: td.matriculadosUnicos, pctBase: (td.matriculadosUnicos / funilBase) * 100, cls: 'bg-slate-700' },
+            { label: 'Ativos / Retidos em Turma', val: td.ativosUnicos, pctBase: (td.ativosUnicos / funilBase) * 100, cls: 'bg-emerald-500' },
+            { label: 'Remanejados / Realocados', val: td.remanejadosTotal, pctBase: (td.remanejadosTotal / funilBase) * 100, cls: 'bg-amber-500' },
+            { label: 'Desligados / Evasão (T.O)', val: td.desligadosUnicos, pctBase: (td.desligadosUnicos / funilBase) * 100, cls: 'bg-rose-500' }
+        ];
+
+        const badgeForStatus = (status) => {
+            const cfg = status === 'saudavel'
+                ? { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200/70', txt: 'No alvo' }
+                : (status === 'critico'
+                    ? { cls: 'bg-rose-50 text-rose-700 border-rose-200/70', txt: 'Crítico' }
+                    : (status === 'atencao'
+                        ? { cls: 'bg-amber-100 text-amber-800 border-amber-200/70', txt: 'Atenção' }
+                        : (status === 'desatualizado'
+                            ? { cls: 'bg-purple-50 text-purple-700 border-purple-200/80 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800', txt: 'Sem dado / Desatualizado' }
+                            : (status === 'amostra_baixa'
+                                ? { cls: 'bg-slate-100 text-slate-600 border-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700', txt: 'Amostra baixa' }
+                                : { cls: 'bg-slate-100 text-slate-500 border-slate-200', txt: 'Sem dado' }))));
+            return `<span class="px-2 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${cfg.cls}">${cfg.txt}</span>`;
+        };
+
+        const sortArrow = (c) => this._ui.treinSortBy === c ? (this._ui.treinSortDir === 'asc' ? ' &uarr;' : ' &darr;') : '';
+
+        return `
+            <div class="space-y-4 tabular-nums">
+                <!-- Camada 1: Barra Unica Compacta de Contexto Temporal, Instrutor & Exportacao -->
+                <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700">
+                            ${periodos.map(p => `
+                                <button type="button" onclick="app.visaoGerencialExec.setFilter({treinPeriodo:'${p.id}'})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${td.periodo === p.id ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-xs' : 'text-slate-500 hover:text-slate-800'}">${e(p.label)}</button>
+                            `).join('')}
+                        </div>
+                        <select onchange="app.visaoGerencialExec.setFilter({treinInstrutor: this.value})" class="h-8 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Filtrar por treinador/instrutor">
+                            <option value="TODOS" ${td.instrFiltro === 'TODOS' ? 'selected' : ''}>Todos Treinadores (${td.instrutoresList.length})</option>
+                            ${td.instrutoresList.map(n => `<option value="${e(n)}" ${td.instrFiltro === n ? 'selected' : ''}>${e(n)}</option>`).join('')}
+                        </select>
+                        ${td.instrFiltro !== 'TODOS' ? `<button type="button" onclick="app.visaoGerencialExec.setFilter({treinInstrutor:'TODOS'})" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-bold cursor-pointer">Limpar treinador &times;</button>` : ''}
+                    </div>
+                    <div class="flex items-center gap-2">
+                        ${td.alertasGovernanca.length > 0 ? `<span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 border border-amber-200/80 text-[11px] font-bold" title="Operações ativas há ≥3 dias úteis sem diário podem subnotificar T.O real">${td.alertasGovernanca.length} ${this._pl(td.alertasGovernanca.length, 'operação com diário defasado', 'operações com diário defasado')} (&ge;3 DU)</span>` : ''}
+                        <button type="button" onclick="app.visaoGerencialExec.exportarResumo()" class="exec-no-print h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer">
+                            <i class="fa-regular fa-file-pdf text-rose-500"></i> Exportar Resumo
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Camada 2: 4 KPIs Estrategicos em Linha Unica (T.O unificado por headcount + Aproveitamento integrado) -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    ${renderKpiMeta('Taxa de Presença', st.presPct !== null ? this._fmtPct(st.presPct) : '--', st.P > 0 ? `(${st.PR}/${st.P} diárias)` : '', st.presPct, 85, false, td.deltaPresPp, 'Assiduidade diária', 85)}
+                    ${renderKpiMeta('Absenteísmo (ABS)', st.absPct !== null ? this._fmtPct(st.absPct) : '--', `• ${st.A} ${this._pl(st.A, 'falta/dia', 'faltas/dia')}`, st.absPct, 5, true, td.deltaAbsPp, 'Risco operacional', 5)}
+                    ${renderKpiMeta(
+                        'Turnover em Turma (T.O)',
+                        td.toUniquePct !== null ? this._fmtPct(td.toUniquePct) : '--',
+                        td.matriculadosUnicos > 0 ? `• ${td.desligadosUnicos} deslig. (${td.matriculadosUnicos} ún.)` : '',
+                        td.toUniquePct, 5, true, td.deltaToUniquePp,
+                        td.alertasGovernanca.length > 0 ? 'Sujeito a diários atrasados' : 'Pessoas únicas deslig.', 5,
+                        `<div class="flex items-center justify-between text-indigo-700 dark:text-indigo-300 font-semibold pt-0.5">
+                            <span>Aproveit.: <strong>${td.remanejadosTotal}</strong> ${this._pl(td.remanejadosTotal, 'realoc.', 'realoc.')}</span>
+                            <span>${remanejPctSalvos !== null ? `${this._fmtPct(remanejPctSalvos)} salvos` : '--'}</span>
+                        </div>`
+                    )}
+                    ${renderKpiMeta('Comparecimento Integração', td.convIntegracaoPct !== null ? this._fmtPct(td.convIntegracaoPct) : '--', td.previstosInt > 0 ? `${td.integradosTotal}/${td.previstosInt}` : '', td.convIntegracaoPct, 90, false, null, 'Presentes / Previstos Int.', 90)}
+                </div>
+
+                <!-- Camada 2.5 (Acima da Dobra): Onde Agir Hoje + Pendencias de Diario -->
+                <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                    <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-4 space-y-2.5">
+                        <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
+                            <h3 class="text-sm font-bold text-slate-900 dark:text-white">Onde Agir Hoje (Top 5 Impacto Real)</h3>
+                            <span class="text-[10px] font-bold uppercase text-slate-400">Ranking por ABS + T.O</span>
+                        </div>
+                        ${td.top5Impacto.length === 0 ? `<div class="text-xs text-slate-400 italic py-2">Nenhuma perda (ABS/T.O) registrada neste recorte.</div>` : `
+                            <div class="space-y-1.5">
+                                ${td.top5Impacto.map((r, i) => `
+                                    <button type="button" onclick="app.visaoGerencialExec.openTreinDrawer('${e(r.operacao)}')" class="w-full text-left px-3 py-2 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 hover:border-indigo-300 transition flex items-center justify-between gap-2 cursor-pointer">
+                                        <div class="min-w-0 flex items-center gap-2">
+                                            <span class="text-xs font-bold text-slate-800 dark:text-white truncate">${i + 1}. ${e(r.operacao)}</span>
+                                            <span class="text-[11px] text-slate-500 shrink-0">${r.P} diárias &bull; ${r.A} ABS &bull; ${r.D} T.O</span>
+                                        </div>
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">${r.duSemDiario} DU s/ diário</span>` : ''}
+                                            <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/70">${r.perdasVol} perdas</span>
+                                        </div>
+                                    </button>
+                                `).join('')}
+                            </div>
+                        `}
+                    </div>
+
+                    <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-4 space-y-2.5">
+                        <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
+                            <h3 class="text-sm font-bold text-slate-900 dark:text-white">Governança (Confiabilidade dos Diários)</h3>
+                            <span class="text-[10px] font-bold uppercase ${td.alertasGovernanca.length > 0 ? 'text-amber-700' : 'text-emerald-600'}">${td.alertasGovernanca.length} ${this._pl(td.alertasGovernanca.length, 'operação atrasada', 'operações atrasadas')}</span>
+                        </div>
+                        ${td.alertasGovernanca.length === 0 ? `<div class="text-xs text-emerald-700 font-semibold py-2">Todas as operações com turmas ativas possuem diário atualizado (&lt; 3 dias úteis).</div>` : `
+                            <div class="space-y-1.5">
+                                ${td.alertasGovernanca.slice(0, 5).map(al => `
+                                    <button type="button" onclick="app.visaoGerencialExec.openTreinDrawer('${e(al.operacao)}')" class="w-full text-left px-3 py-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800 flex items-center justify-between gap-2 text-xs cursor-pointer">
+                                        <span class="font-bold text-amber-900 dark:text-amber-200 truncate">${e(al.operacao)} (${al.ativas} ${this._pl(al.ativas, 'turma ativa', 'turmas ativas')})</span>
+                                        <span class="text-[11px] font-semibold text-amber-800 shrink-0">${al.lastDt ? `${al.diasUteisSemDiario} DU sem diário (últ. ${this._formatDataBr(al.lastDt).slice(0, 5)})` : 'Sem diário lançado'}</span>
+                                    </button>
+                                `).join('')}
+                            </div>
+                        `}
+                    </div>
+                </div>
+
+                <!-- Camada 3: Funil de Headcount (Pessoas Unicas) + Curva de Assiduidade Diaria -->
+                <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                    <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-5 space-y-4">
+                        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+                            <div>
+                                <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Headcount Único (Colaboradores)</span>
+                                <h3 class="text-base font-bold text-slate-900 dark:text-white">Funil de Retenção em Turma</h3>
+                                ${funilComposicaoTxt ? `<p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">${e(funilComposicaoTxt)}</p>` : ''}
+                            </div>
+                            ${td.previstosInt > 0 ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 text-[11px] font-semibold text-slate-600 shrink-0">Integração: ${td.integradosTotal}/${td.previstosInt} (${this._fmtPct(td.convIntegracaoPct || 0)})</span>` : `<span class="text-[11px] text-slate-400 shrink-0">${e(monthLabel)}</span>`}
+                        </div>
+                        <div class="space-y-3">
+                            ${funilSteps.map(fs => `
+                                <div class="space-y-1" title="${e(fs.label)}: ${fs.val} pessoas (${this._fmtPct(fs.pctBase)} dos matriculados)">
+                                    <div class="flex items-center justify-between text-xs">
+                                        <span class="font-semibold text-slate-700 dark:text-slate-200">${e(fs.label)}</span>
+                                        <span class="font-bold text-slate-900 dark:text-white">${fs.val} <span class="text-slate-400 font-normal">(${this._fmtNum(fs.pctBase)}%)</span></span>
+                                    </div>
+                                    <div class="h-2.5 rounded-full bg-slate-100 dark:bg-slate-700/80 overflow-hidden">
+                                        <div class="h-full rounded-full ${fs.cls}" style="width:${Math.max(fs.val > 0 ? 3 : 0, Math.min(100, Math.round(fs.pctBase)))}%"></div>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                        <div class="pt-2 border-t border-slate-100 dark:border-slate-700 text-[11px] text-slate-500 flex items-center justify-between">
+                            <span>Assiduidade nas chamadas diárias: <strong>${st.presPct !== null ? this._fmtPct(st.presPct) : '--'}</strong> (${st.PR}/${st.P} diárias)</span>
+                            <span>ABS diário: <strong>${st.absPct !== null ? this._fmtPct(st.absPct) : '--'}</strong></span>
+                        </div>
+                    </div>
+
+                    <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-5 space-y-4">
+                        <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
+                            <div>
+                                <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Tendência Diária</span>
+                                <h3 class="text-base font-bold text-slate-900 dark:text-white">Curva % Presença &times; % ABS</h3>
+                            </div>
+                            <span class="text-[11px] text-slate-400">${td.trendSeries.length} ${this._pl(td.trendSeries.length, 'dia com diário', 'dias com diário')}</span>
+                        </div>
+                        ${this._renderSvgTrendChart(td.trendSeries)}
+                    </div>
+                </div>
+
+                <!-- Camada 4A: Resumo de Desempenho por Treinador -->
+                <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-5 space-y-3 overflow-hidden">
+                    <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
+                        <div>
+                            <h3 class="text-base font-bold text-slate-900 dark:text-white">Desempenho por Treinador (${td.instrutorRows.length})</h3>
+                            <p class="text-[11px] text-slate-400">Presença, ABS, T.O, Quality Day e pontualidade de diários por instrutor &bull; Clique para filtrar</p>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead>
+                                <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-bold uppercase text-slate-400">
+                                    <th class="py-2 pr-3">Treinador(a)</th>
+                                    <th class="py-2 px-2 text-center">Turmas (Ativas)</th>
+                                    <th class="py-2 px-2">Operações</th>
+                                    <th class="py-2 px-2 text-right">Diárias (P)</th>
+                                    <th class="py-2 px-3 text-right">Presença</th>
+                                    <th class="py-2 px-2 text-right">ABS</th>
+                                    <th class="py-2 px-2 text-right">T.O</th>
+                                    <th class="py-2 px-2 text-center">QD / Atraso</th>
+                                    <th class="py-2 pl-3 text-right">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                ${td.instrutorRows.length === 0 ? `<tr><td colspan="9" class="py-6 text-center text-slate-400 italic">Nenhum treinador com turmas ou diários neste período.</td></tr>`
+                                    : td.instrutorRows.map(tr => {
+                                        const isSelected = td.instrFiltro === tr.nome;
+                                        return `
+                                            <tr onclick="app.visaoGerencialExec.setFilter({treinInstrutor: '${e(isSelected ? 'TODOS' : tr.nome)}'})" class="cursor-pointer transition ${isSelected ? 'bg-indigo-50/70 dark:bg-indigo-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-900/50'}">
+                                                <td class="py-2.5 pr-3 font-bold text-slate-800 dark:text-white">${e(tr.nome)}</td>
+                                                <td class="py-2.5 px-2 text-center font-semibold">${tr.turmasTotal} <span class="text-slate-400">(${tr.ativasCount})</span></td>
+                                                <td class="py-2.5 px-2 text-slate-600 dark:text-slate-300 max-w-[180px] truncate" title="${e(tr.operacoes.join(', '))}">${e(tr.operacoes.slice(0, 2).join(', '))}${tr.operacoes.length > 2 ? ` +${tr.operacoes.length - 2}` : ''}</td>
+                                                <td class="py-2.5 px-2 text-right font-semibold">${tr.P}</td>
+                                                <td class="py-2.5 px-3 text-right">
+                                                    <div class="font-bold ${(tr.presPct ?? 0) >= 85 ? 'text-emerald-600' : (tr.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${tr.presPct !== null ? this._fmtPct(tr.presPct) : '--'}</div>
+                                                    ${tr.presPct !== null ? `<div class="mt-1 h-1 w-14 ml-auto rounded-full bg-slate-100 dark:bg-slate-700"><div class="h-full rounded-full ${tr.presPct >= 85 ? 'bg-emerald-500' : 'bg-amber-500'}" style="width:${Math.min(100, Math.round(tr.presPct))}%"></div></div>` : ''}
+                                                </td>
+                                                <td class="py-2.5 px-2 text-right ${(tr.absPct ?? 0) > 5 ? 'text-rose-600 font-bold' : 'text-slate-600 font-semibold'}">${tr.A} <span class="text-[10px] text-slate-400">${tr.absPct !== null ? `(${this._fmtNum(tr.absPct)}%)` : ''}</span></td>
+                                                <td class="py-2.5 px-2 text-right ${(tr.toPct ?? 0) > 5 ? 'text-rose-600 font-bold' : 'text-slate-600 font-semibold'}">${tr.D} <span class="text-[10px] text-slate-400">${tr.toPct !== null ? `(${this._fmtNum(tr.toPct)}%)` : ''}</span></td>
+                                                <td class="py-2.5 px-2 text-center">
+                                                    <span class="text-[11px] font-semibold text-slate-600">${tr.qdTotal > 0 ? `${tr.qdOk}/${tr.qdTotal} QD` : '--'}</span>
+                                                    ${tr.atrasadasDiario > 0 ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">${tr.atrasadasDiario} atr.</span>` : ''}
+                                                </td>
+                                                <td class="py-2.5 pl-3 text-right">${badgeForStatus(tr.status)}</td>
+                                            </tr>
+                                        `;
+                                    }).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Camada 4B: Matriz Executiva por Operacao (Regra Pior Metrica + Indicador de Confiabilidade) -->
+                <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-5 space-y-3 overflow-hidden">
+                    <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
+                        <div>
+                            <h3 class="text-base font-bold text-slate-900 dark:text-white">Matriz Executiva por Operação (${td.opRows.length} ativas)</h3>
+                            <p class="text-[11px] text-slate-400">Status: Sem dado/Desatualizado (ativa &ge;5 DU s/ diário) &bull; Amostra baixa (&lt;${td.periodo === 'hoje' ? 1 : 15} diárias) &bull; Crítico (Presença &lt;75%, ABS &gt;10% ou T.O &gt;10%) &bull; Atenção (&lt;85%, &gt;5%) &bull; No alvo</p>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead>
+                                <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-bold uppercase text-slate-400">
+                                    <th class="py-2 pr-3 cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('operacao')">Operação${sortArrow('operacao')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('prev')">Diárias (P)${sortArrow('prev')}</th>
+                                    <th class="py-2 px-3 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('presenca')">Presença${sortArrow('presenca')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('abs')">ABS${sortArrow('abs')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('to')">T.O${sortArrow('to')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('perdas')">Perdas${sortArrow('perdas')}</th>
+                                    <th class="py-2 pl-3 text-right">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                ${td.opRows.length === 0 ? `<tr><td colspan="7" class="py-8 text-center text-slate-400 italic">Nenhuma operação com movimentação de treinamento neste período/filtro.</td></tr>`
+                                    : td.opRows.map(r => `
+                                        <tr onclick="app.visaoGerencialExec.openTreinDrawer('${e(r.operacao)}')" class="hover:bg-slate-50 dark:hover:bg-slate-900/50 cursor-pointer transition">
+                                            <td class="py-2.5 pr-3">
+                                                <div class="flex items-center gap-1.5 flex-wrap">
+                                                    <span class="font-bold text-slate-800 dark:text-slate-100">${e(r.operacao)}</span>
+                                                    <span class="text-[10px] text-slate-400">(${r.ativasCount} ${this._pl(r.ativasCount, 'ativa', 'ativas')})</span>
+                                                    ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold" title="Diário sem lançamento recente pode mascarar evasões">${r.duSemDiario > 0 ? `${r.duSemDiario} DU s/ diário` : 'Sem diário'}</span>` : ''}
+                                                </div>
+                                            </td>
+                                            <td class="py-2.5 px-2 text-right font-semibold">${r.P}</td>
+                                            <td class="py-2.5 px-3 text-right">
+                                                <div class="font-bold ${(r.presPct ?? 0) >= 85 ? 'text-emerald-600' : (r.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${r.presPct !== null ? this._fmtPct(r.presPct) : '--'}</div>
+                                                ${r.presPct !== null ? `<div class="mt-1 h-1 w-16 ml-auto rounded-full bg-slate-100 dark:bg-slate-700"><div class="h-full rounded-full ${r.presPct >= 85 ? 'bg-emerald-500' : 'bg-amber-500'}" style="width:${Math.min(100, Math.round(r.presPct))}%"></div></div>` : ''}
+                                            </td>
+                                            <td class="py-2.5 px-2 text-right ${(r.absPct ?? 0) > 5 ? 'text-rose-600 font-bold' : 'text-slate-600 font-semibold'}">${r.A} <span class="text-[10px] text-slate-400">${r.absPct !== null ? `(${this._fmtNum(r.absPct)}%)` : ''}</span></td>
+                                            <td class="py-2.5 px-2 text-right ${(r.toPct ?? 0) > 5 ? 'text-rose-600 font-bold' : 'text-slate-600 font-semibold'}">${r.D} <span class="text-[10px] text-slate-400">${r.toPct !== null ? `(${this._fmtNum(r.toPct)}%)` : ''}</span></td>
+                                            <td class="py-2.5 px-2 text-right font-bold text-slate-800 dark:text-slate-200">${r.perdasVol}</td>
+                                            <td class="py-2.5 pl-3 text-right">${badgeForStatus(r.status)}</td>
+                                        </tr>
+                                    `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            ${this._renderTreinDrawerHtml(td)}
+        `;
+    },
+
+    _renderSubTabBonificacao(snap, monthLabel) {
+        const q = snap.qual;
+        const e = (v) => this._esc(v);
+        const isMesAberto = !q.projCtx?.isPastMonth;
+        const goalDefs = Array.isArray(app.config?.goals) ? app.config.goals : [];
+        const searchQ = this._norm(this._ui.bonSearch || '');
+        const stFilter = this._ui.bonStatus || 'TODOS';
+
+        let rows = Array.isArray(q.agentRows) ? [...q.agentRows] : [];
+        if (searchQ) {
+            rows = rows.filter(a => this._norm(`${a.nome} ${a.gestorNome || ''} ${(a.operacoes || []).join(' ')}`).includes(searchQ));
+        }
+        if (stFilter === 'FECHADOS_100') rows = rows.filter(a => a.hasResult && a.pct >= 100);
+        else if (stFilter === 'PARCIAL') rows = rows.filter(a => a.hasResult && a.pct > 0 && a.pct < 100);
+        else if (stFilter === 'ZERADOS') rows = rows.filter(a => !a.hasResult || a.pct === 0);
+        else if (stFilter === 'PENDENTE_FB') rows = rows.filter(a => a.statusFb === 'pendente' || a.statusFb === 'agendado');
+
+        return `
+            <div class="space-y-5 tabular-nums">
+                <!-- Capítulo 1: Desempenho por Indicador -->
+                <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Capítulo 1 &bull; Bonificação</span>
+                            <h3 class="text-base font-bold text-slate-900 dark:text-white">Desempenho por Indicador (${e(monthLabel)}${isMesAberto ? ' — Parcial' : ''})</h3>
+                        </div>
+                        <div class="flex items-center gap-3 text-xs">
+                            <span class="text-slate-500">Orçamento apurado: <strong class="text-slate-900 dark:text-white">${this._fmtBrl(q.totalCusto)}</strong></span>
+                            <button type="button" onclick="app.ui.renderTab('dashboard_adm', true)" class="font-bold text-indigo-600 hover:underline cursor-pointer">Painel Financeiro Completo &rarr;</button>
+                        </div>
+                    </div>
+
+                    ${(q.goalCards || []).length === 0 ? `<div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/50 text-xs text-slate-400 italic">Nenhum indicador apurado ainda nesta competência.</div>` : `
+                        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-${Math.min(4, Math.max(1, q.goalCards.length))} gap-3.5">
+                            ${q.goalCards.map(gc => {
+                                const gs = gc.gs || {};
+                                const gMeta = goalDefs.find(gd => gd && gd.id === gs.id);
+                                const pesoPct = gMeta ? Math.round((Number(gMeta.weight || 0)) * 100) : null;
+                                const pendentes = (gs.deliveries || []).filter(d => !d.atingiuMeta);
+                                return `
+                                    <div class="p-4 rounded-xl bg-slate-50/70 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700 flex flex-col justify-between gap-2.5">
+                                        <div>
+                                            <div class="flex items-center justify-between gap-2">
+                                                <span class="text-xs font-bold text-slate-800 dark:text-white truncate">${e(gs.name || gs.id)}</span>
+                                                ${pesoPct !== null ? `<span class="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-500 shrink-0">Peso ${pesoPct}%</span>` : ''}
+                                            </div>
+                                            <div class="flex items-baseline justify-between mt-2">
+                                                <span class="text-2xl font-bold tracking-[-0.02em] ${gc.avgPct >= 85 ? 'text-emerald-600' : (gc.avgPct >= 60 ? 'text-amber-600' : 'text-rose-600')}">${this._fmtPct(gc.avgPct)}</span>
+                                                <span class="text-[11px] font-semibold text-slate-500">${this._fmtBrl(gs.somaVal || 0)}</span>
+                                            </div>
+                                            <div class="mt-2 h-1 rounded-full bg-slate-200/80 dark:bg-slate-700"><div class="h-full rounded-full ${gc.avgPct >= 85 ? 'bg-emerald-500' : (gc.avgPct >= 60 ? 'bg-amber-500' : 'bg-rose-500')}" style="width:${Math.min(100, Math.round(gc.avgPct))}%"></div></div>
+                                        </div>
+                                        <div class="pt-2 border-t border-slate-200/70 dark:border-slate-700 text-[11px] space-y-1">
+                                            <div class="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                                                <span>Bateram a meta:</span>
+                                                <strong>${gc.achievedCount}/${gc.totalCount}</strong>
+                                            </div>
+                                            ${pendentes.length > 0 ? `<div class="text-slate-400 truncate">Faltam: ${e(pendentes.slice(0, 2).map(d => `${d.nome} (${d.quantoFalta})`).join(', '))}</div>` : `<div class="text-emerald-600 font-semibold">100% da equipe na meta</div>`}
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    `}
+                </div>
+
+                <!-- Capítulo 2: Detalhamento por Operador / Monitor -->
+                <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-700">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Capítulo 2 &bull; Individual</span>
+                            <h3 class="text-base font-bold text-slate-900 dark:text-white">Visibilidade por Operador / Monitor (${rows.length} de ${(q.agentRows || []).length})</h3>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <input type="text" value="${e(this._ui.bonSearch)}" oninput="app.visaoGerencialExec.setFilter({bonSearch: this.value})" placeholder="Buscar monitor, gestor ou operação..." class="h-8 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none w-56">
+                            <select onchange="app.visaoGerencialExec.setFilter({bonStatus: this.value})" class="h-8 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer">
+                                <option value="TODOS" ${stFilter === 'TODOS' ? 'selected' : ''}>Todos Status</option>
+                                <option value="FECHADOS_100" ${stFilter === 'FECHADOS_100' ? 'selected' : ''}>100% Meta</option>
+                                <option value="PARCIAL" ${stFilter === 'PARCIAL' ? 'selected' : ''}>Parcial (1-99%)</option>
+                                <option value="ZERADOS" ${stFilter === 'ZERADOS' ? 'selected' : ''}>Zerados / Sem lanc.</option>
+                                <option value="PENDENTE_FB" ${stFilter === 'PENDENTE_FB' ? 'selected' : ''}>Feedback Pendente</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead>
+                                <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-bold uppercase text-slate-400">
+                                    <th class="py-2 pr-3">Operador / Monitor</th>
+                                    ${goalDefs.map(g => `<th class="py-2 px-2 text-center">${e(g.title)}</th>`).join('')}
+                                    <th class="py-2 px-2 text-right">Aderência</th>
+                                    <th class="py-2 px-2 text-right">Bônus (R$)</th>
+                                    <th class="py-2 pl-3 text-right">Feedback</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                ${rows.length === 0 ? `<tr><td colspan="${4 + goalDefs.length}" class="py-8 text-center text-slate-400 italic">Nenhum monitor encontrado para o filtro aplicado.</td></tr>`
+                                    : rows.map(a => {
+                                        const fbMap = { validado: ['Validado', 'bg-emerald-50 text-emerald-700 border-emerald-200'], agendado: ['Agendado', 'bg-indigo-50 text-indigo-700 border-indigo-200'], pendente: ['Pendente', 'bg-amber-100 text-amber-800 border-amber-200'], sem_lancamento: ['Sem lanc.', 'bg-slate-100 text-slate-500 border-slate-200'] };
+                                        const [fbTxt, fbCls] = fbMap[a.statusFb] || fbMap.sem_lancamento;
+                                        return `
+                                            <tr class="hover:bg-slate-50 dark:hover:bg-slate-900/40 transition">
+                                                <td class="py-2.5 pr-3">
+                                                    <div class="font-bold text-slate-800 dark:text-white">${e(a.nome)}</div>
+                                                    <div class="text-[10px] text-slate-400">${e(a.gestorNome || 'Sem Gestor')} &bull; ${e((a.operacoes || []).slice(0, 2).join(', ') || '-')}</div>
+                                                </td>
+                                                ${goalDefs.map(g => {
+                                                    const cell = a.goals ? a.goals[g.id] : null;
+                                                    if (!cell) return `<td class="py-2.5 px-2 text-center text-slate-300">--</td>`;
+                                                    return `<td class="py-2.5 px-2 text-center" title="${e(cell.quantoFalta || 'Meta batida')}"><span class="font-semibold ${cell.atingiuMeta ? 'text-emerald-600' : 'text-slate-700 dark:text-slate-300'}">${e(cell.display)}</span></td>`;
+                                                }).join('')}
+                                                <td class="py-2.5 px-2 text-right">
+                                                    <div class="font-bold ${a.pct >= 100 ? 'text-emerald-600' : (a.pct > 0 ? 'text-amber-600' : 'text-slate-400')}">${this._fmtPct(a.pct)}</div>
+                                                    <div class="mt-1 h-1 w-14 ml-auto rounded-full bg-slate-100 dark:bg-slate-700"><div class="h-full rounded-full ${a.pct >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'}" style="width:${Math.min(100, Math.round(a.pct))}%"></div></div>
+                                                </td>
+                                                <td class="py-2.5 px-2 text-right font-bold text-slate-900 dark:text-white">${this._fmtBrl(a.received || 0)}</td>
+                                                <td class="py-2.5 pl-3 text-right"><span class="px-2 py-0.5 rounded border text-[10px] font-bold ${fbCls}">${fbTxt}</span></td>
+                                            </tr>
+                                        `;
+                                    }).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        `;
+    },
+
+    renderView(container, opts = {}) {
+        const target = container || document.getElementById('view-container-visao_gerencial_dev');
+        if (!target) return;
+        const isDev = app.isAdmin || (app.currentUser && app.currentUser.tipoAcesso === 'Dev');
+        if (!isDev) {
+            target.innerHTML = `<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">Em homologação interna antes da liberação para Gerência.</p></div>`;
+            return;
+        }
+
+        if (!opts.skipAutoSync) {
+            this.syncAll(false);
+        }
+
+        const snap = this._computeSnapshot();
+        const e = (v) => this._esc(v);
+        const monthLabel = app.ui && typeof app.ui.formatMonthLabel === 'function' ? app.ui.formatMonthLabel(app.currentMonth) : app.currentMonth;
+        const mode = this._ui.viewMode || 'geral';
+        const modeTabs = [
+            { id: 'geral', label: 'Visão Geral 360°' },
+            { id: 'treinamento', label: 'Treinamento (Funil & Risco)' },
+            { id: 'bonificacao', label: 'Bonificação (Indicadores & Operadores)' }
+        ];
+
+        target.innerHTML = `
+            <div class="max-w-[1720px] mx-auto pb-12 space-y-4 animate-fade-in">
+                <!-- Cabeçalho Compacto Unificado + Seletor de Perspectiva -->
+                <div class="exec-surface bg-white dark:bg-slate-900/95 rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 space-y-2.5">
+                    <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+                        <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+                            <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight truncate">Visão Gerencial 360°</h2>
+                            <span class="px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 text-[10px] font-semibold uppercase tracking-wider">Dev</span>
+                            <span class="text-[11px] font-medium text-slate-400">${e(monthLabel)}${this._lastSyncLabel ? ` &bull; ${e(this._lastSyncLabel)}` : ''}</span>
+                        </div>
+
+                        <div class="exec-no-print flex flex-wrap items-center gap-2">
+                            <input type="month" value="${e(app.currentMonth)}" onchange="app.changeMonth(this.value)" class="h-8 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Competência">
+                            <select onchange="app.visaoGerencialExec.setFilter({opFilter: this.value})" class="h-8 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none max-w-[190px] cursor-pointer" title="Filtrar por operação oficial">
+                                <option value="TODAS" ${this._ui.opFilter === 'TODAS' ? 'selected' : ''}>Todas Operações (${snap.opsDisponiveis.length})</option>
+                                ${snap.opsDisponiveis.map(op => `<option value="${e(op)}" ${this._ui.opFilter === op ? 'selected' : ''}>${e(op)}</option>`).join('')}
+                            </select>
+                            ${mode !== 'treinamento' ? `
+                                <select onchange="app.visaoGerencialExec.setFilter({gestorFilter: this.value})" class="h-8 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none max-w-[180px] cursor-pointer" title="Filtrar equipe por gestor">
+                                    <option value="TODOS" ${this._ui.gestorFilter === 'TODOS' ? 'selected' : ''}>Todos Gestores (${snap.qual.totalMonitores})</option>
+                                    ${snap.qual.gestoresList.map(g => `<option value="${e(g.matricula)}" ${this._ui.gestorFilter === g.matricula ? 'selected' : ''}>${e(g.nome)} (${g.count})</option>`).join('')}
+                                    ${snap.qual.semGestorCount > 0 ? `<option value="__SEM_GESTOR__" ${this._ui.gestorFilter === '__SEM_GESTOR__' ? 'selected' : ''}>Sem gestor (${snap.qual.semGestorCount})</option>` : ''}
+                                </select>
+                            ` : ''}
+                            <button type="button" onclick="app.visaoGerencialExec.syncAll(true)" class="h-8 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition">
+                                <i class="fa-solid fa-rotate ${this._syncInFlight ? 'fa-spin' : ''}"></i> Atualizar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="exec-no-print flex items-center gap-1 border-t border-slate-100 dark:border-slate-800 pt-2 overflow-x-auto no-scrollbar">
+                        ${modeTabs.map(mt => `
+                            <button type="button" onclick="app.visaoGerencialExec.setFilter({viewMode:'${mt.id}'})" class="px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer ${mode === mt.id ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">${mt.label}</button>
+                        `).join('')}
+                    </div>
+                </div>
+
+                ${mode === 'treinamento'
+                    ? this._renderSubTabTreinamento(snap, monthLabel)
+                    : (mode === 'bonificacao'
+                        ? this._renderSubTabBonificacao(snap, monthLabel)
+                        : `${this._renderBlocoTopoKpisERiscos(snap)}${this._renderGridConsolidado(snap, monthLabel)}${this._renderFaixaGovernanca(snap)}`)}
             </div>
         `;
     }
