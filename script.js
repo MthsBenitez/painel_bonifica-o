@@ -3000,8 +3000,11 @@ storage: {
                 if (tabId === 'teste_duolingo') {
                     return tipo === 'Dev';
                 }
-                if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste' || tabId === 'visao_gerencial_dev' || tabId === 'ata_diaria_dev') {
+                if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste' || tabId === 'visao_gerencial_dev') {
                     return this.isAdmin || tipo === 'Dev';
+                }
+                if (tabId === 'ata_diaria_dev') {
+                    return this.isAdmin || ['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(String(tipo || '').trim()) || userAbas.includes('ata_diaria_dev');
                 }
                 if (tabId === 'pdca_teste' || tabId === 'demandas_gestores' || tabId === 'chamados_glpi' || tabId === 'gestao_laudos') {
                     return this.isAdmin || ['Dev', 'Gestor', 'Gerente'].includes(String(tipo || '').trim());
@@ -20847,15 +20850,15 @@ storage: {
                 menusUser: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
                     { group: 'Resultados', icon: 'fa-bullseye', items: [{id:'meu_painel', label:'Painel Financeiro'}, {id:'ranking_monitorias', label:'Minhas Monitorias'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'pesquisa_treinamento', label:'Pesquisa CSAT'}] },
-                    { group: 'Rotina & Qualidade', icon: 'fa-headset', items: [{id:'calendario', label:'Meu Calendário'}, {id:'ata_reuniao', label:'Atas de Reunião'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'laudos_atendimento', label:'Laudos de Atendimento'}, {id:'implantacao_ia', label:'Implantação IA (Gantt)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
+                    { group: 'Rotina & Qualidade', icon: 'fa-headset', items: [{id:'calendario', label:'Meu Calendário'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'ata_reuniao', label:'Atas de Reunião'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'laudos_atendimento', label:'Laudos de Atendimento'}, {id:'implantacao_ia', label:'Implantação IA (Gantt)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Formulários', icon: 'fa-pen-to-square', items: [{id:'registrar_acao', label:'Nova Ação Presencial'}, {id:'perfil', label:'Meu Perfil'}] },
                     { group: 'Apoio', icon: 'fa-toolbox', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'impressoes', label:'Centro de Impressão'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Dimens. de OP'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
                 ],
                 menusAdmin: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
                     { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'visao_gerencial_dev', label:'Painel 360° (Dev)'}, {id:'dashboard_adm', label:'Bônus & Metas'}, {id:'analitico_visao_geral', label:'Setorial (RH)'}, {id:'hierarquia', label:'Equipe & Hierarquia'}, {id:'span_operacoes', label:'Cobertura (Span)'}, {id:'implantacao_ia', label:'Harmony IA'}, {id:'meu_painel', label:'Meu Painel'}] },
-                    { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
-                    { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'gestao_laudos', label:'Gestão de Laudos'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'ata_diaria_dev', label:'Ata Diária (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
+                    { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
+                    { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'gestao_laudos', label:'Gestão de Laudos'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Guias', icon: 'fa-book-open', items: [{id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Calc. Produtividade'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
                 ],
 
@@ -20865,7 +20868,7 @@ storage: {
                     const todasAbas = this.getAllSystemTabs();
                     const defaultUserIds = todasAbas.filter(t => t.isDefault).map(t => t.id);
                     const allIds = todasAbas.map(t => t.id);
-                    const treinoDefaults = ['home', 'produtividade_gtd', 'qualidade_treinamento', 'diario_bordo', 'analise_csv_dinamico', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'implantacao_ia', 'calendario', 'gestao_atas', 'ata_reuniao', 'validar_acoes', 'registrar_acao', 'controle_estoque', 'gestao_impressoes', 'impressoes', 'caca_palavras', 'palavras_cruzadas', 'perfil', 'regras', 'treinamentos', 'legal'];
+                    const treinoDefaults = ['home', 'produtividade_gtd', 'qualidade_treinamento', 'ata_diaria_dev', 'diario_bordo', 'analise_csv_dinamico', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'implantacao_ia', 'calendario', 'gestao_atas', 'ata_reuniao', 'validar_acoes', 'registrar_acao', 'controle_estoque', 'gestao_impressoes', 'impressoes', 'caca_palavras', 'palavras_cruzadas', 'perfil', 'regras', 'treinamentos', 'legal'];
 
                     const defaults = {
                         'Operador': ['home', 'meu_painel', 'ranking_monitorias', 'impressoes', 'treinamentos', 'perfil', 'regras', 'legal', 'pesquisa_treinamento'],
@@ -20894,6 +20897,7 @@ storage: {
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('produtividade_gtd')) base.push('produtividade_gtd');
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('qualidade_treinamento')) base.push('qualidade_treinamento');
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('diario_bordo')) base.push('diario_bordo');
+                        if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('ata_diaria_dev')) base.push('ata_diaria_dev');
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('caca_palavras')) base.push('caca_palavras');
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('palavras_cruzadas')) base.push('palavras_cruzadas');
                         if (base.includes('gestao_equipe') && !base.includes('hierarquia')) base.push('hierarquia');
@@ -20910,7 +20914,7 @@ storage: {
                             if (!base.includes('treinamentos')) base.push('treinamentos');
                         }
                         if (g !== 'Dev') {
-                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev');
+                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
                         } else {
                             if (!base.includes('visao_gerencial_dev')) base.push('visao_gerencial_dev');
                             if (!base.includes('bi_banco_horas')) base.push('bi_banco_horas');
@@ -20998,6 +21002,7 @@ storage: {
                     }
                     if (!app.isAdmin && (tipo === 'Qualidade' || tipo === 'Jovem Aprendiz') && !savedTabs.includes('ata_reuniao')) savedTabs.push('ata_reuniao');
                     if (!app.isAdmin && (tipo === 'Qualidade' || tipo === 'Jovem Aprendiz') && !savedTabs.includes('laudos_atendimento')) savedTabs.push('laudos_atendimento');
+                    if (!app.isAdmin && ['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Gestor', 'Gerente', 'Dev'].includes(tipo) && !savedTabs.includes('ata_diaria_dev')) savedTabs.push('ata_diaria_dev');
 
                     // Se o usuário teve suas abas sobrescritas apenas com 'implantacao_ia', restaura os presets do perfil
                     if (savedTabs.length <= 2 && savedTabs.includes('implantacao_ia')) {
@@ -21008,9 +21013,9 @@ storage: {
                     }
 
                     if (['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo)) {
-                        const adminOnlyIds = ['visao_gerencial_dev', 'ata_diaria_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['visao_gerencial_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         if (tipo !== 'Dev') {
-                            savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev');
+                            savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
                         } else {
                             if (!savedTabs.includes('visao_gerencial_dev')) savedTabs.push('visao_gerencial_dev');
                             if (!savedTabs.includes('ata_diaria_dev')) savedTabs.push('ata_diaria_dev');
@@ -21034,8 +21039,8 @@ storage: {
                         if (!hasAnyAdminSaved || savedTabs.length <= 2) {
                             const merged = [...new Set([...savedTabs, ...presetTabs])].filter(id => id !== 'demandas_gestores');
                             if (tipo === 'Dev') return merged;
-                            if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev');
-                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev');
+                            if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
+                            return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
                         }
                         if (['Gestor', 'Gerente', 'Dev', 'Jovem Aprendiz'].includes(tipo) && !savedTabs.includes('hierarquia')) savedTabs.push('hierarquia');
                         return [...new Set(savedTabs)];
@@ -21045,8 +21050,12 @@ storage: {
                         if (!savedTabs.includes('faltas_integracao')) savedTabs.push('faltas_integracao');
                         return [...new Set(savedTabs)];
                     }
-                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev' && id !== 'faltas_integracao');
-                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev' && id !== 'faltas_integracao'))];
+                    if (tipo === 'Operador') {
+                        savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev' && id !== 'faltas_integracao');
+                        return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev' && id !== 'faltas_integracao'))];
+                    }
+                    savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'faltas_integracao');
+                    return savedTabs.length > 0 ? [...new Set(savedTabs)] : [...new Set(presetTabs.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'demandas_gestores' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'faltas_integracao'))];
                 },
 
                 alterarGrupoAcessoRapido(matricula, novoGrupo) {
@@ -24437,7 +24446,7 @@ storage: {
                         const userAbas = this.getEffectiveUserTabs(app.currentUser);
                         const tipo = app.currentUser.tipoAcesso || 'Qualidade';
                         const isPerfilGestao = ['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo);
-                        const adminOnlyIds = ['visao_gerencial_dev', 'ata_diaria_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
+                        const adminOnlyIds = ['visao_gerencial_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'operacoes', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         const hasAdminTabs = isPerfilGestao || userAbas.some(id => adminOnlyIds.includes(id));
 
                         if (hasAdminTabs) {
@@ -24777,7 +24786,7 @@ storage: {
                             }
                             else if(tabId === 'ata_diaria_dev') {
                                 if (!app.hasAdminAccess('ata_diaria_dev')) {
-                                    viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">A Ata Diária está em homologação exclusiva para o perfil Desenvolvedor antes da liberação geral.</p></div>';
+                                    viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito</h3><p class="text-xs text-slate-500 mt-1">A Ata Diária está disponível para a equipe de Qualidade, Treinamento e Gestão.</p></div>';
                                 } else if (app.ataDiariaDev) {
                                     app.ataDiariaDev.renderView(viewDiv);
                                 }
@@ -68314,6 +68323,9 @@ Object.assign(app.ui, {
                                         </div>
                                     </div>
 
+                                    <!-- Ata Diária Integrada na Aba Inicial -->
+                                    <div id="home-ata-diaria-slot"></div>
+
                                     <!-- Personalização de Tema de Fundo por Usuário -->
                                     <div class="rounded-3xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/80 dark:border-slate-800 shadow-sm p-5">
                                         <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
@@ -68352,6 +68364,10 @@ Object.assign(app.ui, {
                         `;
 
                         this._renderHomeCalendarWidget();
+                        const homeAtaSlot = container.querySelector('#home-ata-diaria-slot');
+                        if (homeAtaSlot && app.ataDiariaDev && typeof app.ataDiariaDev._canAccessModule === 'function' && app.ataDiariaDev._canAccessModule()) {
+                            app.ataDiariaDev.renderView(homeAtaSlot, { embeddedHome: true });
+                        }
 
                         // Busca em tempo real no campo do cabeçalho Hero (Enter abre a 1ª sugestão)
                         const searchInput = container.querySelector('#home-speed-dial-search');
@@ -90580,6 +90596,8 @@ app.ataDiariaDev = {
         roleFilter: 'TODOS',
         search: '',
         previewMode: 'gestao',
+        previewMemberKey: '',
+        simOnlySelf: false,
         targetContainerId: ''
     },
     _debounceTimers: {},
@@ -90661,8 +90679,18 @@ app.ataDiariaDev = {
         return ['Dev', 'Gestor', 'Gerente'].includes(tipo);
     },
 
+    _canAccessModule() {
+        if (app.isAdmin) return true;
+        const tipo = String(app.currentUser?.tipoAcesso || '').trim();
+        if (['Dev', 'Gestor', 'Gerente', 'Qualidade', 'Treinamento', 'Jovem Aprendiz'].includes(tipo)) return true;
+        if (app.ui && typeof app.ui.getEffectiveUserTabs === 'function' && app.currentUser) {
+            return app.ui.getEffectiveUserTabs(app.currentUser).includes('ata_diaria_dev');
+        }
+        return false;
+    },
+
     _isDevUser() {
-        return app.isAdmin || String(app.currentUser?.tipoAcesso || '').trim() === 'Dev';
+        return app.isAdmin || String(app.currentUser?.tipoAcesso || '').trim().toLowerCase() === 'dev';
     },
 
     _effectiveRoleMode() {
@@ -90670,9 +90698,31 @@ app.ataDiariaDev = {
             return this._ui.previewMode; // 'monitor' | 'treinador'
         }
         if (this._isRealManager()) return 'gestao';
-        const tipo = String(app.currentUser?.tipoAcesso || '').trim();
-        if (tipo === 'Treinamento') return 'treinador';
+        const tipo = String(app.currentUser?.tipoAcesso || '').trim().toLowerCase();
+        if (tipo === 'treinamento') return 'treinador';
         return 'monitor';
+    },
+
+    _getSimulatedMember(dateIso) {
+        const mode = this._effectiveRoleMode();
+        if (mode === 'gestao') return null;
+        const members = this._getRosterMembers(dateIso || this._getDateIso(), false);
+        if (this._isDevUser() && this._ui.previewMode && this._ui.previewMode !== 'gestao') {
+            const targetPerfil = mode === 'treinador' ? 'Treinamento' : 'Qualidade';
+            const pool = members.filter(m => m.perfil === targetPerfil);
+            if (pool.length === 0) return null;
+            if (this._ui.previewMemberKey) {
+                const chosen = pool.find(m => m.memberKey === this._ui.previewMemberKey);
+                if (chosen) return chosen;
+            }
+            const curMat = this._normMat(app.currentUser?.matricula);
+            const selfMatch = curMat ? pool.find(m => m.matricula && this._normMat(m.matricula) === curMat) : null;
+            const picked = selfMatch || pool[0];
+            this._ui.previewMemberKey = picked.memberKey;
+            return picked;
+        }
+        const curMat = this._normMat(app.currentUser?.matricula);
+        return curMat ? (members.find(m => m.matricula && this._normMat(m.matricula) === curMat) || null) : null;
     },
 
     _getRosterMembers(dateIso, includeHidden = false) {
@@ -90782,12 +90832,15 @@ app.ataDiariaDev = {
         );
     },
 
-    _canEditMember(member, effectiveMode) {
+    _canEditMember(member, effectiveMode, simulatedMember = null) {
         if (effectiveMode === 'gestao') return true;
+        if (simulatedMember && member.memberKey === simulatedMember.memberKey) return true;
         const curMat = this._normMat(app.currentUser?.matricula);
-        if (curMat && member.matricula && this._normMat(member.matricula) === curMat) return true;
-        if (this._isDevUser()) {
-            // Na simulação Dev, libera edição do perfil simulado para testar o preenchimento
+        if (curMat && member.matricula && this._normMat(member.matricula) === curMat) {
+            if (!this._isDevUser() || this._ui.previewMode === 'gestao') return true;
+        }
+        if (this._isDevUser() && !simulatedMember) {
+            // Fallback se não houver membro cadastrado na lista para o perfil simulado
             if (effectiveMode === 'monitor' && member.perfil === 'Qualidade') return true;
             if (effectiveMode === 'treinador' && member.perfil === 'Treinamento') return true;
         }
@@ -90857,7 +90910,7 @@ app.ataDiariaDev = {
                     };
                     try { localStorage.setItem('soft_ata_diaria_backup', JSON.stringify(app.ataDiariaData)); } catch (e) {}
                     this._lastSyncTs = Date.now();
-                    if (app.currentTab === 'ata_diaria_dev') {
+                    if (app.currentTab === 'ata_diaria_dev' || app.currentTab === 'home') {
                         const activeEl = document.activeElement;
                         if (!activeEl || !activeEl.closest('#ata-diaria-root')) {
                             this.refreshView();
@@ -90870,9 +90923,11 @@ app.ataDiariaDev = {
     },
 
     refreshView() {
-        const target = (this._ui.targetContainerId && document.getElementById(this._ui.targetContainerId))
+        const homeSlot = (app.currentTab === 'home') ? document.getElementById('home-ata-diaria-slot') : null;
+        const target = homeSlot
+            || (this._ui.targetContainerId && document.getElementById(this._ui.targetContainerId))
             || document.getElementById('view-container-ata_diaria_dev');
-        if (target) this.renderView(target, { skipAutoSync: true });
+        if (target) this.renderView(target, { skipAutoSync: true, embeddedHome: target.id === 'home-ata-diaria-slot' });
     },
 
     setDate(newDateIso) {
@@ -90896,7 +90951,20 @@ app.ataDiariaDev = {
     },
 
     setFilter(patch = {}) {
+        const prevPreview = this._ui.previewMode || 'gestao';
         Object.assign(this._ui, patch);
+        if (Object.prototype.hasOwnProperty.call(patch, 'previewMode')) {
+            const nextPreview = patch.previewMode || 'gestao';
+            if (nextPreview !== 'gestao') {
+                if (this._ui.subView === 'gerencial') this._ui.subView = 'diaria';
+                if (nextPreview !== prevPreview && !Object.prototype.hasOwnProperty.call(patch, 'previewMemberKey')) {
+                    this._ui.previewMemberKey = '';
+                }
+            } else {
+                this._ui.previewMemberKey = '';
+                this._ui.simOnlySelf = false;
+            }
+        }
         this.refreshView();
     },
 
@@ -90976,7 +91044,8 @@ app.ataDiariaDev = {
         const member = members.find(m => m.memberKey === memberKey);
         if (!member) return;
         const effectiveMode = this._effectiveRoleMode();
-        if (!this._canEditMember(member, effectiveMode)) return;
+        const simulatedMember = effectiveMode !== 'gestao' ? this._getSimulatedMember(dateIso) : null;
+        if (!this._canEditMember(member, effectiveMode, simulatedMember)) return;
 
         const store = this._ensureStore();
         if (!store.registros[dateIso]) store.registros[dateIso] = {};
@@ -91176,10 +91245,7 @@ app.ataDiariaDev = {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
 
-    gerarPdfGerencial(scope = 'dia') {
-        if (!window.jspdf || !window.jspdf.jsPDF) {
-            return app.ui.showAlert('Aviso', 'Aguarde o carregamento do gerador de PDF...', 'error');
-        }
+    _buildAtaDiariaPDFDoc(scope = 'dia') {
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
         const pageW = doc.internal.pageSize.getWidth();
@@ -91188,54 +91254,294 @@ app.ataDiariaDev = {
         const contentW = pageW - (marginX * 2);
         const dateIso = this._getDateIso();
         const monthPrefix = dateIso.slice(0, 7);
+        const isMonth = scope === 'mes';
+        const scopeLabel = isMonth
+            ? `Consolidado Mensal (${monthPrefix.split('-').reverse().join('/')})`
+            : `Visão Diária (${this._formatDateShortBr(dateIso)})`;
         const emitente = String(app.currentUser?.nome || (app.isAdmin ? 'Administração' : 'Gestão')).trim();
+        const members = this._getRosterMembers(dateIso, false);
+        const store = this._ensureStore();
+
+        const fitTxt = (txt, maxW) => {
+            const s = String(txt ?? '').replace(/\s+/g, ' ').trim();
+            if (!s) return '-';
+            if (doc.getTextWidth(s) <= maxW) return s;
+            let cut = s;
+            while (cut.length > 3 && doc.getTextWidth(cut + '...') > maxW) cut = cut.slice(0, -1);
+            return cut + '...';
+        };
 
         const drawHeader = (subtitulo, rightTxt) => {
             doc.setFillColor(15, 23, 42);
-            doc.rect(marginX, 10, contentW, 20, 'F');
+            doc.rect(marginX, 9, contentW, 19.5, 'F');
             doc.setFillColor(107, 96, 215);
-            doc.rect(marginX, 30, contentW, 1.2, 'F');
+            doc.rect(marginX, 28.5, contentW, 1.3, 'F');
             doc.setTextColor(255, 255, 255);
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(11);
-            doc.text('SOFTMARKETING  |  ATA DIÁRIA GERENCIAL — QUALIDADE & TREINAMENTO', marginX + 5, 18);
+            doc.text('SOFTMARKETING  |  RELATÓRIO EXECUTIVO — ATA DIÁRIA', marginX + 5, 17);
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(7.5);
             doc.setTextColor(203, 213, 225);
-            doc.text(subtitulo, marginX + 5, 25);
+            doc.text(fitTxt(subtitulo, contentW - 105), marginX + 5, 23.8);
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(8.5);
             doc.setTextColor(255, 255, 255);
-            doc.text(rightTxt, marginX + contentW - 5, 18, { align: 'right' });
+            doc.text(rightTxt, marginX + contentW - 5, 17, { align: 'right' });
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(7);
             doc.setTextColor(148, 163, 184);
-            doc.text(`Emitido por: ${emitente} em ${new Date().toLocaleString('pt-BR')}`, marginX + contentW - 5, 25, { align: 'right' });
+            doc.text(`Emitido por: ${fitTxt(emitente, 48)} em ${new Date().toLocaleString('pt-BR')}`, marginX + contentW - 5, 23.8, { align: 'right' });
         };
 
-        if (scope === 'mes') {
-            const members = this._getRosterMembers(dateIso, false);
-            const store = this._ensureStore();
+        const addContinuationBanner = () => {
+            doc.addPage();
+            doc.setFillColor(15, 23, 42);
+            doc.rect(marginX, 8, contentW, 8.5, 'F');
+            doc.setFillColor(107, 96, 215);
+            doc.rect(marginX, 16.5, contentW, 0.9, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(255, 255, 255);
+            doc.text(`SOFTMARKETING  |  RELATÓRIO EXECUTIVO DE ATA DIÁRIA (${scopeLabel})`, marginX + 4, 13.6);
+            return 21;
+        };
+
+        const drawKpiCards = (cards, yStart) => {
+            const cardW = (contentW - 9) / 4;
+            cards.forEach((k, i) => {
+                const x = marginX + i * (cardW + 3);
+                doc.setFillColor(...k.bg);
+                doc.setDrawColor(...k.border);
+                doc.setLineWidth(0.32);
+                doc.roundedRect(x, yStart, cardW, 17.5, 2, 2, 'FD');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(6.8);
+                doc.setTextColor(...k.titleRgb);
+                doc.text(k.lbl, x + 3.5, yStart + 5);
+                doc.setFontSize(13);
+                doc.setTextColor(15, 23, 42);
+                doc.text(String(k.val), x + 3.5, yStart + 11.8);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(6.5);
+                doc.setTextColor(100, 116, 139);
+                doc.text(fitTxt(k.sub, cardW - 7), x + 3.5, yStart + 15.6);
+            });
+            return yStart + 21;
+        };
+
+        const drawAreaBars = (qualLbl, qualFilled, qualDenom, treinLbl, treinFilled, treinDenom, yStart) => {
+            const boxW = (contentW - 4) / 2;
+            const items = [
+                { title: 'MONITORES (QUALIDADE)', sub: qualLbl, num: qualFilled, den: qualDenom, barRgb: [79, 70, 229], trackBg: [238, 242, 255], txtRgb: [67, 56, 202] },
+                { title: 'TREINADORES (TREINAMENTO)', sub: treinLbl, num: treinFilled, den: treinDenom, barRgb: [16, 185, 129], trackBg: [236, 253, 245], txtRgb: [4, 120, 87] }
+            ];
+            items.forEach((it, idx) => {
+                const x = marginX + idx * (boxW + 4);
+                const pct = it.den > 0 ? Math.min(100, Math.round((it.num / it.den) * 100)) : 0;
+                doc.setFillColor(248, 250, 252);
+                doc.setDrawColor(226, 232, 240);
+                doc.setLineWidth(0.25);
+                doc.roundedRect(x, yStart, boxW, 12.5, 1.5, 1.5, 'FD');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(6.6);
+                doc.setTextColor(71, 85, 105);
+                doc.text(it.title, x + 3.5, yStart + 4.4);
+                doc.setTextColor(...it.txtRgb);
+                doc.text(`${it.sub} (${pct}%)`, x + boxW - 3.5, yStart + 4.4, { align: 'right' });
+                doc.setFillColor(...it.trackBg);
+                doc.roundedRect(x + 3.5, yStart + 7.2, boxW - 7, 2.5, 1, 1, 'F');
+                if (pct > 0) {
+                    doc.setFillColor(...it.barRgb);
+                    doc.roundedRect(x + 3.5, yStart + 7.2, Math.max(2, ((boxW - 7) * pct) / 100), 2.5, 1, 1, 'F');
+                }
+            });
+            return yStart + 15.5;
+        };
+
+        const drawSectionBar = (title, rightTxt, accentRgb, yStart) => {
+            doc.setFillColor(30, 41, 59);
+            doc.roundedRect(marginX, yStart, contentW, 6.8, 1.2, 1.2, 'F');
+            doc.setFillColor(...accentRgb);
+            doc.rect(marginX, yStart, 2.5, 6.8, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7.6);
+            doc.setTextColor(255, 255, 255);
+            doc.text(title, marginX + 5, yStart + 4.6);
+            if (rightTxt) {
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(6.8);
+                doc.setTextColor(203, 213, 225);
+                doc.text(rightTxt, marginX + contentW - 4, yStart + 4.6, { align: 'right' });
+            }
+            return yStart + 8.5;
+        };
+
+        const styleBadgeCell = (data, badgeType) => {
+            const raw = String(data.cell.raw || '').trim();
+            if (!raw || raw === '-') return;
+            if (badgeType === 'perfil') {
+                if (raw.includes('Treinador')) {
+                    data.cell.styles.fillColor = [236, 253, 245];
+                    data.cell.styles.textColor = [4, 120, 87];
+                    data.cell.styles.fontStyle = 'bold';
+                } else if (raw.includes('Monitor')) {
+                    data.cell.styles.fillColor = [238, 242, 255];
+                    data.cell.styles.textColor = [67, 56, 202];
+                    data.cell.styles.fontStyle = 'bold';
+                }
+            } else if (badgeType === 'status') {
+                if (raw === 'Em atividade') {
+                    data.cell.styles.fillColor = [220, 252, 231];
+                    data.cell.styles.textColor = [21, 128, 61];
+                    data.cell.styles.fontStyle = 'bold';
+                } else if (raw === 'Pendente') {
+                    data.cell.styles.fillColor = [254, 226, 226];
+                    data.cell.styles.textColor = [185, 28, 28];
+                    data.cell.styles.fontStyle = 'bold';
+                } else {
+                    data.cell.styles.fillColor = [254, 243, 199];
+                    data.cell.styles.textColor = [180, 83, 9];
+                    data.cell.styles.fontStyle = 'bold';
+                }
+            } else if (badgeType === 'apoio') {
+                if (raw.includes('Aberto') || raw === 'PENDENTE') {
+                    data.cell.styles.fillColor = [254, 243, 199];
+                    data.cell.styles.textColor = [180, 83, 9];
+                    data.cell.styles.fontStyle = 'bold';
+                } else if (raw.includes('Atendido') || raw === 'ATENDIDO') {
+                    data.cell.styles.fillColor = [220, 252, 231];
+                    data.cell.styles.textColor = [21, 128, 61];
+                    data.cell.styles.fontStyle = 'bold';
+                }
+            } else if (badgeType === 'adesao') {
+                const n = parseInt(raw, 10);
+                if (!isNaN(n)) {
+                    if (n >= 80) {
+                        data.cell.styles.fillColor = [220, 252, 231];
+                        data.cell.styles.textColor = [21, 128, 61];
+                    } else if (n >= 50) {
+                        data.cell.styles.fillColor = [254, 243, 199];
+                        data.cell.styles.textColor = [180, 83, 9];
+                    } else {
+                        data.cell.styles.fillColor = [254, 226, 226];
+                        data.cell.styles.textColor = [185, 28, 28];
+                    }
+                    data.cell.styles.fontStyle = 'bold';
+                }
+            }
+        };
+
+        const renderApoiosSection = (apoiosArr, curY) => {
+            if (!apoiosArr || apoiosArr.length === 0) return curY;
+            if (curY + 26 > pageH - 16) curY = addContinuationBanner();
+            const openCnt = apoiosArr.filter(x => !x.atendido).length;
+            curY = drawSectionBar(
+                `SOLICITAÇÕES DE APOIO E TRATATIVAS DA GESTÃO (${apoiosArr.length})`,
+                `${openCnt} em aberto  •  ${apoiosArr.length - openCnt} atendido(s)`,
+                [217, 119, 6],
+                curY
+            );
+            doc.autoTable({
+                startY: curY,
+                margin: { top: 20, bottom: 14, left: marginX, right: marginX },
+                tableWidth: contentW,
+                rowPageBreak: 'avoid',
+                showHead: 'everyPage',
+                head: [['Data', 'Colaborador(a)', 'Área', 'Motivo / Observação', 'Retorno da Gestão', 'Situação']],
+                body: apoiosArr.map(it => [
+                    this._formatDateShortBr(it.dateIso),
+                    it.nome,
+                    it.perfilLabel,
+                    it.obs || 'Sem detalhes registrados.',
+                    it.retorno || (it.atendido ? 'Tratado pela gestão' : 'Aguardando tratativa'),
+                    it.atendido ? 'ATENDIDO' : 'PENDENTE'
+                ]),
+                theme: 'striped',
+                headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontSize: 7.2, fontStyle: 'bold', cellPadding: 2 },
+                bodyStyles: { fontSize: 6.9, textColor: [30, 41, 59], cellPadding: 2, overflow: 'linebreak', valign: 'top' },
+                columnStyles: {
+                    0: { cellWidth: 20, halign: 'center' },
+                    1: { cellWidth: 42 },
+                    2: { cellWidth: 22, halign: 'center' },
+                    3: { cellWidth: (contentW - 108) * 0.52 },
+                    4: { cellWidth: (contentW - 108) * 0.48 },
+                    5: { cellWidth: 24, halign: 'center' }
+                },
+                didParseCell: (data) => {
+                    if (data.section === 'body') {
+                        if (data.column.index === 2) styleBadgeCell(data, 'perfil');
+                        if (data.column.index === 5) styleBadgeCell(data, 'apoio');
+                    }
+                }
+            });
+            return doc.lastAutoTable.finalY + 6;
+        };
+
+        if (isMonth) {
             const monthDates = Object.keys(store.registros || {})
                 .filter(d => d.startsWith(monthPrefix) && Object.values(store.registros[d] || {}).some(e => this._isFilled(e)))
                 .sort();
+            const [yNum, mNum] = monthPrefix.split('-').map(n => parseInt(n, 10));
+            const meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+            const mesNome = `${meses[(mNum || 1) - 1] || monthPrefix} de ${yNum || ''}`;
 
             drawHeader(
-                `RELATÓRIO CONSOLIDADO MENSAL DE ADERÊNCIA E ATIVIDADES`,
+                `CONSOLIDADO MENSAL DE ADERÊNCIA, ATIVIDADES E APOIOS  •  QUALIDADE & TREINAMENTO`,
                 `COMPETÊNCIA: ${monthPrefix.split('-').reverse().join('/')}`
             );
 
             let totalPreench = 0, totalAtivos = 0, totalApoio = 0, totalApoioAtend = 0;
-            const bodyRows = members.map((m, idx) => {
+            let qualTotal = 0, treinTotal = 0, qualPreench = 0, treinPreench = 0;
+            const apoiosMes = [];
+            const dailyLogs = [];
+            const dayMetrics = {};
+
+            monthDates.forEach(dt => {
+                dayMetrics[dt] = { filled: 0, active: 0, support: 0 };
+            });
+
+            const memberSummaryRows = members.map((m, idx) => {
+                if (m.perfil === 'Qualidade') qualTotal++;
+                if (m.perfil === 'Treinamento') treinTotal++;
                 let dPreench = 0, dAtivo = 0, dAus = 0, dApoio = 0, dAtend = 0;
                 monthDates.forEach(dt => {
                     const e = this._getEntry(dt, m);
-                    if (this._isFilled(e)) dPreench++;
-                    if (e.status === 'Em atividade') dAtivo++;
-                    else if (['Ausente', 'Férias', 'Folga', 'Afastado'].includes(e.status)) dAus++;
+                    const isFil = this._isFilled(e);
+                    if (isFil) {
+                        dPreench++;
+                        dayMetrics[dt].filled++;
+                        if (m.perfil === 'Qualidade') qualPreench++;
+                        if (m.perfil === 'Treinamento') treinPreench++;
+                        dailyLogs.push({
+                            dateIso: dt,
+                            nome: m.nome,
+                            perfilLabel: m.perfilLabel,
+                            status: e.status || 'Preenchido',
+                            manha: e.manha || '-',
+                            tarde: e.tarde || '-',
+                            apoioTxt: e.apoio === 'Sim' ? (e.apoioAtendido ? 'Sim (Atendido)' : 'SIM (Aberto)') : (e.apoio || '-'),
+                            obs: [e.observacoes, e.retornoGestao ? `[Retorno Gestão: ${e.retornoGestao}]` : ''].filter(Boolean).join('\n') || '-'
+                        });
+                    }
+                    if (e.status === 'Em atividade') {
+                        dAtivo++;
+                        dayMetrics[dt].active++;
+                    } else if (['Ausente', 'Férias', 'Folga', 'Afastado'].includes(e.status)) {
+                        dAus++;
+                    }
                     if (e.apoio === 'Sim') {
                         dApoio++;
+                        dayMetrics[dt].support++;
                         if (e.apoioAtendido) dAtend++;
+                        apoiosMes.push({
+                            dateIso: dt,
+                            nome: m.nome,
+                            perfilLabel: m.perfilLabel,
+                            obs: e.observacoes,
+                            retorno: e.retornoGestao,
+                            atendido: e.apoioAtendido
+                        });
                     }
                 });
                 totalPreench += dPreench;
@@ -91252,141 +91558,351 @@ app.ataDiariaDev = {
                     `${adesao}%`,
                     String(dAtivo),
                     String(dAus),
-                    dApoio > 0 ? `${dApoio} (${dAtend} atend.)` : '0'
+                    dApoio > 0 ? (dAtend === dApoio ? `${dApoio} (Atendido)` : `${dApoio} (${dApoio - dAtend} aberto)`) : '0'
                 ];
             });
 
-            const cardW = (contentW - 9) / 4;
-            const kpis = [
-                { lbl: 'EQUIPE ATIVA', val: `${members.length} colaboradores` },
-                { lbl: 'DIAS COM REGISTRO NO MÊS', val: `${monthDates.length} dias` },
-                { lbl: 'PREENCHIMENTOS TOTAIS', val: `${totalPreench} registros` },
-                { lbl: 'PEDIDOS DE APOIO NO MÊS', val: `${totalApoio} (${totalApoioAtend} atendidos)` }
-            ];
-            kpis.forEach((k, i) => {
-                const x = marginX + i * (cardW + 3);
-                doc.setFillColor(248, 250, 252);
-                doc.setDrawColor(226, 232, 240);
-                doc.roundedRect(x, 34, cardW, 15, 1.5, 1.5, 'FD');
+            const expectedMonthSlots = members.length * Math.max(1, monthDates.length);
+            const adesaoGlobal = monthDates.length > 0 ? Math.round((totalPreench / expectedMonthSlots) * 100) : 0;
+            const pctAtivo = totalPreench > 0 ? Math.round((totalAtivos / totalPreench) * 100) : 0;
+            const openMonthApoios = totalApoio - totalApoioAtend;
+
+            let curY = drawKpiCards([
+                { lbl: 'EQUIPE MONITORADA', val: `${members.length} colab.`, sub: `${qualTotal} Monitores • ${treinTotal} Treinadores`, bg: [241, 245, 249], border: [203, 213, 225], titleRgb: [51, 65, 85] },
+                { lbl: 'ADESÃO GLOBAL NO MÊS', val: `${adesaoGlobal}%`, sub: `${totalPreench} lançamentos em ${monthDates.length} dia(s)`, bg: [238, 242, 255], border: [199, 210, 254], titleRgb: [67, 56, 202] },
+                { lbl: 'DIÁRIAS EM ATIVIDADE', val: String(totalAtivos), sub: `${pctAtivo}% dos registros em atividade`, bg: [236, 253, 245], border: [167, 243, 208], titleRgb: [4, 120, 87] },
+                { lbl: 'SOLICITAÇÕES DE APOIO', val: String(totalApoio), sub: `${totalApoioAtend} atendido(s) • ${openMonthApoios} em aberto`, bg: openMonthApoios > 0 ? [255, 251, 235] : [248, 250, 252], border: openMonthApoios > 0 ? [253, 230, 138] : [203, 213, 225], titleRgb: openMonthApoios > 0 ? [180, 83, 9] : [51, 65, 85] }
+            ], 33);
+
+            curY = drawAreaBars(
+                `${qualPreench}/${qualTotal * Math.max(1, monthDates.length)} lanç.`, qualPreench, qualTotal * Math.max(1, monthDates.length),
+                `${treinPreench}/${treinTotal * Math.max(1, monthDates.length)} lanç.`, treinPreench, treinTotal * Math.max(1, monthDates.length),
+                curY
+            );
+
+            // Calendário Visual de Aderência Mensal (Seg-Sex, igual Ações)
+            if (!isNaN(yNum) && !isNaN(mNum)) {
+                const daysInMonth = new Date(yNum, mNum, 0).getDate();
+                const weeksGrid = [];
+                let curWeek = [null, null, null, null, null];
+                let weekendEntries = 0;
+                for (let d = 1; d <= daysInMonth; d++) {
+                    const dow = new Date(yNum, mNum - 1, d).getDay();
+                    const dtIso = `${yNum}-${String(mNum).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                    if (dow >= 1 && dow <= 5) {
+                        if (dow === 1 && curWeek.some(x => x !== null)) {
+                            weeksGrid.push(curWeek);
+                            curWeek = [null, null, null, null, null];
+                        }
+                        curWeek[dow - 1] = { d, dtIso };
+                    } else if (dayMetrics[dtIso] && dayMetrics[dtIso].filled > 0) {
+                        weekendEntries += dayMetrics[dtIso].filled;
+                    }
+                }
+                if (curWeek.some(x => x !== null)) weeksGrid.push(curWeek);
+
+                const weeks = Math.max(1, weeksGrid.length);
+                const availH = Math.max(58, pageH - curY - 14);
+                const calTitleH = 7;
+                const dowH = 5.2;
+                const rowH = Math.min(20, Math.max(12, Math.floor((availH - calTitleH - dowH) / weeks)));
+                const calTotalH = calTitleH + dowH + (weeks * rowH);
+                if (curY + calTotalH > pageH - 12) curY = addContinuationBanner();
+
+                doc.setFillColor(15, 23, 42);
+                doc.roundedRect(marginX, curY, contentW, calTitleH, 1.2, 1.2, 'F');
+                doc.setFillColor(16, 185, 129);
+                doc.rect(marginX, curY, 2.5, calTitleH, 'F');
                 doc.setFont('helvetica', 'bold');
-                doc.setFontSize(7);
-                doc.setTextColor(100, 116, 139);
-                doc.text(k.lbl, x + 3, 39);
-                doc.setFontSize(10);
-                doc.setTextColor(15, 23, 42);
-                doc.text(k.val, x + 3, 45.5);
+                doc.setFontSize(7.6);
+                doc.setTextColor(255, 255, 255);
+                doc.text(`CALENDÁRIO DE ADERÊNCIA — ${mesNome.toUpperCase()}  |  REGISTROS E APOIOS/DIA`, marginX + 5, curY + 4.7);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(6.8);
+                doc.setTextColor(167, 243, 208);
+                const fdsTxt = weekendEntries > 0 ? ` (+${weekendEntries} lanç. em fds)` : '';
+                doc.text(`${monthDates.length} dia(s) com ata  •  ${totalPreench} preenchimentos${fdsTxt}`, marginX + contentW - 4, curY + 4.7, { align: 'right' });
+                curY += calTitleH;
+
+                const colW = contentW / 5;
+                ['SEGUNDA', 'TERÇA', 'QUARTA', 'QUINTA', 'SEXTA'].forEach((dw, cIdx) => {
+                    const x = marginX + (cIdx * colW);
+                    doc.setFillColor(241, 245, 249);
+                    doc.setDrawColor(203, 213, 225);
+                    doc.setLineWidth(0.2);
+                    doc.rect(x, curY, colW, dowH, 'FD');
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(6.6);
+                    doc.setTextColor(51, 65, 85);
+                    doc.text(dw, x + (colW / 2), curY + 3.6, { align: 'center' });
+                });
+                curY += dowH;
+
+                for (let w = 0; w < weeks; w++) {
+                    const rowDays = weeksGrid[w] || [null, null, null, null, null];
+                    for (let c = 0; c < 5; c++) {
+                        const cell = rowDays[c];
+                        const x = marginX + (c * colW);
+                        const y = curY + (w * rowH);
+                        if (!cell) {
+                            doc.setFillColor(248, 250, 252);
+                            doc.setDrawColor(226, 232, 240);
+                            doc.rect(x, y, colW, rowH, 'FD');
+                            continue;
+                        }
+                        const dm = dayMetrics[cell.dtIso];
+                        const hasData = Boolean(dm && dm.filled > 0);
+                        doc.setFillColor(hasData ? 240 : 255, hasData ? 253 : 255, hasData ? 244 : 255);
+                        doc.setDrawColor(hasData ? 134 : 226, hasData ? 239 : 232, hasData ? 172 : 240);
+                        doc.setLineWidth(0.22);
+                        doc.rect(x, y, colW, rowH, 'FD');
+
+                        doc.setFont('helvetica', 'bold');
+                        doc.setFontSize(7.4);
+                        doc.setTextColor(hasData ? 15 : 148, hasData ? 23 : 163, hasData ? 42 : 184);
+                        doc.text(String(cell.d).padStart(2, '0'), x + 2.2, y + 4.4);
+
+                        if (hasData) {
+                            const pctDia = members.length > 0 ? Math.round((dm.filled / members.length) * 100) : 0;
+                            const badgeTxt = `${dm.filled}/${members.length} (${pctDia}%)`;
+                            const pillW = Math.min(colW - 11, doc.getTextWidth(badgeTxt) + 4);
+                            doc.setFillColor(16, 185, 129);
+                            doc.roundedRect(x + colW - pillW - 1.8, y + 1.5, pillW, 3.8, 0.9, 0.9, 'F');
+                            doc.setFont('helvetica', 'bold');
+                            doc.setFontSize(5.7);
+                            doc.setTextColor(255, 255, 255);
+                            doc.text(badgeTxt, x + colW - 1.8 - (pillW / 2), y + 4.1, { align: 'center' });
+
+                            doc.setFont('helvetica', 'normal');
+                            doc.setFontSize(6.1);
+                            doc.setTextColor(30, 41, 59);
+                            doc.text(`Em atividade: ${dm.active}`, x + 2.2, y + 9.2);
+                            if (dm.support > 0 && rowH >= 13) {
+                                doc.setFont('helvetica', 'bold');
+                                doc.setTextColor(180, 83, 9);
+                                doc.text(`Apoios: ${dm.support}`, x + 2.2, y + 12.8);
+                            }
+                        }
+                    }
+                }
+                curY += (weeks * rowH) + 6;
+            }
+
+            // Solicitações de Apoio no Mês
+            curY = renderApoiosSection(apoiosMes, curY);
+
+            // Tabela Consolidada Nominal por Colaborador
+            if (curY + 30 > pageH - 16) curY = addContinuationBanner();
+            curY = drawSectionBar('CONSOLIDADO NOMINAL DE ADERÊNCIA POR COLABORADOR', `${members.length} colaboradores`, [79, 70, 229], curY);
+            doc.autoTable({
+                startY: curY,
+                margin: { top: 20, bottom: 14, left: marginX, right: marginX },
+                tableWidth: contentW,
+                rowPageBreak: 'avoid',
+                showHead: 'everyPage',
+                head: [['#', 'Colaborador(a)', 'Área', 'Operação', 'Dias Preench.', 'Adesão', 'Em Atividade', 'Folga/Férias/Aus.', 'Pedidos de Apoio']],
+                body: memberSummaryRows.length > 0 ? memberSummaryRows : [['-', 'Nenhum colaborador encontrado no mês.', '-', '-', '-', '-', '-', '-', '-']],
+                theme: 'striped',
+                headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 7.2, fontStyle: 'bold', cellPadding: 2 },
+                bodyStyles: { fontSize: 7, textColor: [30, 41, 59], cellPadding: 2 },
+                columnStyles: {
+                    0: { cellWidth: 9, halign: 'center' },
+                    1: { cellWidth: 58 },
+                    2: { cellWidth: 26, halign: 'center' },
+                    3: { cellWidth: contentW - 213 },
+                    4: { cellWidth: 26, halign: 'center' },
+                    5: { cellWidth: 18, halign: 'center' },
+                    6: { cellWidth: 24, halign: 'center' },
+                    7: { cellWidth: 26, halign: 'center' },
+                    8: { cellWidth: 26, halign: 'center' }
+                },
+                didParseCell: (data) => {
+                    if (data.section === 'body') {
+                        if (data.column.index === 2) styleBadgeCell(data, 'perfil');
+                        if (data.column.index === 5) styleBadgeCell(data, 'adesao');
+                        if (data.column.index === 8) styleBadgeCell(data, 'apoio');
+                    }
+                }
             });
+            curY = doc.lastAutoTable.finalY + 6;
+
+            // Detalhamento Cronológico das Atividades Lançadas no Mês
+            if (dailyLogs.length > 0) {
+                dailyLogs.sort((a, b) => b.dateIso.localeCompare(a.dateIso) || a.nome.localeCompare(b.nome, 'pt-BR'));
+                if (curY + 28 > pageH - 16) curY = addContinuationBanner();
+                curY = drawSectionBar('HISTÓRICO DETALHADO DAS ATIVIDADES NO MÊS', `${dailyLogs.length} lançamento(s)`, [37, 99, 235], curY);
+                doc.autoTable({
+                    startY: curY,
+                    margin: { top: 20, bottom: 14, left: marginX, right: marginX },
+                    tableWidth: contentW,
+                    rowPageBreak: 'avoid',
+                    showHead: 'everyPage',
+                    head: [['Data', 'Colaborador(a)', 'Área', 'Status', 'Manhã', 'Tarde', 'Apoio', 'Observações / Retorno']],
+                    body: dailyLogs.map(lg => [
+                        this._formatDateShortBr(lg.dateIso),
+                        lg.nome,
+                        lg.perfilLabel,
+                        lg.status,
+                        lg.manha,
+                        lg.tarde,
+                        lg.apoioTxt,
+                        lg.obs
+                    ]),
+                    theme: 'striped',
+                    headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 7, fontStyle: 'bold', cellPadding: 1.8 },
+                    bodyStyles: { fontSize: 6.6, textColor: [30, 41, 59], cellPadding: 1.8, overflow: 'linebreak', valign: 'top' },
+                    columnStyles: {
+                        0: { cellWidth: 19, halign: 'center' },
+                        1: { cellWidth: 38 },
+                        2: { cellWidth: 20, halign: 'center' },
+                        3: { cellWidth: 22, halign: 'center' },
+                        4: { cellWidth: 50 },
+                        5: { cellWidth: 50 },
+                        6: { cellWidth: 22, halign: 'center' },
+                        7: { cellWidth: contentW - 221 }
+                    },
+                    didParseCell: (data) => {
+                        if (data.section === 'body') {
+                            if (data.column.index === 2) styleBadgeCell(data, 'perfil');
+                            if (data.column.index === 3) styleBadgeCell(data, 'status');
+                            if (data.column.index === 6) styleBadgeCell(data, 'apoio');
+                        }
+                    }
+                });
+            }
+        } else {
+            // Scope = 'dia'
+            const st = this._computeDayStats(dateIso, members);
+            const atendDay = st.supportCount - st.supportOpenCount;
+
+            drawHeader(
+                `ACOMPANHAMENTO EXECUTIVO DIÁRIO DE ATIVIDADES  •  MONITORES & TREINADORES`,
+                `DATA: ${this._formatDateShortBr(dateIso)}`
+            );
+
+            let curY = drawKpiCards([
+                { lbl: 'EQUIPE ESCALADA', val: `${st.total} colab.`, sub: `${st.qualTotal} Monitores • ${st.treinTotal} Treinadores`, bg: [241, 245, 249], border: [203, 213, 225], titleRgb: [51, 65, 85] },
+                { lbl: 'PREENCHIMENTO DO DIA', val: `${st.pctFilled}%`, sub: `${st.filledCount} de ${st.total} registros salvos`, bg: [238, 242, 255], border: [199, 210, 254], titleRgb: [67, 56, 202] },
+                { lbl: 'EM ATIVIDADE HOJE', val: String(st.activeCount), sub: `${st.absentCount} férias/folga/ausência`, bg: [236, 253, 245], border: [167, 243, 208], titleRgb: [4, 120, 87] },
+                { lbl: 'PEDIDOS DE APOIO', val: String(st.supportCount), sub: `${st.supportOpenCount} aberto(s) • ${atendDay} atendido(s)`, bg: st.supportOpenCount > 0 ? [255, 251, 235] : [248, 250, 252], border: st.supportOpenCount > 0 ? [253, 230, 138] : [203, 213, 225], titleRgb: st.supportOpenCount > 0 ? [180, 83, 9] : [51, 65, 85] }
+            ], 33);
+
+            curY = drawAreaBars(
+                `${st.qualFilled} / ${st.qualTotal}`, st.qualFilled, st.qualTotal,
+                `${st.treinFilled} / ${st.treinTotal}`, st.treinFilled, st.treinTotal,
+                curY
+            );
+
+            const apoiosDia = [];
+            const pendentesNomes = [];
+            const tableRows = members.map((m, idx) => {
+                const e = this._getEntry(dateIso, m);
+                if (!this._isFilled(e)) pendentesNomes.push(m.nome);
+                if (e.apoio === 'Sim') {
+                    apoiosDia.push({
+                        dateIso,
+                        nome: m.nome,
+                        perfilLabel: m.perfilLabel,
+                        obs: e.observacoes,
+                        retorno: e.retornoGestao,
+                        atendido: e.apoioAtendido
+                    });
+                }
+                const apoioTxt = e.apoio === 'Sim'
+                    ? (e.apoioAtendido ? 'Sim (Atendido)' : 'SIM (Aberto)')
+                    : (e.apoio || '-');
+                const obsFull = [e.observacoes, e.retornoGestao ? `[Retorno Gestão: ${e.retornoGestao}]` : ''].filter(Boolean).join('\n');
+                return [
+                    String(idx + 1),
+                    m.nome,
+                    m.perfilLabel,
+                    e.status || 'Pendente',
+                    e.manha || '-',
+                    e.tarde || '-',
+                    apoioTxt,
+                    obsFull || '-'
+                ];
+            });
+
+            if (pendentesNomes.length > 0) {
+                doc.setFillColor(254, 242, 242);
+                doc.setDrawColor(254, 202, 202);
+                doc.setLineWidth(0.25);
+                doc.roundedRect(marginX, curY, contentW, 8.5, 1.5, 1.5, 'FD');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(6.8);
+                doc.setTextColor(185, 28, 28);
+                doc.text(`PENDENTES DE PREENCHIMENTO (${pendentesNomes.length}):`, marginX + 3.5, curY + 5.2);
+                doc.setFont('helvetica', 'normal');
+                doc.setTextColor(127, 29, 29);
+                doc.text(fitTxt(pendentesNomes.join(' • '), contentW - 65), marginX + 61, curY + 5.2);
+                curY += 11.5;
+            }
+
+            curY = renderApoiosSection(apoiosDia, curY);
+
+            if (curY + 26 > pageH - 16) curY = addContinuationBanner();
+            curY = drawSectionBar(`DETALHAMENTO DIÁRIO DAS ATIVIDADES (${this._formatDateLongBr(dateIso).toUpperCase()})`, `${members.length} colaboradores`, [79, 70, 229], curY);
 
             doc.autoTable({
-                startY: 53,
-                margin: { top: 14, bottom: 14, left: marginX, right: marginX },
+                startY: curY,
+                margin: { top: 20, bottom: 14, left: marginX, right: marginX },
                 tableWidth: contentW,
-                head: [['#', 'Colaborador(a)', 'Perfil', 'Operação', 'Dias Preench.', 'Adesão', 'Em Atividade', 'Folga/Férias/Aus.', 'Pedidos de Apoio']],
-                body: bodyRows.length > 0 ? bodyRows : [['-', 'Nenhum registro encontrado no mês.', '-', '-', '-', '-', '-', '-', '-']],
+                rowPageBreak: 'avoid',
+                showHead: 'everyPage',
+                head: [['#', 'Colaborador(a)', 'Área', 'Status', 'Manhã', 'Tarde', 'Apoio?', 'Observações / Retorno Gestão']],
+                body: tableRows.length > 0 ? tableRows : [['-', 'Nenhum colaborador na lista.', '-', '-', '-', '-', '-', '-']],
                 theme: 'striped',
-                headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 7.2, fontStyle: 'bold' },
-                bodyStyles: { fontSize: 7, textColor: [30, 41, 59], cellPadding: 2 }
+                headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 7.2, fontStyle: 'bold', cellPadding: 2 },
+                bodyStyles: { fontSize: 6.8, textColor: [30, 41, 59], cellPadding: 1.9, overflow: 'linebreak', valign: 'top' },
+                columnStyles: {
+                    0: { cellWidth: 8, halign: 'center' },
+                    1: { cellWidth: 42 },
+                    2: { cellWidth: 22, halign: 'center' },
+                    3: { cellWidth: 24, halign: 'center' },
+                    4: { cellWidth: 52 },
+                    5: { cellWidth: 52 },
+                    6: { cellWidth: 22, halign: 'center' },
+                    7: { cellWidth: contentW - 222 }
+                },
+                didParseCell: (data) => {
+                    if (data.section === 'body') {
+                        if (data.column.index === 2) styleBadgeCell(data, 'perfil');
+                        if (data.column.index === 3) styleBadgeCell(data, 'status');
+                        if (data.column.index === 6) styleBadgeCell(data, 'apoio');
+                    }
+                }
             });
-
-            const totalPgs = doc.internal.getNumberOfPages();
-            for (let i = 1; i <= totalPgs; i++) {
-                doc.setPage(i);
-                doc.setFontSize(7);
-                doc.setTextColor(148, 163, 184);
-                doc.text(`Softmarketing • Ata Diária Gerencial (${monthPrefix})`, marginX, pageH - 5);
-                doc.text(`Página ${i} de ${totalPgs}`, pageW - marginX, pageH - 5, { align: 'right' });
-            }
-
-            const fname = `Ata_Diaria_Gerencial_Consolidado_${monthPrefix}.pdf`;
-            doc.save(fname);
-            app.ui.showAlert('PDF Gerencial Gerado', `O arquivo "${fname}" foi baixado com sucesso.`, 'success');
-            return;
         }
 
-        // Scope = 'dia'
-        const members = this._getRosterMembers(dateIso, false);
-        const st = this._computeDayStats(dateIso, members);
-
-        drawHeader(
-            `ACOMPANHAMENTO DIÁRIO DE ATIVIDADES — MONITORES & TREINADORES`,
-            `DATA: ${this._formatDateShortBr(dateIso)}`
-        );
-
-        const cardW = (contentW - 12) / 5;
-        const cards = [
-            { lbl: 'PESSOAS NO TIME', val: String(st.total) },
-            { lbl: 'EM ATIVIDADE', val: String(st.activeCount) },
-            { lbl: 'PRECISAM DE APOIO', val: `${st.supportCount} (${st.supportOpenCount} abertos)` },
-            { lbl: 'PREENCHIMENTO', val: `${st.filledCount}/${st.total} (${st.pctFilled}%)` },
-            { lbl: 'AUSÊNCIAS / FOLGA', val: String(st.absentCount) }
-        ];
-        cards.forEach((k, i) => {
-            const x = marginX + i * (cardW + 3);
-            doc.setFillColor(248, 250, 252);
-            doc.setDrawColor(226, 232, 240);
-            doc.roundedRect(x, 34, cardW, 15, 1.5, 1.5, 'FD');
-            doc.setFont('helvetica', 'bold');
-            doc.setFontSize(6.8);
-            doc.setTextColor(100, 116, 139);
-            doc.text(k.lbl, x + 3, 39);
-            doc.setFontSize(9.5);
-            doc.setTextColor(15, 23, 42);
-            doc.text(k.val, x + 3, 45.5);
-        });
-
-        const tableRows = members.map((m, idx) => {
-            const e = this._getEntry(dateIso, m);
-            const apoioTxt = e.apoio === 'Sim'
-                ? (e.apoioAtendido ? 'Sim (Atendido)' : 'SIM (Aberto)')
-                : (e.apoio || '-');
-            const obsFull = [e.observacoes, e.retornoGestao ? `[Retorno Gestão: ${e.retornoGestao}]` : ''].filter(Boolean).join('\n');
-            return [
-                String(idx + 1),
-                m.nome,
-                m.perfilLabel,
-                e.status || 'Pendente',
-                e.manha || '-',
-                e.tarde || '-',
-                apoioTxt,
-                obsFull || '-'
-            ];
-        });
-
-        doc.autoTable({
-            startY: 53,
-            margin: { top: 14, bottom: 14, left: marginX, right: marginX },
-            tableWidth: contentW,
-            rowPageBreak: 'avoid',
-            showHead: 'everyPage',
-            head: [['#', 'Colaborador(a)', 'Perfil', 'Status', 'Manhã', 'Tarde', 'Apoio?', 'Observações / Retorno Gestão']],
-            body: tableRows.length > 0 ? tableRows : [['-', 'Nenhum colaborador na lista.', '-', '-', '-', '-', '-', '-']],
-            theme: 'striped',
-            headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 7.2, fontStyle: 'bold', cellPadding: 2 },
-            bodyStyles: { fontSize: 6.8, textColor: [30, 41, 59], cellPadding: 1.8, overflow: 'linebreak', valign: 'top' },
-            columnStyles: {
-                0: { cellWidth: 8, halign: 'center' },
-                1: { cellWidth: 42 },
-                2: { cellWidth: 22, halign: 'center' },
-                3: { cellWidth: 24, halign: 'center' },
-                4: { cellWidth: 52 },
-                5: { cellWidth: 52 },
-                6: { cellWidth: 22, halign: 'center' },
-                7: { cellWidth: contentW - 222 }
-            }
-        });
-
+        // Rodapé Executivo (igual Ações e Atas)
         const totalPgs = doc.internal.getNumberOfPages();
+        const issuedStr = new Date().toLocaleString('pt-BR');
         for (let i = 1; i <= totalPgs; i++) {
             doc.setPage(i);
+            doc.setDrawColor(226, 232, 240);
+            doc.setLineWidth(0.2);
+            doc.line(marginX, pageH - 8, marginX + contentW, pageH - 8);
+            doc.setFont('helvetica', 'normal');
             doc.setFontSize(7);
             doc.setTextColor(148, 163, 184);
-            doc.text(`Softmarketing • Ata Diária Gerencial (${this._formatDateShortBr(dateIso)})`, marginX, pageH - 5);
-            doc.text(`Página ${i} de ${totalPgs}`, pageW - marginX, pageH - 5, { align: 'right' });
+            doc.text(`Softmarketing Soluções em Comunicação  •  Relatório Executivo de Ata Diária (${scopeLabel})  •  Emitido em ${issuedStr}`, marginX, pageH - 4.5);
+            doc.text(`Página ${i} de ${totalPgs}`, marginX + contentW, pageH - 4.5, { align: 'right' });
         }
 
-        const fname = `Ata_Diaria_Gerencial_${dateIso}.pdf`;
+        return doc;
+    },
+
+    gerarPdfGerencial(scope = 'dia') {
+        if (!window.jspdf || !window.jspdf.jsPDF) {
+            return app.ui.showAlert('Aviso', 'Aguarde o carregamento do gerador de PDF...', 'error');
+        }
+        const doc = this._buildAtaDiariaPDFDoc(scope);
+        const dateIso = this._getDateIso();
+        const slug = scope === 'mes' ? dateIso.slice(0, 7) : dateIso;
+        const fname = `Relatorio_Executivo_Ata_Diaria_${slug}.pdf`;
         doc.save(fname);
-        app.ui.showAlert('PDF Gerencial Gerado', `O arquivo "${fname}" foi baixado com sucesso.`, 'success');
+        app.ui.showAlert('PDF Executivo Gerado!', `O relatório "${fname}" foi baixado com sucesso.`, 'success');
     },
 
     _renderControleGerencialHtml(dateIso, members, st) {
@@ -91445,10 +91961,10 @@ app.ataDiariaDev = {
                         </div>
                         <div class="flex flex-wrap gap-2 mt-3">
                             <button type="button" onclick="app.ataDiariaDev.gerarPdfGerencial('dia')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
-                                <i class="fa-regular fa-file-pdf text-rose-400"></i> PDF do Dia
+                                <i class="fa-regular fa-file-pdf text-rose-400"></i> PDF Executivo (Dia)
                             </button>
                             <button type="button" onclick="app.ataDiariaDev.gerarPdfGerencial('mes')" class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
-                                <i class="fa-solid fa-layer-group text-indigo-500"></i> PDF Consolidado Mês
+                                <i class="fa-solid fa-layer-group text-indigo-500"></i> PDF Executivo (Mês)
                             </button>
                         </div>
                     </div>
@@ -91572,15 +92088,22 @@ app.ataDiariaDev = {
         const e = (v) => this._esc(v);
         const members = this._getRosterMembers(dateIso, false);
         const st = this._computeDayStats(dateIso, members);
-        const subView = this._ui.subView || 'diaria';
         const effectiveMode = this._effectiveRoleMode();
         const isManagerView = effectiveMode === 'gestao';
         const isDev = this._isDevUser();
+        const subView = (this._ui.subView === 'gerencial' && !isManagerView) ? 'diaria' : (this._ui.subView || 'diaria');
+        const simulatedMember = !isManagerView ? this._getSimulatedMember(dateIso) : null;
+        const isDevSimulating = isDev && this._ui.previewMode && this._ui.previewMode !== 'gestao';
+        const simPool = isDevSimulating
+            ? members.filter(m => m.perfil === (effectiveMode === 'treinador' ? 'Treinamento' : 'Qualidade'))
+            : [];
+        const simOnlySelf = !isManagerView && Boolean(this._ui.simOnlySelf) && Boolean(simulatedMember);
 
         const roleFilter = this._ui.roleFilter || 'TODOS';
         const searchNorm = this._norm(this._ui.search);
 
         const filteredMembers = members.filter(m => {
+            if (simOnlySelf && simulatedMember && m.memberKey !== simulatedMember.memberKey) return false;
             const entry = this._getEntry(dateIso, m);
             if (roleFilter === 'Qualidade' && m.perfil !== 'Qualidade') return false;
             if (roleFilter === 'Treinamento' && m.perfil !== 'Treinamento') return false;
@@ -91593,11 +92116,11 @@ app.ataDiariaDev = {
             return true;
         });
 
-        // Se for visão operacional (Monitor/Treinador), coloca a própria linha em primeiro
+        // Se for visão operacional (Monitor/Treinador) ou simulação Dev, coloca a própria linha em primeiro
         const curMat = this._normMat(app.currentUser?.matricula);
         filteredMembers.sort((a, b) => {
-            const aSelf = curMat && a.matricula && this._normMat(a.matricula) === curMat ? 0 : 1;
-            const bSelf = curMat && b.matricula && this._normMat(b.matricula) === curMat ? 0 : 1;
+            const aSelf = (simulatedMember && a.memberKey === simulatedMember.memberKey) || (!isDevSimulating && curMat && a.matricula && this._normMat(a.matricula) === curMat) ? 0 : 1;
+            const bSelf = (simulatedMember && b.memberKey === simulatedMember.memberKey) || (!isDevSimulating && curMat && b.matricula && this._normMat(b.matricula) === curMat) ? 0 : 1;
             if (aSelf !== bSelf) return aSelf - bSelf;
             return a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' });
         });
@@ -91614,7 +92137,7 @@ app.ataDiariaDev = {
         const heroSub = subView === 'historico'
             ? 'Revisite as atividades registradas e acompanhe a evolução diária da equipe.'
             : (subView === 'gerencial'
-                ? 'Acompanhe quem preencheu, trate pedidos de apoio e emita o PDF gerencial.'
+                ? 'Acompanhe quem preencheu, trate pedidos de apoio e emita o PDF executivo.'
                 : 'Acompanhe as atividades diárias de Monitores e Treinadores e cuide do desenvolvimento do time.');
 
         const pillCls = (active) => active
@@ -91633,17 +92156,50 @@ app.ataDiariaDev = {
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             ${isDev ? `
-                                <div class="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700" title="Simular visualização de diferentes perfis">
-                                    <button type="button" onclick="app.ataDiariaDev.setFilter({previewMode:'gestao'})" class="px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${effectiveMode === 'gestao' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-2xs' : 'text-slate-500'}">Gestor/Dev</button>
-                                    <button type="button" onclick="app.ataDiariaDev.setFilter({previewMode:'monitor'})" class="px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${effectiveMode === 'monitor' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-2xs' : 'text-slate-500'}">Simular Monitor</button>
-                                    <button type="button" onclick="app.ataDiariaDev.setFilter({previewMode:'treinador'})" class="px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${effectiveMode === 'treinador' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-2xs' : 'text-slate-500'}">Simular Treinador</button>
+                                <div class="inline-flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700" title="Simular visualização de diferentes perfis">
+                                    <button type="button" id="ata-sim-btn-gestao" onclick="app.ataDiariaDev.setFilter({previewMode:'gestao'})" class="px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${effectiveMode === 'gestao' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-2xs' : 'text-slate-500 hover:text-slate-700'}">Gestor/Dev</button>
+                                    <button type="button" id="ata-sim-btn-monitor" onclick="app.ataDiariaDev.setFilter({previewMode:'monitor'})" class="px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${effectiveMode === 'monitor' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-2xs' : 'text-slate-500 hover:text-slate-700'}">Simular Monitor</button>
+                                    <button type="button" id="ata-sim-btn-treinador" onclick="app.ataDiariaDev.setFilter({previewMode:'treinador'})" class="px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${effectiveMode === 'treinador' ? 'bg-white dark:bg-slate-800 text-emerald-600 shadow-2xs' : 'text-slate-500 hover:text-slate-700'}">Simular Treinador</button>
+                                    ${isDevSimulating && simPool.length > 0 ? `
+                                        <select id="ata-sim-member-select" onchange="app.ataDiariaDev.setFilter({previewMemberKey: this.value})" class="ml-1 h-6 px-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer max-w-[180px]" title="Escolher colaborador simulado">
+                                            ${simPool.map(pm => `<option value="${e(pm.memberKey)}" ${simulatedMember && pm.memberKey === simulatedMember.memberKey ? 'selected' : ''}>${e(pm.nome)}</option>`).join('')}
+                                        </select>
+                                    ` : ''}
                                 </div>
                             ` : ''}
-                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800 text-[11px] font-bold">
-                                <i class="fa-solid fa-flask text-[10px]"></i> Homologação Dev
-                            </span>
                         </div>
                     </div>
+
+                    ${isDevSimulating ? `
+                        <div id="ata-sim-banner" class="rounded-2xl px-4 py-3 border ${effectiveMode === 'treinador' ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800' : 'bg-indigo-50/80 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800'} flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex items-center gap-2.5 text-xs">
+                                <span class="w-7 h-7 rounded-xl ${effectiveMode === 'treinador' ? 'bg-emerald-600' : 'bg-indigo-600'} text-white flex items-center justify-center shrink-0">
+                                    <i class="fa-solid fa-user-check text-[11px]"></i>
+                                </span>
+                                <div>
+                                    <div class="font-black text-slate-900 dark:text-white">
+                                        Simulação ativa: ${effectiveMode === 'treinador' ? 'Visão do Treinador (Treinamento)' : 'Visão do Monitor (Qualidade)'}
+                                        ${simulatedMember ? ` &mdash; <span class="${effectiveMode === 'treinador' ? 'text-emerald-700 dark:text-emerald-300' : 'text-indigo-700 dark:text-indigo-300'}">${e(simulatedMember.nome)}</span>` : ''}
+                                    </div>
+                                    <div class="text-[11px] text-slate-600 dark:text-slate-300">
+                                        ${simulatedMember
+                                            ? 'Apenas a linha do colaborador simulado fica editável e fixada no topo; os colegas aparecem como somente leitura.'
+                                            : `Nenhum colaborador ativo do perfil ${effectiveMode === 'treinador' ? 'Treinamento' : 'Qualidade'} encontrado na lista.`}
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                ${simulatedMember ? `
+                                    <button type="button" onclick="app.ataDiariaDev.setFilter({simOnlySelf: ${simOnlySelf ? 'false' : 'true'}})" class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer">
+                                        ${simOnlySelf ? 'Mostrar equipe completa' : 'Focar só no meu registro'}
+                                    </button>
+                                ` : ''}
+                                <button type="button" onclick="app.ataDiariaDev.setFilter({previewMode:'gestao'})" class="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-[11px] font-bold hover:opacity-90 cursor-pointer">
+                                    Sair da simulação
+                                </button>
+                            </div>
+                        </div>
+                    ` : ''}
 
                     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                         <div>
@@ -91655,8 +92211,11 @@ app.ataDiariaDev = {
                                 <i class="fa-solid fa-download text-slate-500"></i> Exportar CSV
                             </button>
                             ${isManagerView ? `
-                                <button type="button" onclick="app.ataDiariaDev.gerarPdfGerencial('${subView === 'gerencial' ? 'mes' : 'dia'}')" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition">
-                                    <i class="fa-regular fa-file-pdf text-rose-400"></i> PDF Gerencial
+                                <button type="button" onclick="app.ataDiariaDev.gerarPdfGerencial('dia')" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition">
+                                    <i class="fa-regular fa-file-pdf text-rose-400"></i> PDF Executivo (Dia)
+                                </button>
+                                <button type="button" onclick="app.ataDiariaDev.gerarPdfGerencial('mes')" class="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition">
+                                    <i class="fa-solid fa-file-lines text-indigo-500"></i> PDF Executivo (Mês)
                                 </button>
                                 <button type="button" onclick="app.ataDiariaDev.abrirModalAdicionarPessoa()" class="px-4 py-2 rounded-xl text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer transition hover:opacity-95" style="background-color: #6b60d7;">
                                     <i class="fa-solid fa-plus"></i> Adicionar pessoa
@@ -91810,7 +92369,8 @@ app.ataDiariaDev = {
                                 <tbody id="ata-diaria-tbody" class="divide-y divide-slate-100 dark:divide-slate-700/60 text-xs">
                                     ${filteredMembers.length === 0 ? `<tr><td colspan="6" class="py-10 text-center text-slate-400 italic">Nenhum colaborador encontrado neste filtro.</td></tr>` : filteredMembers.map(m => {
                                         const en = this._getEntry(dateIso, m);
-                                        const canEdit = this._canEditMember(m, effectiveMode);
+                                        const canEdit = this._canEditMember(m, effectiveMode, simulatedMember);
+                                        const isOwnRow = Boolean((simulatedMember && m.memberKey === simulatedMember.memberKey) || (!isDevSimulating && !isManagerView && curMat && m.matricula && this._normMat(m.matricula) === curMat));
                                         const disAttr = canEdit ? '' : 'disabled';
                                         const searchStr = this._norm(`${m.nome} ${m.perfilLabel} ${m.operacao} ${m.matricula}`);
                                         const mkEsc = e(m.memberKey);
@@ -91822,9 +92382,12 @@ app.ataDiariaDev = {
                                         const roleBadgeCls = m.perfil === 'Treinamento'
                                             ? 'text-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 dark:text-emerald-300'
                                             : 'text-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 dark:text-indigo-300';
+                                        const rowHighlightCls = isOwnRow
+                                            ? 'bg-indigo-50/45 dark:bg-indigo-950/25 ring-2 ring-inset ring-indigo-300/80 dark:ring-indigo-700/70'
+                                            : (!canEdit ? 'bg-slate-50/60 dark:bg-slate-900/35 opacity-75' : 'hover:bg-slate-50/70 dark:hover:bg-slate-900/40');
 
                                         return `
-                                            <tr data-member-search="${e(searchStr)}" class="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors ${!canEdit ? 'opacity-80' : ''}">
+                                            <tr data-member-search="${e(searchStr)}" data-member-key="${mkEsc}" data-editable="${canEdit ? '1' : '0'}" class="transition-colors ${rowHighlightCls}">
                                                 <td class="py-3 px-4 align-top">
                                                     <div class="flex items-center gap-2.5">
                                                         <div class="w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-black shrink-0 ${avatarCls}">
@@ -91835,6 +92398,7 @@ app.ataDiariaDev = {
                                                             <div class="flex flex-wrap items-center gap-1 mt-0.5">
                                                                 <span class="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${roleBadgeCls}">${e(m.perfilLabel)}</span>
                                                                 ${m.operacao ? `<span class="text-[10px] text-slate-400 truncate max-w-[110px]">${e(m.operacao)}</span>` : ''}
+                                                                ${isOwnRow ? `<span class="px-1.5 py-0.2 rounded bg-indigo-600 text-white text-[9px] font-black uppercase">Seu registro</span>` : (!canEdit ? `<span class="px-1.5 py-0.2 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-500 dark:text-slate-300 text-[9px] font-bold"><i class="fa-solid fa-lock text-[8px] mr-0.5"></i>Leitura</span>` : '')}
                                                             </div>
                                                         </div>
                                                     </div>
@@ -91870,12 +92434,6 @@ app.ataDiariaDev = {
                             <span id="ata-diaria-count" class="font-semibold">${filteredMembers.length} ${filteredMembers.length === 1 ? 'pessoa' : 'pessoas'}</span>
                             <span>Uma atualização de cada vez.</span>
                         </div>
-                    </div>
-
-                    <!-- Banner Motivacional (mesmo formato experimental) -->
-                    <div class="rounded-2xl px-6 py-4 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-900/60 text-center space-y-0.5">
-                        <div class="text-sm font-bold text-indigo-900 dark:text-indigo-200">&ldquo; Se até a pipoca que não tem pernas dá seus pulos!</div>
-                        <div class="text-[11px] text-indigo-600/80 dark:text-indigo-300/80 font-medium">Dá seu jeito. &bull; Mensagem do time</div>
                     </div>
                 `)}
             </div>
@@ -91919,9 +92477,8 @@ app.ataDiariaDev = {
     renderView(container, opts = {}) {
         const target = container || document.getElementById('view-container-ata_diaria_dev');
         if (!target) return;
-        const isDev = this._isDevUser();
-        if (!isDev) {
-            target.innerHTML = `<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">Em homologação interna antes da liberação geral.</p></div>`;
+        if (!this._canAccessModule()) {
+            target.innerHTML = `<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito</h3><p class="text-xs text-slate-500 mt-1">A Ata Diária está disponível para a equipe de Qualidade, Treinamento e Gestão.</p></div>`;
             return;
         }
         this.renderInto(target, opts);
