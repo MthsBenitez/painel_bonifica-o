@@ -20849,7 +20849,7 @@ storage: {
                 // Estrutura centralizada dos menus para automatização de abas
                 menusUser: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
-                    { group: 'Resultados', icon: 'fa-bullseye', items: [{id:'meu_painel', label:'Painel Financeiro'}, {id:'ranking_monitorias', label:'Minhas Monitorias'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'pesquisa_treinamento', label:'Pesquisa CSAT'}] },
+                    { group: 'Resultados', icon: 'fa-bullseye', items: [{id:'meu_painel', label:'Painel Financeiro'}, {id:'ranking_monitorias', label:'Minhas Monitorias'}, {id:'pesquisas_anatel', label:'Relatório de Pesquisas'}, {id:'pesquisa_treinamento', label:'Pesquisa CSAT'}] },
                     { group: 'Rotina & Qualidade', icon: 'fa-headset', items: [{id:'calendario', label:'Meu Calendário'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'ata_reuniao', label:'Atas de Reunião'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'laudos_atendimento', label:'Laudos de Atendimento'}, {id:'implantacao_ia', label:'Implantação IA (Gantt)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Formulários', icon: 'fa-pen-to-square', items: [{id:'registrar_acao', label:'Nova Ação Presencial'}, {id:'perfil', label:'Meu Perfil'}] },
                     { group: 'Apoio', icon: 'fa-toolbox', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'impressoes', label:'Centro de Impressão'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Dimens. de OP'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
@@ -20857,7 +20857,7 @@ storage: {
                 menusAdmin: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
                     { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'visao_gerencial_dev', label:'Painel 360° (Dev)'}, {id:'dashboard_adm', label:'Bônus & Metas'}, {id:'analitico_visao_geral', label:'Setorial (RH)'}, {id:'hierarquia', label:'Equipe & Hierarquia'}, {id:'span_operacoes', label:'Cobertura (Span)'}, {id:'implantacao_ia', label:'Harmony IA'}, {id:'meu_painel', label:'Meu Painel'}] },
-                    { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Pesquisas Kantar'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
+                    { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Relatório de Pesquisas'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
                     { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'gestao_laudos', label:'Gestão de Laudos'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Guias', icon: 'fa-book-open', items: [{id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Calc. Produtividade'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
                 ],
@@ -51865,7 +51865,7 @@ storage: {
                         let htmlLobby = `
                             <div class="mb-8 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
                                 <div class="w-full xl:w-auto">
-                                    <h2 class="text-3xl font-extrabold text-slate-800 dark:text-white tracking-tight">Projetos Kantar</h2>
+                                    <h2 class="text-3xl font-extrabold text-slate-800 dark:text-white tracking-tight">Relatório de Pesquisas</h2>
                                     <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">Gerencie múltiplos arquivos de pesquisa divididos por projetos isolados.</p>
                                 </div>
                                 ${canManageKantar ? `
@@ -51987,7 +51987,7 @@ storage: {
                         </div>
                         <div class="mb-8 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
                             <div class="w-full xl:w-auto">
-                                <h2 class="text-3xl font-extrabold text-slate-800 dark:text-white tracking-tight">Kantar: ${projeto.nome}</h2>
+                                <h2 class="text-3xl font-extrabold text-slate-800 dark:text-white tracking-tight">Relatório de Pesquisas: ${projeto.nome}</h2>
                                 <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">Visão consolidada de qualidade e cancelamentos deste projeto.</p>
                             </div>
                     `;
@@ -67687,7 +67687,7 @@ Object.assign(app.ui, {
                         if ([61, 63, 65, 66, 67, 80, 81, 82].includes(c)) return { label: 'Chuva', icon: 'fa-cloud-showers-heavy', color: 'text-blue-400' };
                         if ([71, 73, 75, 77, 85, 86].includes(c)) return { label: 'Neve / Geada', icon: 'fa-snowflake', color: 'text-cyan-200' };
                         if ([95, 96, 99].includes(c)) return { label: 'Tempestade', icon: 'fa-cloud-bolt', color: 'text-amber-400' };
-                        return { label: 'Tempo em Curitiba', icon: 'fa-cloud-sun', color: 'text-sky-300' };
+                        return { label: 'Tempo no Portão, Curitiba', icon: 'fa-cloud-sun', color: 'text-sky-300' };
                     },
 
                     _startHomeBrasiliaClock() {
@@ -67732,7 +67732,7 @@ Object.assign(app.ui, {
                     },
 
                     async _loadHomeCuritibaWeather(force = false) {
-                        const cacheKey = 'soft_curitiba_weather_v2';
+                        const cacheKey = 'soft_curitiba_portao_weather_v1';
                         const isRainCode = (code) => [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(Number(code));
                         const buildRainAlert = (w) => {
                             const slots = Array.isArray(w.rainSlots) ? w.rainSlots : [];
@@ -67878,9 +67878,9 @@ Object.assign(app.ui, {
 
                         let payload = null;
 
-                        // Provedor 1: Open-Meteo Completo
+                        // Provedor 1: Open-Meteo Completo (Bairro Portão, Curitiba - PR)
                         try {
-                            const url = 'https://api.open-meteo.com/v1/forecast?latitude=-25.4284&longitude=-49.2733&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=precipitation_probability,precipitation,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=America%2FSao_Paulo&forecast_days=1';
+                            const url = 'https://api.open-meteo.com/v1/forecast?latitude=-25.4636&longitude=-49.2942&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=precipitation_probability,precipitation,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=America%2FSao_Paulo&forecast_days=1';
                             const json = await fetchJsonWithTimeout(url, 6500);
                             const cur = json && json.current ? json.current : null;
                             if (cur && Number.isFinite(Number(cur.temperature_2m))) {
@@ -67915,10 +67915,10 @@ Object.assign(app.ui, {
                             }
                         } catch (e1) {}
 
-                        // Provedor 2 (Fallback automático): wttr.in Curitiba
+                        // Provedor 2 (Fallback automático): wttr.in Bairro Portão, Curitiba
                         if (!payload) {
                             try {
-                                const wJson = await fetchJsonWithTimeout('https://wttr.in/Curitiba?format=j1', 6500);
+                                const wJson = await fetchJsonWithTimeout('https://wttr.in/-25.4636,-49.2942?format=j1', 6500);
                                 const cc = Array.isArray(wJson?.current_condition) ? wJson.current_condition[0] : null;
                                 const day0 = Array.isArray(wJson?.weather) ? wJson.weather[0] : null;
                                 if (cc && Number.isFinite(Number(cc.temp_C))) {
@@ -67948,10 +67948,10 @@ Object.assign(app.ui, {
                             } catch (e2) {}
                         }
 
-                        // Provedor 3 (Fallback leve): Open-Meteo current_weather
+                        // Provedor 3 (Fallback leve): Open-Meteo current_weather (Bairro Portão, Curitiba)
                         if (!payload) {
                             try {
-                                const cwJson = await fetchJsonWithTimeout('https://api.open-meteo.com/v1/forecast?latitude=-25.4284&longitude=-49.2733&current_weather=true&timezone=America%2FSao_Paulo', 5500);
+                                const cwJson = await fetchJsonWithTimeout('https://api.open-meteo.com/v1/forecast?latitude=-25.4636&longitude=-49.2942&current_weather=true&timezone=America%2FSao_Paulo', 5500);
                                 const cw = cwJson && cwJson.current_weather ? cwJson.current_weather : null;
                                 if (cw && Number.isFinite(Number(cw.temperature))) {
                                     payload = {
@@ -67977,7 +67977,7 @@ Object.assign(app.ui, {
                             const descEl = document.getElementById('home-cwb-desc');
                             const metaEl = document.getElementById('home-cwb-meta');
                             if (descEl && descEl.textContent === 'Carregando...') descEl.textContent = 'Indisponível no momento';
-                            if (metaEl && !metaEl.textContent) metaEl.textContent = 'Curitiba - PR (clique para tentar novamente)';
+                            if (metaEl && !metaEl.textContent) metaEl.textContent = 'Portão, Curitiba - PR (clique para tentar novamente)';
                         }
                     },
 
@@ -68295,12 +68295,12 @@ Object.assign(app.ui, {
                                             </div>
                                         </div>
 
-                                        <!-- Tempo em Curitiba -->
+                                        <!-- Tempo no Portão, Curitiba -->
                                         <div class="rounded-3xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/80 dark:border-slate-800 shadow-sm p-5 sm:p-6 flex items-center justify-between gap-4">
                                             <div class="min-w-0 flex-1">
                                                 <div class="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-sky-600 dark:text-sky-400 mb-1">
                                                     <i class="fa-solid fa-location-dot"></i>
-                                                    <span>Tempo em Curitiba</span>
+                                                    <span>Tempo • Portão, Curitiba</span>
                                                     <span class="px-1.5 py-0.2 rounded bg-sky-50 dark:bg-sky-950/70 text-[9px] font-black border border-sky-200/70 dark:border-sky-800/60">PR</span>
                                                     <button type="button" onclick="app.ui._loadHomeCuritibaWeather(true)" title="Atualizar clima agora" class="ml-1 text-slate-400 hover:text-sky-500 transition-colors cursor-pointer"><i class="fa-solid fa-rotate text-[10px]"></i></button>
                                                 </div>
@@ -82838,9 +82838,9 @@ app.mintZenTeste = {
     _getGroupMeta(groupName) {
         const map = {
             'Início': { icon: 'home', desc: 'Página inicial, resumo diário e foco GTD' },
-            'Resultados': { icon: 'target', desc: 'Painel financeiro, monitorias, Kantar e CSAT' },
+            'Resultados': { icon: 'target', desc: 'Painel financeiro, monitorias, relatório de pesquisas e CSAT' },
             'Dashboards': { icon: 'pie-chart', desc: 'Painéis executivos, equipe, span e laudos' },
-            'Controle & Importação': { icon: 'clipboard-check', desc: 'Notas, monitorias, diário, Kantar e resultados' },
+            'Controle & Importação': { icon: 'clipboard-check', desc: 'Notas, monitorias, diário, relatório de pesquisas e resultados' },
             'Rotina & Qualidade': { icon: 'headset', desc: 'Calendário, atas, diário, laudos e jogos' },
             'Rotina & Formulários': { icon: 'headset', desc: 'Calendário, atas, diário, laudos e ações' },
             'Formulários': { icon: 'pen-line', desc: 'Registro de ações presenciais e perfil' },
@@ -88000,7 +88000,7 @@ app.visaoGerencialExec = {
         gestorFilter: 'TODOS',
         treinPeriodo: 'mes',
         treinInstrutor: 'TODOS',
-        treinSortBy: 'prev',
+        treinSortBy: 'melhor',
         treinSortDir: 'desc',
         treinDrawerOp: '',
         bonSearch: '',
@@ -88076,6 +88076,19 @@ app.visaoGerencialExec = {
         if (Array.isArray(v)) return v;
         if (v && typeof v === 'object') return Object.values(v);
         return [];
+    },
+
+    _compareTreinPerformance(a, b, dir = 'melhor') {
+        const tier = { saudavel: 0, atencao: 1, amostra_baixa: 2, critico: 3, desatualizado: 4, sem_dados: 5 };
+        const ta = tier[a.status] ?? 5;
+        const tb = tier[b.status] ?? 5;
+        let cmp = ta - tb;
+        if (cmp === 0) cmp = (b.presPct ?? -1) - (a.presPct ?? -1);
+        if (cmp === 0) cmp = ((a.absPct ?? 0) + (a.toPct ?? 0)) - ((b.absPct ?? 0) + (b.toPct ?? 0));
+        if (cmp === 0) cmp = (a.perdasVol || 0) - (b.perdasVol || 0);
+        if (cmp === 0) cmp = (b.P || 0) - (a.P || 0);
+        if (cmp !== 0) return dir === 'pior' ? -cmp : cmp;
+        return String(a.nome || a.operacao || '').localeCompare(String(b.nome || b.operacao || ''), 'pt-BR');
     },
 
     setFilter(patch = {}) {
@@ -88293,24 +88306,49 @@ app.visaoGerencialExec = {
         const qualidade = {};
         Object.keys(qualidadeRaw).forEach(sQual => {
             const destinoRH = dePara[sQual] || sQual;
-            if (!qualidade[destinoRH]) qualidade[destinoRH] = { count: 0, somaNotas: 0, monitor: { count: 0 }, supervisor: { count: 0 } };
+            if (!qualidade[destinoRH]) {
+                qualidade[destinoRH] = {
+                    count: 0,
+                    somaNotas: 0,
+                    monitor: { count: 0, somaNotas: 0 },
+                    supervisor: { count: 0, somaNotas: 0 }
+                };
+            }
             const item = qualidadeRaw[sQual] || {};
             const itemTot = item.count || 0;
+            const itemSoma = item.somaNotas || 0;
+            const monCount = item.monitor ? (item.monitor.count || 0) : (item.supervisor ? 0 : itemTot);
+            const monSoma = item.monitor ? (item.monitor.somaNotas || 0) : (item.supervisor ? 0 : itemSoma);
+            const supCount = item.supervisor ? (item.supervisor.count || 0) : 0;
+            const supSoma = item.supervisor ? (item.supervisor.somaNotas || 0) : 0;
+
             qualidade[destinoRH].count += itemTot;
-            qualidade[destinoRH].somaNotas += (item.somaNotas || 0);
-            qualidade[destinoRH].monitor.count += item.monitor ? (item.monitor.count || 0) : (item.supervisor ? 0 : itemTot);
-            qualidade[destinoRH].supervisor.count += item.supervisor ? (item.supervisor.count || 0) : 0;
+            qualidade[destinoRH].somaNotas += itemSoma;
+            qualidade[destinoRH].monitor.count += monCount;
+            qualidade[destinoRH].monitor.somaNotas += monSoma;
+            qualidade[destinoRH].supervisor.count += supCount;
+            qualidade[destinoRH].supervisor.somaNotas += supSoma;
         });
+
+        let cargoFilter = app.ui?.visaoGeralCargoFilter || '';
+        if (!cargoFilter) {
+            try { cargoFilter = localStorage.getItem('soft_vg_cargo_filter') || 'monitor'; } catch (e) { cargoFilter = 'monitor'; }
+        }
+        cargoFilter = ['monitor', 'supervisor', 'junto'].includes(cargoFilter) ? cargoFilter : 'monitor';
+        const cargoFilterLabel = cargoFilter === 'supervisor' ? 'Supervisor' : (cargoFilter === 'junto' ? 'Consolidado' : 'Monitor');
 
         const todosSetores = new Set([...Object.keys(headcounts), ...Object.keys(qualidade)]);
         const linhas = [];
+        let totalSomaAll = 0, totalCountAll = 0;
+        let totalSomaMon = 0, totalSomaSup = 0;
+
         todosSetores.forEach(setor => {
             const safeS = app.storage?.sanitizeFirebaseKey ? app.storage.sanitizeFirebaseKey(setor) : setor;
             const upperS = this._norm(setor);
             if (ignorados.includes(setor) || ignorados.includes(safeS) || ignorados.includes(upperS)) return;
             if (!this._matchOp(setor)) return;
 
-            const dq = qualidade[setor] || { count: 0, somaNotas: 0, monitor: { count: 0 }, supervisor: { count: 0 } };
+            const dq = qualidade[setor] || { count: 0, somaNotas: 0, monitor: { count: 0, somaNotas: 0 }, supervisor: { count: 0, somaNotas: 0 } };
             let hc = parseInt(headcounts[setor], 10) || parseInt(headcounts[safeS], 10) || 0;
             if (!hc && typeof app.getHeadcountOperacao === 'function') hc = app.getHeadcountOperacao(setor) || 0;
             const effHC = hc > 0 ? hc : (dq.count > 0 ? 1 : 0);
@@ -88324,10 +88362,16 @@ app.visaoGerencialExec = {
             const pctMon = metaMon > 0 ? (realMon / metaMon) * 100 : 100;
             const pctSup = metaSup > 0 ? (realSup / metaSup) * 100 : 100;
             const mediaNota = dq.count > 0 ? (dq.somaNotas / dq.count) : null;
+
+            totalCountAll += dq.count || 0;
+            totalSomaAll += dq.somaNotas || 0;
+            totalSomaMon += dq.monitor.somaNotas || 0;
+            totalSomaSup += dq.supervisor.somaNotas || 0;
+
             linhas.push({ setor, hc, realMon, metaMon, pctMon, realSup, metaSup, pctSup, mediaNota });
         });
 
-        linhas.sort((a, b) => a.pctMon - b.pctMon);
+        linhas.sort((a, b) => a.pctMon - a.pctMon);
         const totalHcRH = linhas.reduce((acc, r) => acc + (r.hc || 0), 0);
         const totalRealMon = linhas.reduce((acc, r) => acc + r.realMon, 0);
         const totalMetaMon = linhas.reduce((acc, r) => acc + r.metaMon, 0);
@@ -88335,9 +88379,21 @@ app.visaoGerencialExec = {
         const totalMetaSup = linhas.reduce((acc, r) => acc + r.metaSup, 0);
         const pctMonGeral = totalMetaMon > 0 ? Math.round((totalRealMon / totalMetaMon) * 100) : 0;
 
+        let totalAvalNotaSetorial = totalRealMon;
+        let totalSomaNotaSetorial = totalSomaMon;
+        if (cargoFilter === 'supervisor') {
+            totalAvalNotaSetorial = totalRealSup;
+            totalSomaNotaSetorial = totalSomaSup;
+        } else if (cargoFilter === 'junto' || totalRealMon === 0) {
+            totalAvalNotaSetorial = totalCountAll;
+            totalSomaNotaSetorial = totalSomaAll;
+        }
+        const mediaNotaSetorial = totalAvalNotaSetorial > 0 ? (totalSomaNotaSetorial / totalAvalNotaSetorial) : null;
+        const mediaNotaGeralAll = totalCountAll > 0 ? (totalSomaAll / totalCountAll) : null;
+
         // Comparativo vs competencia anterior no Setorial (se houver CSV carregado no mes anterior)
         const prevYm = this._getPrevMonthYm(app.currentMonth);
-        let prevRealMon = 0;
+        let prevRealMon = 0, prevCountNota = 0, prevSomaNota = 0;
         const prevStore = prevYm && app.allVisaoGeralData?.[prevYm] ? app.allVisaoGeralData[prevYm] : null;
         if (prevStore) {
             const normPrev = (app.storage && typeof app.storage.normalizeVisaoGeralKeys === 'function')
@@ -88348,11 +88404,27 @@ app.visaoGerencialExec = {
                 const upperD = this._norm(dest);
                 if (ignorados.includes(dest) || ignorados.includes(upperD) || !this._matchOp(dest)) return;
                 const item = normPrev[sQual] || {};
-                prevRealMon += item.monitor ? (item.monitor.count || 0) : (item.supervisor ? 0 : (item.count || 0));
+                const monC = item.monitor ? (item.monitor.count || 0) : (item.supervisor ? 0 : (item.count || 0));
+                const monS = item.monitor ? (item.monitor.somaNotas || 0) : (item.supervisor ? 0 : (item.somaNotas || 0));
+                const supC = item.supervisor ? (item.supervisor.count || 0) : 0;
+                const supS = item.supervisor ? (item.supervisor.somaNotas || 0) : 0;
+                prevRealMon += monC;
+                if (cargoFilter === 'supervisor') {
+                    prevCountNota += supC;
+                    prevSomaNota += supS;
+                } else if (cargoFilter === 'junto') {
+                    prevCountNota += (item.count || 0);
+                    prevSomaNota += (item.somaNotas || 0);
+                } else {
+                    prevCountNota += monC;
+                    prevSomaNota += monS;
+                }
             });
         }
         const prevPctMonGeral = (prevRealMon > 0 && totalMetaMon > 0) ? Math.round((prevRealMon / totalMetaMon) * 100) : null;
         const deltaSetorialPp = prevPctMonGeral !== null ? (pctMonGeral - prevPctMonGeral) : null;
+        const prevMediaSetorial = prevCountNota > 0 ? (prevSomaNota / prevCountNota) : null;
+        const deltaMediaSetorial = (mediaNotaSetorial !== null && prevMediaSetorial !== null) ? (mediaNotaSetorial - prevMediaSetorial) : null;
 
         return {
             hasDadosSetoriais: (totalRealMon + totalRealSup) > 0,
@@ -88367,7 +88439,13 @@ app.visaoGerencialExec = {
             deltaSetorialPp,
             totalRealSup,
             totalMetaSup,
-            pctSupGeral: totalMetaSup > 0 ? Math.round((totalRealSup / totalMetaSup) * 100) : 0
+            pctSupGeral: totalMetaSup > 0 ? Math.round((totalRealSup / totalMetaSup) * 100) : 0,
+            mediaNotaSetorial,
+            mediaNotaGeralAll,
+            totalAvalNotaSetorial,
+            totalCountAll,
+            deltaMediaSetorial,
+            cargoFilterLabel
         };
     },
 
@@ -88930,12 +89008,17 @@ app.visaoGerencialExec = {
     _renderBlocoTopoKpisERiscos(snap) {
         const e = (v) => this._esc(v);
         const q = snap.qual;
+        const v = snap.vg || {};
         const r = snap.res;
         const t = snap.trein;
         const s = snap.spanIA;
         const isMesAberto = !q.projCtx?.isPastMonth;
 
-        const toneRes = !r.hasConsolidado ? 'neutral' : (r.falhasCriticas > 0 ? 'rose' : (r.conformidadePct >= 80 ? 'emerald' : 'amber'));
+        const hasNotaSetorial = v.mediaNotaSetorial !== null && v.mediaNotaSetorial !== undefined && v.totalAvalNotaSetorial > 0;
+        const mediaQualTech = hasNotaSetorial ? v.mediaNotaSetorial : (r.hasConsolidado ? r.mediaGeral : null);
+        const toneRes = mediaQualTech === null
+            ? 'neutral'
+            : (r.falhasCriticas > 0 ? 'rose' : (mediaQualTech >= 90 || (!hasNotaSetorial && r.conformidadePct >= 80) ? 'emerald' : (mediaQualTech >= 80 ? 'amber' : 'rose')));
         const toneMon = q.pctMonProj >= 100 ? 'emerald' : (q.pctMonProj >= 85 ? 'amber' : 'rose');
         const toneBonus = q.mediaBonusPct === null
             ? 'neutral'
@@ -88967,20 +89050,22 @@ app.visaoGerencialExec = {
             ? `${basisShort} (${q.deltaProjVsPrevMes >= 0 ? '+' : ''}${q.deltaProjVsPrevMes} pp vs. ${q.prevMonthShort})`
             : basisShort;
 
-        const resSub = r.hasConsolidado
-            ? `Conformidade: ${this._fmtPct(r.conformidadePct)} em ${r.totalAval.toLocaleString('pt-BR')} aval.${r.deltaConformidadePp !== null ? ` (${r.deltaConformidadePp >= 0 ? '+' : ''}${this._fmtNum(r.deltaConformidadePp)} pp vs. ant.)` : ''}`
-            : 'Nenhuma apresentação consolidada carregada';
+        const resSub = hasNotaSetorial
+            ? `Média geral do Setorial (${v.cargoFilterLabel}: ${v.totalAvalNotaSetorial.toLocaleString('pt-BR')} aval.${v.deltaMediaSetorial !== null ? ` • ${v.deltaMediaSetorial >= 0 ? '+' : ''}${this._fmtNum(v.deltaMediaSetorial, 2)} vs. ${v.prevMonthShort}` : ''})${r.hasConsolidado ? ` • Conform.: ${this._fmtPct(r.conformidadePct)}` : ''}`
+            : (r.hasConsolidado
+                ? `Conformidade: ${this._fmtPct(r.conformidadePct)} em ${r.totalAval.toLocaleString('pt-BR')} aval.${r.deltaConformidadePp !== null ? ` (${r.deltaConformidadePp >= 0 ? '+' : ''}${this._fmtNum(r.deltaConformidadePp)} pp vs. ant.)` : ''}`
+                : 'Nenhuma base Setorial ou apresentação carregada');
 
         const cards = [
             this._kpiCard(
                 'Qualidade Técnica (Auditoria)',
-                r.hasConsolidado ? `${this._fmtNum(r.mediaGeral, 2)}` : 'Sem base',
+                mediaQualTech !== null ? `${this._fmtNum(mediaQualTech, 2)}` : 'Sem base',
                 resSub,
                 'fa-chart-line',
                 toneRes,
                 'Ofensores / Laudos',
                 r.hasConsolidado ? `${r.falhasCriticas} crít. • ${r.laudosTotal} ${this._pl(r.laudosTotal, 'laudo', 'laudos')}` : `${r.laudosTotal} ${this._pl(r.laudosTotal, 'laudo', 'laudos')}`,
-                'analise_csv_dinamico'
+                hasNotaSetorial ? 'analitico_visao_geral' : 'analise_csv_dinamico'
             ),
             this._kpiCard(
                 'Projeção • Equipe Monitores',
@@ -89081,29 +89166,36 @@ app.visaoGerencialExec = {
 
         return `
             <div class="grid grid-cols-1 ${gridColsCls} gap-5">
-                <!-- Quadrante 1: Qualidade Técnica (Resultados, Laudos & Kantar) -->
+                <!-- Quadrante 1: Qualidade Técnica (Resultados, Laudos & Pesquisas) -->
                 <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-5 border border-slate-200/90 dark:border-slate-700/80 shadow-xs flex flex-col justify-between space-y-4">
                     <div class="space-y-4">
                         <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
                             <div>
                                 <span class="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Qualidade Técnica</span>
-                                <h3 class="text-base font-black text-slate-900 dark:text-white">Resultados, Laudos &amp; Kantar</h3>
+                                <h3 class="text-base font-black text-slate-900 dark:text-white">Resultados, Laudos &amp; Pesquisas</h3>
                             </div>
                             <div class="flex gap-2 text-[11px] font-bold">
                                 <button type="button" onclick="app.ui.renderTab('analise_csv_dinamico', true)" class="text-indigo-600 hover:underline cursor-pointer">Resultados &rarr;</button>
                                 <button type="button" onclick="app.ui.renderTab('gestao_laudos', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Laudos &rarr;</button>
-                                <button type="button" onclick="app.ui.renderTab('pesquisas_anatel', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Kantar &rarr;</button>
+                                <button type="button" onclick="app.ui.renderTab('pesquisas_anatel', true)" class="text-slate-500 hover:text-indigo-600 cursor-pointer">Pesquisas &rarr;</button>
                             </div>
                         </div>
 
                         ${r.hasConsolidado ? `
                             <div class="grid grid-cols-4 gap-2 text-center tabular-nums">
-                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black text-slate-900 dark:text-white">${this._fmtNum(r.mediaGeral, 2)}</div><div class="text-[10px] font-bold text-slate-400">Média</div></div>
+                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black text-slate-900 dark:text-white">${vg.mediaNotaSetorial !== null ? this._fmtNum(vg.mediaNotaSetorial, 2) : this._fmtNum(r.mediaGeral, 2)}</div><div class="text-[10px] font-bold text-slate-400">${vg.mediaNotaSetorial !== null ? 'Média Setorial' : 'Média'}</div></div>
                                 <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black ${r.conformidadePct >= 80 ? 'text-emerald-600' : 'text-amber-600'}">${this._fmtPct(r.conformidadePct)}</div><div class="text-[10px] font-bold text-slate-400">Conform.</div></div>
                                 <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black text-amber-600">${r.falhasNormais}</div><div class="text-[10px] font-bold text-slate-400">Desvios</div></div>
                                 <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black ${r.falhasCriticas > 0 ? 'text-rose-600' : 'text-emerald-600'}">${r.falhasCriticas}</div><div class="text-[10px] font-bold text-slate-400">Críticas</div></div>
                             </div>
-                        ` : `<div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 text-xs text-slate-500">Nenhuma base de Apresentação de Resultados ativa (${r.savedCount} ${this._pl(r.savedCount, 'salva', 'salvas')} na nuvem).</div>`}
+                        ` : (vg.mediaNotaSetorial !== null && vg.totalAvalNotaSetorial > 0 ? `
+                            <div class="grid grid-cols-4 gap-2 text-center tabular-nums">
+                                <div class="p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30"><div class="text-lg font-black text-indigo-700 dark:text-indigo-300">${this._fmtNum(vg.mediaNotaSetorial, 2)}</div><div class="text-[10px] font-bold text-slate-500">Média Setorial</div></div>
+                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black text-slate-900 dark:text-white">${vg.totalAvalNotaSetorial.toLocaleString('pt-BR')}</div><div class="text-[10px] font-bold text-slate-400">Aval. (${e(vg.cargoFilterLabel)})</div></div>
+                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black ${vg.pctMonGeral >= 100 ? 'text-emerald-600' : 'text-amber-600'}">${vg.pctMonGeral}%</div><div class="text-[10px] font-bold text-slate-400">Meta Mon.</div></div>
+                                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60"><div class="text-lg font-black text-slate-700 dark:text-slate-200">${vg.pctSupGeral}%</div><div class="text-[10px] font-bold text-slate-400">Meta Sup.</div></div>
+                            </div>
+                        ` : `<div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 text-xs text-slate-500">Nenhuma base Setorial ou de Apresentação de Resultados carregada (${r.savedCount} ${this._pl(r.savedCount, 'salva', 'salvas')} na nuvem).</div>`)}
 
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
                             <!-- Laudos -->
@@ -89117,9 +89209,9 @@ app.visaoGerencialExec = {
                                 ${r.topMotivos[0] ? `<div class="text-[11px] text-slate-500 truncate">Principal motivo: <strong>${e(r.topMotivos[0][0])}</strong> (${r.topMotivos[0][1]})</div>` : ''}
                             </div>
 
-                            <!-- Kantar -->
+                            <!-- Relatório de Pesquisas -->
                             <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 space-y-1.5">
-                                <div class="text-[10px] font-black uppercase text-slate-400">Auditoria Kantar (${r.kantarProjetos.length} proj.)</div>
+                                <div class="text-[10px] font-black uppercase text-slate-400">Relatório de Pesquisas (${r.kantarProjetos.length} proj.)</div>
                                 ${r.kantarProjetos.length === 0 ? `<div class="text-xs text-slate-400 italic">Nenhum projeto ativo.</div>`
                                     : r.kantarProjetos.slice(0, 3).map(p => `
                                         <div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
@@ -89743,7 +89835,9 @@ app.visaoGerencialExec = {
                     key: k,
                     operacao: String(opNome || 'Geral').trim().toUpperCase(),
                     turmas: [], diarios: [], instrutores: new Set(),
-                    P: 0, PR: 0, A: 0, D: 0, ativasCount: 0, qdPendentes: 0
+                    P: 0, PR: 0, A: 0, D: 0,
+                    alunosUnicos: 0, toUnicos: 0,
+                    ativasCount: 0, qdPendentes: 0
                 };
             }
             return opMap[k];
@@ -89765,7 +89859,9 @@ app.visaoGerencialExec = {
                     atrasadasDiario: 0,
                     defasadas5Du: 0,
                     maxDuSemDiario: 0,
-                    P: 0, PR: 0, A: 0, D: 0, diariosCount: 0
+                    P: 0, PR: 0, A: 0, D: 0,
+                    alunosUnicos: 0, toUnicos: 0,
+                    diariosCount: 0
                 };
             }
             return instMap[k];
@@ -89778,10 +89874,24 @@ app.visaoGerencialExec = {
             if (t.id) turmaIdToInst[t.id] = tNomeInst;
             turmaKeyToInst[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] = tNomeInst;
 
+            const colabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
+            const tDiarios = diariosByTurmaKey[t.id] || diariosByTurmaKey[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] || [];
+            const maxP = tDiarios.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
+            const sumD = tDiarios.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
+            const tPrev = colabs.length > 0 ? colabs.length : ((parseInt(t.quantidadeAlunos, 10) || 0) || maxP);
+            const tTo = colabs.length > 0
+                ? colabs.filter(c => c && (c.statusGeral === 'T.O' || c.statusGeral === 'Declínio')).length
+                : Math.min(tPrev, sumD);
+
             const o = ensureOp(t.operacao);
             o.turmas.push(t);
+            o.alunosUnicos += tPrev;
+            o.toUnicos += tTo;
+
             const inst = ensureInst(tNomeInst);
             inst.turmas.push(t);
+            inst.alunosUnicos += tPrev;
+            inst.toUnicos += tTo;
             if (t.operacao) inst.operacoes.add(String(t.operacao).trim().toUpperCase());
 
             if (!isConcluida(t)) {
@@ -89799,6 +89909,22 @@ app.visaoGerencialExec = {
                 if (duTurma > inst.maxDuSemDiario) inst.maxDuSemDiario = duTurma;
             }
             if (t.treinadorNome) o.instrutores.add(String(t.treinadorNome).trim());
+        });
+
+        // Diarios orfaos (sem objeto em turmas) contribuem uma vez por turma unica para alunosUnicos/toUnicos
+        Object.entries(diariosByTurmaKey).forEach(([tk, list]) => {
+            if (formMatchedTurmas.has(tk) || !Array.isArray(list) || list.length === 0) return;
+            const sample = list[0];
+            const maxP = list.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
+            const sumD = list.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
+            const tTo = Math.min(maxP, sumD);
+            const o = ensureOp(sample.operacao);
+            o.alunosUnicos += maxP;
+            o.toUnicos += tTo;
+            const tInstName = String(sample.treinadorNome || '').trim() || 'Sem instrutor';
+            const inst = ensureInst(tInstName);
+            inst.alunosUnicos += maxP;
+            inst.toUnicos += tTo;
         });
 
         diariosCur.forEach(d => {
@@ -89821,8 +89947,10 @@ app.visaoGerencialExec = {
             .map(o => {
                 const presPct = o.P > 0 ? (o.PR / o.P) * 100 : null;
                 const absPct = o.P > 0 ? (o.A / o.P) * 100 : null;
-                const toPct = o.P > 0 ? (o.D / o.P) * 100 : null;
-                const perdasVol = o.A + o.D;
+                const prevUnicos = o.alunosUnicos;
+                const deslUnicos = o.toUnicos;
+                const toPct = prevUnicos > 0 ? (deslUnicos / prevUnicos) * 100 : (o.P > 0 ? (o.D / o.P) * 100 : null);
+                const perdasVol = o.A + deslUnicos;
 
                 let duSemDiario = 0;
                 let lastDt = activeLastDiarioByOp[o.key] || '';
@@ -89846,7 +89974,9 @@ app.visaoGerencialExec = {
 
                 return {
                     operacao: o.operacao,
-                    P: o.P, PR: o.PR, A: o.A, D: o.D,
+                    alunosUnicos: prevUnicos,
+                    diariosCount: o.diarios.length,
+                    P: o.P, PR: o.PR, A: o.A, D: deslUnicos,
                     perdasVol, presPct, absPct, toPct, status,
                     ativasCount: o.ativasCount,
                     qdPendentes: o.qdPendentes,
@@ -89866,15 +89996,18 @@ app.visaoGerencialExec = {
             .map(r => {
                 const presPct = r.P > 0 ? (r.PR / r.P) * 100 : null;
                 const absPct = r.P > 0 ? (r.A / r.P) * 100 : null;
-                const toPct = r.P > 0 ? (r.D / r.P) * 100 : null;
-                const perdasVol = r.A + r.D;
+                const prevUnicos = r.alunosUnicos;
+                const deslUnicos = r.toUnicos;
+                const toPct = prevUnicos > 0 ? (deslUnicos / prevUnicos) * 100 : (r.P > 0 ? (r.D / r.P) * 100 : null);
+                const perdasVol = r.A + deslUnicos;
                 const allActiveStale = r.ativasCount > 0 && r.defasadas5Du >= r.ativasCount;
                 return {
                     nome: r.nome,
                     turmasTotal: r.turmas.length,
                     ativasCount: r.ativasCount,
                     operacoes: Array.from(r.operacoes).sort(),
-                    P: r.P, PR: r.PR, A: r.A, D: r.D,
+                    alunosUnicos: prevUnicos,
+                    P: r.P, PR: r.PR, A: r.A, D: deslUnicos,
                     perdasVol,
                     presPct, absPct, toPct,
                     qdOk: r.qdOk, qdTotal: r.qdTotal,
@@ -89883,7 +90016,7 @@ app.visaoGerencialExec = {
                     status: classifyStatus(r.P, presPct, absPct, toPct, r.ativasCount, allActiveStale ? r.maxDuSemDiario : 0, r.P === 0 && r.ativasCount > 0)
                 };
             })
-            .sort((a, b) => b.perdasVol - a.perdasVol || b.ativasCount - a.ativasCount || a.nome.localeCompare(b.nome, 'pt-BR'));
+            .sort((a, b) => this._compareTreinPerformance(a, b, 'melhor'));
 
         // Top 5 Criticas por IMPACTO REAL DE VOLUME (ABS + T.O), ignorando micro-amostras (< minSample) quando ha base suficiente
         const elegiveisImpacto = opRows.filter(r => r.perdasVol > 0 && r.P >= minSample);
@@ -89891,15 +90024,16 @@ app.visaoGerencialExec = {
             .sort((a, b) => b.perdasVol - a.perdasVol || b.P - a.P || (a.presPct || 100) - (b.presPct || 100))
             .slice(0, 5);
 
-        const sortBy = this._ui.treinSortBy || 'perdas';
+        const sortBy = this._ui.treinSortBy || 'melhor';
         const sortDir = this._ui.treinSortDir === 'asc' ? 1 : -1;
         const sortedRows = [...opRows].sort((a, b) => {
+            if (sortBy === 'melhor') return this._compareTreinPerformance(a, b, sortDir === 1 ? 'pior' : 'melhor');
             if (sortBy === 'operacao') return sortDir * a.operacao.localeCompare(b.operacao, 'pt-BR');
             if (sortBy === 'presenca') return sortDir * ((a.presPct ?? -1) - (b.presPct ?? -1));
             if (sortBy === 'abs') return sortDir * (a.A - b.A);
             if (sortBy === 'to') return sortDir * (a.D - b.D);
-            if (sortBy === 'perdas') return sortDir * (a.perdasVol - b.perdasVol || a.P - b.P);
-            return sortDir * (a.P - b.P || b.ativasCount - a.ativasCount);
+            if (sortBy === 'perdas') return sortDir * (a.perdasVol - b.perdasVol || a.alunosUnicos - b.alunosUnicos);
+            return sortDir * (a.alunosUnicos - b.alunosUnicos || b.ativasCount - a.ativasCount);
         });
 
         return {
@@ -89908,6 +90042,7 @@ app.visaoGerencialExec = {
             monthShort: this._formatMonthShortBr(mesAtivo),
             instrFiltro,
             instrutoresList,
+            diariosCurCount: diariosCur.length,
             curStats,
             deltaPresPp,
             deltaAbsPp,
@@ -89994,10 +90129,10 @@ app.visaoGerencialExec = {
                     </div>
                     <div class="p-5 overflow-y-auto space-y-5 flex-1 text-xs tabular-nums">
                         <div class="grid grid-cols-4 gap-2 text-center">
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-slate-900 dark:text-white">${opRow.P}</div><div class="text-[10px] text-slate-500">Previstos</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.alunosUnicos} aluno(s) previsto(s) em turma • ${opRow.diariosCount} diário(s) lançado(s)"><div class="text-base font-bold text-slate-900 dark:text-white">${opRow.alunosUnicos}</div><div class="text-[10px] text-slate-500">Previstos (${opRow.diariosCount}d)</div></div>
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold ${(opRow.presPct ?? 0) >= 85 ? 'text-emerald-600' : 'text-amber-600'}">${opRow.presPct !== null ? this._fmtPct(opRow.presPct) : '--'}</div><div class="text-[10px] text-slate-500">Presença</div></div>
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-amber-600">${opRow.A}</div><div class="text-[10px] text-slate-500">ABS</div></div>
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-rose-600">${opRow.D}</div><div class="text-[10px] text-slate-500">T.O</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-amber-600">${opRow.A}</div><div class="text-[10px] text-slate-500">ABS (faltas)</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-rose-600">${opRow.D}</div><div class="text-[10px] text-slate-500">T.O (ún.)</div></div>
                         </div>
 
                         <div>
@@ -90175,7 +90310,7 @@ app.visaoGerencialExec = {
                         ${td.instrFiltro !== 'TODOS' ? `<button type="button" onclick="app.visaoGerencialExec.setFilter({treinInstrutor:'TODOS'})" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-bold cursor-pointer">Limpar treinador &times;</button>` : ''}
                     </div>
                     <div class="flex items-center gap-2">
-                        ${td.alertasGovernanca.length > 0 ? `<span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 border border-amber-200/80 text-[11px] font-bold" title="Operações ativas há ≥3 dias úteis sem diário podem subnotificar T.O real">${td.alertasGovernanca.length} ${this._pl(td.alertasGovernanca.length, 'operação com diário defasado', 'operações com diário defasado')} (&ge;3 DU)</span>` : ''}
+                        ${td.alertasGovernanca.length > 0 ? `<span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 border border-amber-200/80 text-[11px] font-bold" title="Operações com turma ativa há ≥3 dias úteis sem lançamento de diário podem subnotificar T.O real">${td.alertasGovernanca.length} ${this._pl(td.alertasGovernanca.length, 'operação', 'operações')} (&ge;3 dias úteis s/ diário)</span>` : ''}
                         <button type="button" onclick="app.visaoGerencialExec.exportarResumo()" class="exec-no-print h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer">
                             <i class="fa-regular fa-file-pdf text-rose-500"></i> Exportar Resumo
                         </button>
@@ -90184,7 +90319,7 @@ app.visaoGerencialExec = {
 
                 <!-- Camada 2: 4 KPIs Estrategicos em Linha Unica (T.O unificado por headcount + Aproveitamento integrado) -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    ${renderKpiMeta('Taxa de Presença', st.presPct !== null ? this._fmtPct(st.presPct) : '--', st.P > 0 ? `(${st.PR}/${st.P} diárias)` : '', st.presPct, 85, false, td.deltaPresPp, 'Assiduidade diária', 85)}
+                    ${renderKpiMeta('Taxa de Presença', st.presPct !== null ? this._fmtPct(st.presPct) : '--', td.matriculadosUnicos > 0 ? `(${td.matriculadosUnicos} alunos • ${td.diariosCurCount} ${this._pl(td.diariosCurCount, 'diário', 'diários')})` : '', st.presPct, 85, false, td.deltaPresPp, 'Assiduidade diária', 85)}
                     ${renderKpiMeta('Absenteísmo (ABS)', st.absPct !== null ? this._fmtPct(st.absPct) : '--', `• ${st.A} ${this._pl(st.A, 'falta/dia', 'faltas/dia')}`, st.absPct, 5, true, td.deltaAbsPp, 'Risco operacional', 5)}
                     ${renderKpiMeta(
                         'Turnover em Turma (T.O)',
@@ -90213,10 +90348,10 @@ app.visaoGerencialExec = {
                                     <button type="button" onclick="app.visaoGerencialExec.openTreinDrawer('${e(r.operacao)}')" class="w-full text-left px-3 py-2 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 hover:border-indigo-300 transition flex items-center justify-between gap-2 cursor-pointer">
                                         <div class="min-w-0 flex items-center gap-2">
                                             <span class="text-xs font-bold text-slate-800 dark:text-white truncate">${i + 1}. ${e(r.operacao)}</span>
-                                            <span class="text-[11px] text-slate-500 shrink-0">${r.P} diárias &bull; ${r.A} ABS &bull; ${r.D} T.O</span>
+                                            <span class="text-[11px] text-slate-500 shrink-0">${r.alunosUnicos} ${this._pl(r.alunosUnicos, 'aluno', 'alunos')} (${r.diariosCount}d) &bull; ${r.A} ABS &bull; ${r.D} T.O</span>
                                         </div>
                                         <div class="flex items-center gap-2 shrink-0">
-                                            ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">${r.duSemDiario} DU s/ diário</span>` : ''}
+                                            ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold" title="Dias úteis sem lançamento de diário">${r.duSemDiario} ${this._pl(r.duSemDiario, 'dia útil', 'dias úteis')} s/ diário</span>` : ''}
                                             <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/70">${r.perdasVol} perdas</span>
                                         </div>
                                     </button>
@@ -90235,7 +90370,7 @@ app.visaoGerencialExec = {
                                 ${td.alertasGovernanca.slice(0, 5).map(al => `
                                     <button type="button" onclick="app.visaoGerencialExec.openTreinDrawer('${e(al.operacao)}')" class="w-full text-left px-3 py-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800 flex items-center justify-between gap-2 text-xs cursor-pointer">
                                         <span class="font-bold text-amber-900 dark:text-amber-200 truncate">${e(al.operacao)} (${al.ativas} ${this._pl(al.ativas, 'turma ativa', 'turmas ativas')})</span>
-                                        <span class="text-[11px] font-semibold text-amber-800 shrink-0">${al.lastDt ? `${al.diasUteisSemDiario} DU sem diário (últ. ${this._formatDataBr(al.lastDt).slice(0, 5)})` : 'Sem diário lançado'}</span>
+                                        <span class="text-[11px] font-semibold text-amber-800 shrink-0">${al.lastDt ? `${al.diasUteisSemDiario} ${this._pl(al.diasUteisSemDiario, 'dia útil', 'dias úteis')} sem diário (últ. ${this._formatDataBr(al.lastDt).slice(0, 5)})` : 'Sem diário lançado'}</span>
                                     </button>
                                 `).join('')}
                             </div>
@@ -90268,7 +90403,7 @@ app.visaoGerencialExec = {
                             `).join('')}
                         </div>
                         <div class="pt-2 border-t border-slate-100 dark:border-slate-700 text-[11px] text-slate-500 flex items-center justify-between">
-                            <span>Assiduidade nas chamadas diárias: <strong>${st.presPct !== null ? this._fmtPct(st.presPct) : '--'}</strong> (${st.PR}/${st.P} diárias)</span>
+                            <span>Assiduidade média em ${td.diariosCurCount} ${this._pl(td.diariosCurCount, 'diário', 'diários')}: <strong>${st.presPct !== null ? this._fmtPct(st.presPct) : '--'}</strong> (${td.matriculadosUnicos} alunos)</span>
                             <span>ABS diário: <strong>${st.absPct !== null ? this._fmtPct(st.absPct) : '--'}</strong></span>
                         </div>
                     </div>
@@ -90290,7 +90425,7 @@ app.visaoGerencialExec = {
                     <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
                         <div>
                             <h3 class="text-base font-bold text-slate-900 dark:text-white">Desempenho por Treinador (${td.instrutorRows.length})</h3>
-                            <p class="text-[11px] text-slate-400">Presença, ABS, T.O, Quality Day e pontualidade de diários por instrutor &bull; Clique para filtrar</p>
+                            <p class="text-[11px] text-slate-400">Ordenado do melhor ao pior desempenho &bull; Presença, ABS, T.O, Quality Day e pontualidade de diários &bull; Clique para filtrar</p>
                         </div>
                     </div>
                     <div class="overflow-x-auto">
@@ -90300,7 +90435,7 @@ app.visaoGerencialExec = {
                                     <th class="py-2 pr-3">Treinador(a)</th>
                                     <th class="py-2 px-2 text-center">Turmas (Ativas)</th>
                                     <th class="py-2 px-2">Operações</th>
-                                    <th class="py-2 px-2 text-right">Diárias (P)</th>
+                                    <th class="py-2 px-2 text-right" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)</th>
                                     <th class="py-2 px-3 text-right">Presença</th>
                                     <th class="py-2 px-2 text-right">ABS</th>
                                     <th class="py-2 px-2 text-right">T.O</th>
@@ -90317,7 +90452,7 @@ app.visaoGerencialExec = {
                                                 <td class="py-2.5 pr-3 font-bold text-slate-800 dark:text-white">${e(tr.nome)}</td>
                                                 <td class="py-2.5 px-2 text-center font-semibold">${tr.turmasTotal} <span class="text-slate-400">(${tr.ativasCount})</span></td>
                                                 <td class="py-2.5 px-2 text-slate-600 dark:text-slate-300 max-w-[180px] truncate" title="${e(tr.operacoes.join(', '))}">${e(tr.operacoes.slice(0, 2).join(', '))}${tr.operacoes.length > 2 ? ` +${tr.operacoes.length - 2}` : ''}</td>
-                                                <td class="py-2.5 px-2 text-right font-semibold">${tr.P}</td>
+                                                <td class="py-2.5 px-2 text-right font-semibold" title="${tr.alunosUnicos} alunos previstos em turma • ${tr.P} registros de chamada em ${tr.diariosCount} dia(s)">${tr.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${tr.diariosCount}d)</span></td>
                                                 <td class="py-2.5 px-3 text-right">
                                                     <div class="font-bold ${(tr.presPct ?? 0) >= 85 ? 'text-emerald-600' : (tr.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${tr.presPct !== null ? this._fmtPct(tr.presPct) : '--'}</div>
                                                     ${tr.presPct !== null ? `<div class="mt-1 h-1 w-14 ml-auto rounded-full bg-slate-100 dark:bg-slate-700"><div class="h-full rounded-full ${tr.presPct >= 85 ? 'bg-emerald-500' : 'bg-amber-500'}" style="width:${Math.min(100, Math.round(tr.presPct))}%"></div></div>` : ''}
@@ -90342,7 +90477,7 @@ app.visaoGerencialExec = {
                     <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
                         <div>
                             <h3 class="text-base font-bold text-slate-900 dark:text-white">Matriz Executiva por Operação (${td.opRows.length} ativas)</h3>
-                            <p class="text-[11px] text-slate-400">Status: Sem dado/Desatualizado (ativa &ge;5 DU s/ diário) &bull; Amostra baixa (&lt;${td.periodo === 'hoje' ? 1 : 15} diárias) &bull; Crítico (Presença &lt;75%, ABS &gt;10% ou T.O &gt;10%) &bull; Atenção (&lt;85%, &gt;5%) &bull; No alvo</p>
+                            <p class="text-[11px] text-slate-400">Ordenado do melhor ao pior &bull; Status: Sem dado/Desatualizado (ativa &ge;5 dias úteis sem diário) &bull; Amostra baixa (&lt;${td.periodo === 'hoje' ? 1 : 15} chamadas) &bull; Crítico (Presença &lt;75%, ABS &gt;10% ou T.O &gt;10%) &bull; Atenção (&lt;85%, &gt;5%) &bull; No alvo</p>
                         </div>
                     </div>
                     <div class="overflow-x-auto">
@@ -90350,12 +90485,12 @@ app.visaoGerencialExec = {
                             <thead>
                                 <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-bold uppercase text-slate-400">
                                     <th class="py-2 pr-3 cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('operacao')">Operação${sortArrow('operacao')}</th>
-                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('prev')">Diárias (P)${sortArrow('prev')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('prev')" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)${sortArrow('prev')}</th>
                                     <th class="py-2 px-3 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('presenca')">Presença${sortArrow('presenca')}</th>
                                     <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('abs')">ABS${sortArrow('abs')}</th>
                                     <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('to')">T.O${sortArrow('to')}</th>
                                     <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('perdas')">Perdas${sortArrow('perdas')}</th>
-                                    <th class="py-2 pl-3 text-right">Status</th>
+                                    <th class="py-2 pl-3 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('melhor')">Status${sortArrow('melhor')}</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
@@ -90366,10 +90501,10 @@ app.visaoGerencialExec = {
                                                 <div class="flex items-center gap-1.5 flex-wrap">
                                                     <span class="font-bold text-slate-800 dark:text-slate-100">${e(r.operacao)}</span>
                                                     <span class="text-[10px] text-slate-400">(${r.ativasCount} ${this._pl(r.ativasCount, 'ativa', 'ativas')})</span>
-                                                    ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold" title="Diário sem lançamento recente pode mascarar evasões">${r.duSemDiario > 0 ? `${r.duSemDiario} DU s/ diário` : 'Sem diário'}</span>` : ''}
+                                                    ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold" title="Dias úteis sem lançamento de diário — pode mascarar evasões">${r.duSemDiario > 0 ? `${r.duSemDiario} ${this._pl(r.duSemDiario, 'dia útil', 'dias úteis')} s/ diário` : 'Sem diário'}</span>` : ''}
                                                 </div>
                                             </td>
-                                            <td class="py-2.5 px-2 text-right font-semibold">${r.P}</td>
+                                            <td class="py-2.5 px-2 text-right font-semibold" title="${r.alunosUnicos} alunos previstos em turma • ${r.P} registros de chamada em ${r.diariosCount} dia(s)">${r.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${r.diariosCount}d)</span></td>
                                             <td class="py-2.5 px-3 text-right">
                                                 <div class="font-bold ${(r.presPct ?? 0) >= 85 ? 'text-emerald-600' : (r.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${r.presPct !== null ? this._fmtPct(r.presPct) : '--'}</div>
                                                 ${r.presPct !== null ? `<div class="mt-1 h-1 w-16 ml-auto rounded-full bg-slate-100 dark:bg-slate-700"><div class="h-full rounded-full ${r.presPct >= 85 ? 'bg-emerald-500' : 'bg-amber-500'}" style="width:${Math.min(100, Math.round(r.presPct))}%"></div></div>` : ''}
@@ -90598,6 +90733,7 @@ app.ataDiariaDev = {
         previewMode: 'gestao',
         previewMemberKey: '',
         simOnlySelf: false,
+        allowEditOthers: false,
         targetContainerId: ''
     },
     _debounceTimers: {},
@@ -90832,19 +90968,40 @@ app.ataDiariaDev = {
         );
     },
 
-    _canEditMember(member, effectiveMode, simulatedMember = null) {
-        if (effectiveMode === 'gestao') return true;
+    _canEditMember(member, effectiveMode, simulatedMember = null, dateIso = null) {
+        if (effectiveMode === 'gestao' && this._ui.allowEditOthers) return true;
+        const targetDate = dateIso || this._getDateIso();
+        if (targetDate !== this._todayIso()) return false;
         if (simulatedMember && member.memberKey === simulatedMember.memberKey) return true;
         const curMat = this._normMat(app.currentUser?.matricula);
         if (curMat && member.matricula && this._normMat(member.matricula) === curMat) {
             if (!this._isDevUser() || this._ui.previewMode === 'gestao') return true;
         }
-        if (this._isDevUser() && !simulatedMember) {
+        if (this._isDevUser() && effectiveMode !== 'gestao' && !simulatedMember) {
             // Fallback se não houver membro cadastrado na lista para o perfil simulado
             if (effectiveMode === 'monitor' && member.perfil === 'Qualidade') return true;
             if (effectiveMode === 'treinador' && member.perfil === 'Treinamento') return true;
         }
         return false;
+    },
+
+    _canEditField(member, field, effectiveMode, simulatedMember = null, dateIso = null) {
+        if (this._canEditMember(member, effectiveMode, simulatedMember, dateIso)) return true;
+        if (effectiveMode === 'gestao' && field === 'status') return true;
+        return false;
+    },
+
+    _autoResizeTextarea(el) {
+        if (!el) return;
+        el.style.height = 'auto';
+        const nextH = Math.max(44, el.scrollHeight || 0);
+        el.style.height = nextH + 'px';
+    },
+
+    _autoResizeAll(container) {
+        const scope = container || document.getElementById('ata-diaria-root');
+        if (!scope) return;
+        scope.querySelectorAll('textarea[data-ata-autoresize="1"]').forEach(ta => this._autoResizeTextarea(ta));
     },
 
     _computeDayStats(dateIso, members) {
@@ -90863,7 +91020,7 @@ app.ataDiariaDev = {
             const filled = this._isFilled(e);
             if (filled) filledCount++;
             if (e.status === 'Em atividade') activeCount++;
-            else if (['Ausente', 'Férias', 'Folga', 'Afastado'].includes(e.status)) absentCount++;
+            else if (['ABS', 'Férias', 'BH', 'Atestado', 'Ausente', 'Folga', 'Afastado'].includes(e.status)) absentCount++;
             if (e.apoio === 'Sim') {
                 supportCount++;
                 if (!e.apoioAtendido) supportOpenCount++;
@@ -91045,7 +91202,7 @@ app.ataDiariaDev = {
         if (!member) return;
         const effectiveMode = this._effectiveRoleMode();
         const simulatedMember = effectiveMode !== 'gestao' ? this._getSimulatedMember(dateIso) : null;
-        if (!this._canEditMember(member, effectiveMode, simulatedMember)) return;
+        if (!this._canEditField(member, field, effectiveMode, simulatedMember, dateIso)) return;
 
         const store = this._ensureStore();
         if (!store.registros[dateIso]) store.registros[dateIso] = {};
@@ -91067,9 +91224,14 @@ app.ataDiariaDev = {
         if (field === 'status') {
             const stEl = document.querySelector(`select[data-ata-status="${memberKey}"]`);
             if (stEl) {
-                stEl.classList.toggle('border-emerald-300', current.status === 'Em atividade');
-                stEl.classList.toggle('bg-emerald-50/70', current.status === 'Em atividade');
-                stEl.classList.toggle('text-emerald-800', current.status === 'Em atividade');
+                const isAct = current.status === 'Em atividade';
+                const isAbs = ['ABS', 'Férias', 'BH', 'Atestado', 'Ausente', 'Folga', 'Afastado'].includes(current.status);
+                stEl.classList.toggle('border-emerald-300', isAct);
+                stEl.classList.toggle('bg-emerald-50/70', isAct);
+                stEl.classList.toggle('text-emerald-800', isAct);
+                stEl.classList.toggle('border-amber-300', isAbs);
+                stEl.classList.toggle('bg-amber-50/80', isAbs);
+                stEl.classList.toggle('text-amber-800', isAbs);
             }
         }
 
@@ -91527,7 +91689,7 @@ app.ataDiariaDev = {
                     if (e.status === 'Em atividade') {
                         dAtivo++;
                         dayMetrics[dt].active++;
-                    } else if (['Ausente', 'Férias', 'Folga', 'Afastado'].includes(e.status)) {
+                    } else if (['ABS', 'Férias', 'BH', 'Atestado', 'Ausente', 'Folga', 'Afastado'].includes(e.status)) {
                         dAus++;
                     }
                     if (e.apoio === 'Sim') {
@@ -91700,7 +91862,7 @@ app.ataDiariaDev = {
                 tableWidth: contentW,
                 rowPageBreak: 'avoid',
                 showHead: 'everyPage',
-                head: [['#', 'Colaborador(a)', 'Área', 'Operação', 'Dias Preench.', 'Adesão', 'Em Atividade', 'Folga/Férias/Aus.', 'Pedidos de Apoio']],
+                head: [['#', 'Colaborador(a)', 'Área', 'Operação', 'Dias Preench.', 'Adesão', 'Em Atividade', 'Férias/BH/ABS/Atest.', 'Pedidos de Apoio']],
                 body: memberSummaryRows.length > 0 ? memberSummaryRows : [['-', 'Nenhum colaborador encontrado no mês.', '-', '-', '-', '-', '-', '-', '-']],
                 theme: 'striped',
                 headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 7.2, fontStyle: 'bold', cellPadding: 2 },
@@ -91783,7 +91945,7 @@ app.ataDiariaDev = {
             let curY = drawKpiCards([
                 { lbl: 'EQUIPE ESCALADA', val: `${st.total} colab.`, sub: `${st.qualTotal} Monitores • ${st.treinTotal} Treinadores`, bg: [241, 245, 249], border: [203, 213, 225], titleRgb: [51, 65, 85] },
                 { lbl: 'PREENCHIMENTO DO DIA', val: `${st.pctFilled}%`, sub: `${st.filledCount} de ${st.total} registros salvos`, bg: [238, 242, 255], border: [199, 210, 254], titleRgb: [67, 56, 202] },
-                { lbl: 'EM ATIVIDADE HOJE', val: String(st.activeCount), sub: `${st.absentCount} férias/folga/ausência`, bg: [236, 253, 245], border: [167, 243, 208], titleRgb: [4, 120, 87] },
+                { lbl: 'EM ATIVIDADE HOJE', val: String(st.activeCount), sub: `${st.absentCount} férias/BH/ABS/atestado`, bg: [236, 253, 245], border: [167, 243, 208], titleRgb: [4, 120, 87] },
                 { lbl: 'PEDIDOS DE APOIO', val: String(st.supportCount), sub: `${st.supportOpenCount} aberto(s) • ${atendDay} atendido(s)`, bg: st.supportOpenCount > 0 ? [255, 251, 235] : [248, 250, 252], border: st.supportOpenCount > 0 ? [253, 230, 138] : [203, 213, 225], titleRgb: st.supportOpenCount > 0 ? [180, 83, 9] : [51, 65, 85] }
             ], 33);
 
@@ -92125,7 +92287,7 @@ app.ataDiariaDev = {
             return a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' });
         });
 
-        const statusOptions = ['', 'Em atividade', 'Férias', 'Folga', 'Ausente', 'Afastado'];
+        const statusOptions = ['', 'Em atividade', 'Férias', 'BH', 'ABS', 'Atestado'];
         const apoioOptions = ['', 'Sim', 'Não'];
         const historyRows = subView === 'historico' ? this._getHistoryDatesSummary() : [];
 
@@ -92337,11 +92499,24 @@ app.ataDiariaDev = {
                             <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                                 <div>
                                     <h3 class="text-base font-black text-slate-900 dark:text-white">Atividades do dia <span class="font-semibold text-indigo-600 dark:text-indigo-400">&bull; ${e(this._formatDateLongBr(dateIso))}</span></h3>
-                                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Edite os campos abaixo. Suas alterações são salvas automaticamente.</p>
+                                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${dateIso !== this._todayIso() && !(isManagerView && this._ui.allowEditOthers)
+                                        ? `Modo consulta — preenchimento permitido apenas na data de hoje (${e(this._formatDateShortBr(this._todayIso()))}).`
+                                        : (isManagerView
+                                            ? (this._ui.allowEditOthers
+                                                ? 'Edição da equipe liberada manualmente. As alterações são salvas automaticamente.'
+                                                : 'Visualização dos registros em texto. A gestão pode alterar o Status (presença/ausência) e cada colaborador edita apenas o seu texto hoje.')
+                                            : 'Edite apenas o seu registro de hoje abaixo. Os demais colegas aparecem em modo leitura.')}</p>
                                 </div>
-                                <div class="relative w-full lg:w-64">
-                                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                    <input type="text" value="${e(this._ui.search)}" oninput="app.ataDiariaDev.onSearchInput(this.value)" placeholder="Buscar pessoa..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    ${dateIso !== this._todayIso() && !(isManagerView && this._ui.allowEditOthers) ? `
+                                        <button type="button" onclick="app.ataDiariaDev.goToday()" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer" title="Preenchimento permitido apenas na data de hoje">
+                                            <i class="fa-regular fa-calendar-check"></i> Somente hoje é editável &bull; Ir para hoje
+                                        </button>
+                                    ` : ''}
+                                    <div class="relative w-full sm:w-64">
+                                        <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                                        <input type="text" value="${e(this._ui.search)}" oninput="app.ataDiariaDev.onSearchInput(this.value)" placeholder="Buscar pessoa..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500">
+                                    </div>
                                 </div>
                             </div>
 
@@ -92351,6 +92526,12 @@ app.ataDiariaDev = {
                                 <button type="button" onclick="app.ataDiariaDev.setFilter({roleFilter:'Treinamento'})" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${pillCls(roleFilter === 'Treinamento')}">Treinadores (<span id="ata-filter-count-trein">${st.treinTotal}</span>)</button>
                                 <button type="button" onclick="app.ataDiariaDev.setFilter({roleFilter:'APOIO'})" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${pillCls(roleFilter === 'APOIO')}">Precisam de apoio (<span id="ata-filter-count-apoio">${st.supportCount}</span>)</button>
                                 <button type="button" onclick="app.ataDiariaDev.setFilter({roleFilter:'PENDENTE'})" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${pillCls(roleFilter === 'PENDENTE')}">Pendentes (<span id="ata-filter-count-pend">${st.pendingCount}</span>)</button>
+                                ${isManagerView ? `
+                                    <button type="button" id="ata-toggle-edit-others" onclick="app.ataDiariaDev.setFilter({allowEditOthers: ${this._ui.allowEditOthers ? 'false' : 'true'}})" class="ml-auto px-2.5 py-1 rounded-lg border font-bold cursor-pointer inline-flex items-center gap-1.5 transition ${this._ui.allowEditOthers ? 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700'}" title="Por padrão, somente o próprio usuário edita sua linha e os demais aparecem em texto para leitura">
+                                        <i class="fa-solid ${this._ui.allowEditOthers ? 'fa-unlock' : 'fa-lock'} text-[10px]"></i>
+                                        <span>${this._ui.allowEditOthers ? 'Edição da equipe liberada (Bloquear)' : 'Somente meu registro (Liberar equipe)'}</span>
+                                    </button>
+                                ` : ''}
                             </div>
                         </div>
 
@@ -92369,13 +92550,14 @@ app.ataDiariaDev = {
                                 <tbody id="ata-diaria-tbody" class="divide-y divide-slate-100 dark:divide-slate-700/60 text-xs">
                                     ${filteredMembers.length === 0 ? `<tr><td colspan="6" class="py-10 text-center text-slate-400 italic">Nenhum colaborador encontrado neste filtro.</td></tr>` : filteredMembers.map(m => {
                                         const en = this._getEntry(dateIso, m);
-                                        const canEdit = this._canEditMember(m, effectiveMode, simulatedMember);
-                                        const isOwnRow = Boolean((simulatedMember && m.memberKey === simulatedMember.memberKey) || (!isDevSimulating && !isManagerView && curMat && m.matricula && this._normMat(m.matricula) === curMat));
-                                        const disAttr = canEdit ? '' : 'disabled';
+                                        const canEdit = this._canEditMember(m, effectiveMode, simulatedMember, dateIso);
+                                        const canEditStatus = this._canEditField(m, 'status', effectiveMode, simulatedMember, dateIso);
+                                        const isOwnRow = Boolean((simulatedMember && m.memberKey === simulatedMember.memberKey) || (!isDevSimulating && curMat && m.matricula && this._normMat(m.matricula) === curMat));
                                         const searchStr = this._norm(`${m.nome} ${m.perfilLabel} ${m.operacao} ${m.matricula}`);
                                         const mkEsc = e(m.memberKey);
                                         const isSupport = en.apoio === 'Sim';
                                         const isActive = en.status === 'Em atividade';
+                                        const isAbsentStatus = ['ABS', 'Férias', 'BH', 'Atestado', 'Ausente', 'Folga', 'Afastado'].includes(en.status);
                                         const avatarCls = m.perfil === 'Treinamento'
                                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
                                             : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800';
@@ -92384,7 +92566,12 @@ app.ataDiariaDev = {
                                             : 'text-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 dark:text-indigo-300';
                                         const rowHighlightCls = isOwnRow
                                             ? 'bg-indigo-50/45 dark:bg-indigo-950/25 ring-2 ring-inset ring-indigo-300/80 dark:ring-indigo-700/70'
-                                            : (!canEdit ? 'bg-slate-50/60 dark:bg-slate-900/35 opacity-75' : 'hover:bg-slate-50/70 dark:hover:bg-slate-900/40');
+                                            : (!canEdit ? 'hover:bg-slate-50/70 dark:hover:bg-slate-900/40' : 'hover:bg-slate-50/70 dark:hover:bg-slate-900/40');
+                                        const statusReadBadgeCls = isActive
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                                            : (en.status
+                                                ? 'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+                                                : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700');
 
                                         return `
                                             <tr data-member-search="${e(searchStr)}" data-member-key="${mkEsc}" data-editable="${canEdit ? '1' : '0'}" class="transition-colors ${rowHighlightCls}">
@@ -92398,29 +92585,53 @@ app.ataDiariaDev = {
                                                             <div class="flex flex-wrap items-center gap-1 mt-0.5">
                                                                 <span class="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${roleBadgeCls}">${e(m.perfilLabel)}</span>
                                                                 ${m.operacao ? `<span class="text-[10px] text-slate-400 truncate max-w-[110px]">${e(m.operacao)}</span>` : ''}
-                                                                ${isOwnRow ? `<span class="px-1.5 py-0.2 rounded bg-indigo-600 text-white text-[9px] font-black uppercase">Seu registro</span>` : (!canEdit ? `<span class="px-1.5 py-0.2 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-500 dark:text-slate-300 text-[9px] font-bold"><i class="fa-solid fa-lock text-[8px] mr-0.5"></i>Leitura</span>` : '')}
+                                                                ${isOwnRow ? `<span class="px-1.5 py-0.2 rounded bg-indigo-600 text-white text-[9px] font-black uppercase">Seu registro</span>` : (!canEdit ? `<span class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[9px] font-semibold"><i class="fa-solid fa-eye text-[8px] mr-0.5"></i>Leitura</span>` : '')}
                                                             </div>
                                                         </div>
                                                     </div>
                                                 </td>
                                                 <td class="py-3 px-3 align-top">
-                                                    <select ${disAttr} data-ata-status="${mkEsc}" onchange="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'status', this.value, true)" class="w-full h-9 px-2.5 rounded-xl border text-xs font-semibold outline-none cursor-pointer transition ${isActive ? 'border-emerald-300 bg-emerald-50/70 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'}">
-                                                        ${statusOptions.map(op => `<option value="${e(op)}" ${en.status === op ? 'selected' : ''}>${op || 'Selecionar'}</option>`).join('')}
-                                                    </select>
+                                                    ${canEditStatus ? `
+                                                        <select data-ata-status="${mkEsc}" onchange="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'status', this.value, true)" class="w-full h-9 px-2.5 rounded-xl border text-xs font-semibold outline-none cursor-pointer transition ${isActive ? 'border-emerald-300 bg-emerald-50/70 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : (isAbsentStatus ? 'border-amber-300 bg-amber-50/80 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200')}">
+                                                            ${statusOptions.map(op => `<option value="${e(op)}" ${en.status === op ? 'selected' : ''}>${op || 'Selecionar'}</option>`).join('')}
+                                                        </select>
+                                                    ` : `
+                                                        <span data-ata-ro-status="${mkEsc}" class="inline-flex items-center px-2.5 py-1 rounded-lg border text-[11px] font-bold ${statusReadBadgeCls}">${e(en.status || 'Pendente')}</span>
+                                                    `}
                                                 </td>
                                                 <td class="py-3 px-3 align-top">
-                                                    <textarea ${disAttr} rows="2" oninput="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'manha', this.value, false)" placeholder="Adicionar atividade..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-y min-h-[42px]">${e(en.manha)}</textarea>
+                                                    ${canEdit ? `
+                                                        <textarea rows="1" data-ata-autoresize="1" oninput="app.ataDiariaDev._autoResizeTextarea(this); app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'manha', this.value, false)" placeholder="Adicionar atividade..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs leading-relaxed text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-none overflow-hidden min-h-[44px]">${e(en.manha)}</textarea>
+                                                    ` : `
+                                                        <div data-ata-ro-manha="${mkEsc}" class="text-xs leading-relaxed whitespace-pre-wrap break-words ${en.manha ? 'text-slate-700 dark:text-slate-200' : 'text-slate-400 italic'}">${en.manha ? e(en.manha) : 'Sem registro'}</div>
+                                                    `}
                                                 </td>
                                                 <td class="py-3 px-3 align-top">
-                                                    <textarea ${disAttr} rows="2" oninput="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'tarde', this.value, false)" placeholder="Adicionar atividade..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-y min-h-[42px]">${e(en.tarde)}</textarea>
+                                                    ${canEdit ? `
+                                                        <textarea rows="1" data-ata-autoresize="1" oninput="app.ataDiariaDev._autoResizeTextarea(this); app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'tarde', this.value, false)" placeholder="Adicionar atividade..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs leading-relaxed text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-none overflow-hidden min-h-[44px]">${e(en.tarde)}</textarea>
+                                                    ` : `
+                                                        <div data-ata-ro-tarde="${mkEsc}" class="text-xs leading-relaxed whitespace-pre-wrap break-words ${en.tarde ? 'text-slate-700 dark:text-slate-200' : 'text-slate-400 italic'}">${en.tarde ? e(en.tarde) : 'Sem registro'}</div>
+                                                    `}
                                                 </td>
                                                 <td class="py-3 px-3 align-top">
-                                                    <select ${disAttr} data-ata-apoio="${mkEsc}" onchange="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'apoio', this.value, true)" class="w-full h-9 px-2.5 rounded-xl border text-xs font-bold outline-none cursor-pointer transition ${isSupport ? 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'}">
-                                                        ${apoioOptions.map(op => `<option value="${e(op)}" ${en.apoio === op ? 'selected' : ''}>${op || 'Selecionar'}</option>`).join('')}
-                                                    </select>
+                                                    ${canEdit ? `
+                                                        <select data-ata-apoio="${mkEsc}" onchange="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'apoio', this.value, true)" class="w-full h-9 px-2.5 rounded-xl border text-xs font-bold outline-none cursor-pointer transition ${isSupport ? 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'}">
+                                                            ${apoioOptions.map(op => `<option value="${e(op)}" ${en.apoio === op ? 'selected' : ''}>${op || 'Selecionar'}</option>`).join('')}
+                                                        </select>
+                                                    ` : `
+                                                        ${en.apoio === 'Sim'
+                                                            ? `<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 text-[11px] font-bold">Sim</span>`
+                                                            : (en.apoio === 'Não'
+                                                                ? `<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 text-[11px] font-semibold">Não</span>`
+                                                                : `<span class="text-slate-400 italic">&mdash;</span>`)}
+                                                    `}
                                                 </td>
                                                 <td class="py-3 px-4 align-top space-y-1">
-                                                    <textarea ${disAttr} rows="2" oninput="app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'observacoes', this.value, false)" placeholder="Detalhes e observações..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-y min-h-[42px]">${e(en.observacoes)}</textarea>
+                                                    ${canEdit ? `
+                                                        <textarea rows="1" data-ata-autoresize="1" oninput="app.ataDiariaDev._autoResizeTextarea(this); app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'observacoes', this.value, false)" placeholder="Detalhes e observações..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs leading-relaxed text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-none overflow-hidden min-h-[44px]">${e(en.observacoes)}</textarea>
+                                                    ` : `
+                                                        <div data-ata-ro-obs="${mkEsc}" class="text-xs leading-relaxed whitespace-pre-wrap break-words ${en.observacoes ? 'text-slate-700 dark:text-slate-200' : 'text-slate-400 italic'}">${en.observacoes ? e(en.observacoes) : '&mdash;'}</div>
+                                                    `}
                                                     ${isSupport && en.apoioAtendido ? `<div class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">Apoio atendido${en.retornoGestao ? `: ${e(en.retornoGestao)}` : ''}</div>` : ''}
                                                 </td>
                                             </tr>
@@ -92472,6 +92683,10 @@ app.ataDiariaDev = {
                 </form>
             </div>
         `;
+        this._autoResizeAll(container);
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => this._autoResizeAll(container));
+        }
     },
 
     renderView(container, opts = {}) {

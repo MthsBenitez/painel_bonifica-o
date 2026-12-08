@@ -179,7 +179,7 @@
                     </div>
                     <div class="relative mb-2">
                         <i class="fa-solid fa-magnifying-glass text-xs text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-                        <input type="text" id="cad-abas-search" oninput="app.ui.filterTabsChecklist('cad-abas-container', this.value)" placeholder="Buscar página/aba para liberar... (ex: Kantar, PDCA, Atas, Monitorias)" class="w-full pl-8 pr-8 py-2 text-xs font-semibold rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 dark:text-white outline-none">
+                        <input type="text" id="cad-abas-search" oninput="app.ui.filterTabsChecklist('cad-abas-container', this.value)" placeholder="Buscar página/aba para liberar... (ex: Pesquisas, PDCA, Atas, Monitorias)" class="w-full pl-8 pr-8 py-2 text-xs font-semibold rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 dark:text-white outline-none">
                         <button type="button" onclick="const s=document.getElementById('cad-abas-search'); if(s){s.value=''; app.ui.filterTabsChecklist('cad-abas-container',''); s.focus();}" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs" title="Limpar busca"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                     <div id="cad-abas-container" class="max-h-72 overflow-y-auto p-3 border border-slate-200 dark:border-slate-700 rounded-2xl bg-slate-50 dark:bg-slate-900 custom-scrollbar space-y-3">
@@ -251,7 +251,7 @@
                     </div>
                     <div class="relative mb-2">
                         <i class="fa-solid fa-magnifying-glass text-xs text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-                        <input type="text" id="edit-abas-search" oninput="app.ui.filterTabsChecklist('edit-abas-container', this.value)" placeholder="Buscar página/aba para liberar... (ex: Kantar, PDCA, Atas, Monitorias)" class="w-full pl-8 pr-8 py-2 text-xs font-semibold rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-purple-500 dark:text-white outline-none">
+                        <input type="text" id="edit-abas-search" oninput="app.ui.filterTabsChecklist('edit-abas-container', this.value)" placeholder="Buscar página/aba para liberar... (ex: Pesquisas, PDCA, Atas, Monitorias)" class="w-full pl-8 pr-8 py-2 text-xs font-semibold rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-purple-500 dark:text-white outline-none">
                         <button type="button" onclick="const s=document.getElementById('edit-abas-search'); if(s){s.value=''; app.ui.filterTabsChecklist('edit-abas-container',''); s.focus();}" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs" title="Limpar busca"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                     <div id="edit-abas-container" class="max-h-72 overflow-y-auto p-3 border border-slate-200 dark:border-slate-700 rounded-2xl bg-slate-50 dark:bg-slate-900 custom-scrollbar space-y-3">
@@ -1372,7 +1372,7 @@
     <!-- Toast Container para Ações com Desfazer (Undo) -->
     <div id="undo-toast-container" class="fixed bottom-6 right-6 z-[120] flex flex-col gap-2 pointer-events-none"></div>
 
-    <script src="script.js?v=20261208_v272"></script>
+    <script src="script.js?v=20261208_v280"></script>
 </body>
 </html>
 
