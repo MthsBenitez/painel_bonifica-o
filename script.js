@@ -222,6 +222,24 @@ const app = {
                 return '20261123_v120';
             },
 
+            // Resolve nome unificado caso 2, 3 ou mais operações tenham sido agrupadas em uma só
+            resolverNomeOperacao(opNome) {
+                const raw = String(opNome || '').trim().toUpperCase();
+                if (!raw) return '';
+                const grupos = Array.isArray(this.config?.operacoesAgrupadas) ? this.config.operacoesAgrupadas : [];
+                if (grupos.length === 0) return raw;
+                const norm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+                const rawN = norm(raw);
+                for (let i = 0; i < grupos.length; i++) {
+                    const g = grupos[i];
+                    if (!g || !g.nome || !Array.isArray(g.origens)) continue;
+                    if (g.origens.some(o => norm(o) === rawN)) {
+                        return String(g.nome).trim().toUpperCase();
+                    }
+                }
+                return raw;
+            },
+
             // Helpers de Operações Setoriais & Cálculo de Span por Monitor/Líder
             getOperacoesSetoriais() {
                 const ignorados = Array.isArray(this.config?.ignoredSetoresRH) ? this.config.ignoredSetoresRH : [];
@@ -236,32 +254,43 @@ const app = {
                 };
 
                 const mapOps = {};
-                // 1. Prioridade: Base RH da Visão Geral Setorial
+                // 1. Prioridade: Base RH da Visão Geral Setorial (já unificando grupos configurados)
                 Object.keys(headcounts).forEach(setor => {
-                    const nome = String(setor || '').trim().toUpperCase();
-                    if (!nome || ignorados.includes(setor) || ignorados.includes(nome)) return;
+                    const nomeRaw = String(setor || '').trim().toUpperCase();
+                    if (!nomeRaw || ignorados.includes(setor) || ignorados.includes(nomeRaw)) return;
+                    const nome = this.resolverNomeOperacao(nomeRaw);
                     const hcVal = parseInt(headcounts[setor]) || 0;
                     const regraPorOp = getRegraSetor(nome);
-                    mapOps[nome] = {
-                        nome,
-                        hc: hcVal,
-                        headcount: hcVal,
-                        regraPorOp
-                    };
+                    if (!mapOps[nome]) {
+                        mapOps[nome] = {
+                            nome,
+                            hc: 0,
+                            headcount: 0,
+                            regraPorOp,
+                            origensAgrupadas: []
+                        };
+                    }
+                    mapOps[nome].hc += hcVal;
+                    mapOps[nome].headcount += hcVal;
+                    if (!mapOps[nome].origensAgrupadas.includes(nomeRaw)) {
+                        mapOps[nome].origensAgrupadas.push(nomeRaw);
+                    }
                 });
 
-                // 2. Complementa com setores do CSV de Qualidade da Visão Geral Setorial (já aplicando DE/PARA)
+                // 2. Complementa com setores do CSV de Qualidade da Visão Geral Setorial (já aplicando DE/PARA e unificações)
                 Object.keys(qualidadeRaw).forEach(sQual => {
-                    const destino = String(dePara[sQual] || sQual || '').trim().toUpperCase();
-                    if (!destino || ignorados.includes(destino)) return;
+                    const destinoRaw = String(dePara[sQual] || sQual || '').trim().toUpperCase();
+                    if (!destinoRaw || ignorados.includes(destinoRaw)) return;
+                    const destino = this.resolverNomeOperacao(destinoRaw);
                     if (!mapOps[destino]) {
-                        const hcVal = parseInt(headcounts[destino]) || 0;
+                        const hcVal = parseInt(headcounts[destinoRaw]) || parseInt(headcounts[destino]) || 0;
                         const regraPorOp = getRegraSetor(destino);
                         mapOps[destino] = {
                             nome: destino,
                             hc: hcVal,
                             headcount: hcVal,
-                            regraPorOp
+                            regraPorOp,
+                            origensAgrupadas: [destinoRaw]
                         };
                     }
                 });
@@ -270,20 +299,22 @@ const app = {
                 if (listaSetorial.length > 0) return listaSetorial;
 
                 // Fallback caso ainda não tenha importado o relatório Setorial
-                return Object.values(this.operacoesList || {})
+                const fallbackMap = {};
+                Object.values(this.operacoesList || {})
                     .filter(op => op && op.nome)
-                    .map(op => {
-                        const nome = String(op.nome).trim();
+                    .forEach(op => {
+                        const nomeRaw = String(op.nome).trim().toUpperCase();
+                        const nome = this.resolverNomeOperacao(nomeRaw);
                         const hcVal = parseInt(op.hc !== undefined ? op.hc : (op.headcount !== undefined ? op.headcount : op.max)) || 0;
-                        const regraPorOp = getRegraSetor(nome.toUpperCase());
-                        return {
-                            nome,
-                            hc: hcVal,
-                            headcount: hcVal,
-                            regraPorOp
-                        };
-                    })
-                    .sort((a, b) => a.nome.localeCompare(b.nome));
+                        const regraPorOp = getRegraSetor(nome);
+                        if (!fallbackMap[nome]) {
+                            fallbackMap[nome] = { nome, hc: 0, headcount: 0, regraPorOp, origensAgrupadas: [] };
+                        }
+                        fallbackMap[nome].hc += hcVal;
+                        fallbackMap[nome].headcount += hcVal;
+                        if (!fallbackMap[nome].origensAgrupadas.includes(nomeRaw)) fallbackMap[nome].origensAgrupadas.push(nomeRaw);
+                    });
+                return Object.values(fallbackMap).sort((a, b) => a.nome.localeCompare(b.nome));
             },
 
             syncOperacoesFromSetorial() {
@@ -360,15 +391,35 @@ const app = {
 
             getHeadcountOperacao(opNome) {
                 if (!opNome) return 0;
-                const alvo = String(opNome).trim().toUpperCase();
+                const alvoRaw = String(opNome).trim().toUpperCase();
+                const alvoUnif = typeof this.resolverNomeOperacao === 'function' ? this.resolverNomeOperacao(alvoRaw) : alvoRaw;
                 const dePara = this.config?.deParaSetoresVG || {};
                 const headcounts = this.config?.headcountRH || {};
-                if (headcounts[alvo] !== undefined) return parseInt(headcounts[alvo]) || 0;
-                const keyMatch = Object.keys(headcounts).find(k => String(k).trim().toUpperCase() === alvo);
+                const grupos = Array.isArray(this.config?.operacoesAgrupadas) ? this.config.operacoesAgrupadas : [];
+                const grpObj = grupos.find(g => g && String(g.nome || '').trim().toUpperCase() === alvoUnif);
+
+                if (grpObj && Object.keys(headcounts).length > 0) {
+                    let soma = 0;
+                    Object.keys(headcounts).forEach(k => {
+                        if (this.resolverNomeOperacao(k) === alvoUnif) {
+                            soma += parseInt(headcounts[k]) || 0;
+                        }
+                    });
+                    if (soma > 0) return soma;
+                }
+
+                if (headcounts[alvoUnif] !== undefined) return parseInt(headcounts[alvoUnif]) || 0;
+                if (headcounts[alvoRaw] !== undefined) return parseInt(headcounts[alvoRaw]) || 0;
+                const keyMatch = Object.keys(headcounts).find(k => String(k).trim().toUpperCase() === alvoRaw);
                 if (keyMatch) return parseInt(headcounts[keyMatch]) || 0;
-                const destino = dePara[alvo];
+                const destino = dePara[alvoRaw] || dePara[alvoUnif];
                 if (destino && headcounts[destino] !== undefined) return parseInt(headcounts[destino]) || 0;
-                const opItem = Object.values(this.operacoesList || {}).find(o => String(o.nome || '').trim().toUpperCase() === alvo);
+
+                const sumList = Object.values(this.operacoesList || {})
+                    .filter(o => o && this.resolverNomeOperacao(o.nome) === alvoUnif)
+                    .reduce((acc, o) => acc + (parseInt(o.hc !== undefined ? o.hc : (o.headcount !== undefined ? o.headcount : o.max)) || 0), 0);
+                if (sumList > 0) return sumList;
+                const opItem = Object.values(this.operacoesList || {}).find(o => String(o.nome || '').trim().toUpperCase() === alvoRaw);
                 return opItem ? (parseInt(opItem.hc !== undefined ? opItem.hc : (opItem.headcount !== undefined ? opItem.headcount : opItem.max)) || 0) : 0;
             },
 
@@ -390,7 +441,10 @@ const app = {
                 const tipo = String(user.tipoAcesso || 'Qualidade').trim();
                 const allOpsSetoriais = this.getOperacoesSetoriais();
                 const regras = this.config?.regrasMonitoriaVG || {};
-                const normOp = (v) => String(v || '').trim().toUpperCase();
+                const normOp = (v) => {
+                    const base = String(v || '').trim().toUpperCase();
+                    return typeof this.resolverNomeOperacao === 'function' ? this.resolverNomeOperacao(base) : base;
+                };
                 const isTrackQual = (u) => Boolean(u && !this.isUserOperador(u) && String(u.tipoAcesso || 'Qualidade').trim() === 'Qualidade');
                 const isTrackTrein = (u) => Boolean(u && !this.isUserOperador(u) && String(u.tipoAcesso || '').trim() === 'Treinamento');
 
@@ -486,9 +540,9 @@ const app = {
                 if (tipo === 'Gestor') {
                     const subordinados = (this.users || []).filter(u => String(u.gestorMatricula || '').trim() === String(user.matricula).trim());
                     const opsSet = new Set();
-                    (user.operacoes || []).forEach(op => { if (op) opsSet.add(String(op).trim().toUpperCase()); });
+                    (user.operacoes || []).forEach(op => { if (op) opsSet.add(normOp(op)); });
                     subordinados.forEach(sub => {
-                        (sub.operacoes || []).forEach(op => { if (op) opsSet.add(String(op).trim().toUpperCase()); });
+                        (sub.operacoes || []).forEach(op => { if (op) opsSet.add(normOp(op)); });
                     });
                     const opsArray = Array.from(opsSet).sort();
                     const detalhes = opsArray.map(nome => buildDetalhe(nome, false));
@@ -818,6 +872,9 @@ storage: {
                                     if (localCfg.metaPadraoVG_Monitor !== undefined) app.config.metaPadraoVG_Monitor = localCfg.metaPadraoVG_Monitor;
                                     if (localCfg.metaPadraoVG_Supervisor !== undefined) app.config.metaPadraoVG_Supervisor = localCfg.metaPadraoVG_Supervisor;
                                     if (Array.isArray(localCfg.ignoredSetoresRH)) app.config.ignoredSetoresRH = localCfg.ignoredSetoresRH;
+                                    if (Array.isArray(localCfg.operacoesAgrupadas) && (!Array.isArray(app.config.operacoesAgrupadas) || app.config.operacoesAgrupadas.length === 0)) {
+                                        app.config.operacoesAgrupadas = localCfg.operacoesAgrupadas;
+                                    }
                                     if (localCfg.aliases) app.config.aliases = { ...(app.config.aliases || {}), ...localCfg.aliases };
                                     if (localCfg.headcountRH && (!app.config.headcountRH || Object.keys(app.config.headcountRH).length === 0)) app.config.headcountRH = localCfg.headcountRH;
                                     if (!app.config.presetsGruposAcesso && localCfg.presetsGruposAcesso) app.config.presetsGruposAcesso = localCfg.presetsGruposAcesso;
@@ -5428,36 +5485,51 @@ storage: {
                 },
                 compressAvatarAsync(file) {
                     return new Promise((resolve) => {
-                        const reader = new FileReader();
-                        reader.readAsDataURL(file);
-                        reader.onerror = () => resolve(null);
-                        reader.onload = event => {
-                            if (!file.type || !file.type.startsWith('image/')) {
-                                resolve(event.target.result);
-                                return;
-                            }
-                            const img = new Image();
-                            img.src = event.target.result;
-                            img.onload = () => {
-                                const canvas = document.createElement('canvas');
-                                const MAX_DIM = 360;
-                                let width = img.width;
-                                let height = img.height;
-                                if (width > height) {
-                                    if (width > MAX_DIM) { height *= MAX_DIM / width; width = MAX_DIM; }
-                                } else {
-                                    if (height > MAX_DIM) { width *= MAX_DIM / height; height = MAX_DIM; }
+                        try {
+                            const reader = new FileReader();
+                            reader.onerror = () => resolve(null);
+                            reader.onabort = () => resolve(null);
+                            reader.onload = event => {
+                                const res = event && event.target ? event.target.result : null;
+                                if (!res) return resolve(null);
+                                if (!file.type || !file.type.startsWith('image/')) {
+                                    resolve(res);
+                                    return;
                                 }
-                                canvas.width = Math.max(1, Math.round(width));
-                                canvas.height = Math.max(1, Math.round(height));
-                                const ctx = canvas.getContext('2d');
-                                ctx.imageSmoothingEnabled = true;
-                                ctx.imageSmoothingQuality = 'high';
-                                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                                resolve(canvas.toDataURL('image/jpeg', 0.78));
+                                const img = new Image();
+                                img.onload = () => {
+                                    try {
+                                        const MAX_DIM = 900;
+                                        if (Math.max(img.width, img.height) <= MAX_DIM && file.size && file.size <= 280 * 1024) {
+                                            resolve(res);
+                                            return;
+                                        }
+                                        const canvas = document.createElement('canvas');
+                                        let width = img.width;
+                                        let height = img.height;
+                                        if (width > height) {
+                                            if (width > MAX_DIM) { height *= MAX_DIM / width; width = MAX_DIM; }
+                                        } else {
+                                            if (height > MAX_DIM) { width *= MAX_DIM / height; height = MAX_DIM; }
+                                        }
+                                        canvas.width = Math.max(1, Math.round(width));
+                                        canvas.height = Math.max(1, Math.round(height));
+                                        const ctx = canvas.getContext('2d');
+                                        ctx.imageSmoothingEnabled = true;
+                                        ctx.imageSmoothingQuality = 'high';
+                                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                                        resolve(canvas.toDataURL('image/jpeg', 0.92));
+                                    } catch (errCanvas) {
+                                        resolve(res);
+                                    }
+                                };
+                                img.onerror = () => resolve(res);
+                                img.src = res;
                             };
-                            img.onerror = () => resolve(event.target.result);
-                        };
+                            reader.readAsDataURL(file);
+                        } catch (e) {
+                            resolve(null);
+                        }
                     });
                 },
 
@@ -28353,7 +28425,12 @@ storage: {
                             `}
 
                             <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 space-y-3">
-                                <div class="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Criar / Adicionar Vínculo Manual:</div>
+                                        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
+                                            <div class="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Criar / Adicionar Vínculo Manual:</div>
+                                            <button type="button" onclick="app.ui.abrirModalUnificarOperacoes()" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[10px] font-black cursor-pointer transition" title="Juntar 2, 3 ou mais operações do portal em um único nome">
+                                                <i class="fa-solid fa-object-group mr-1"></i>Juntar 3+ operações em UMA só
+                                            </button>
+                                        </div>
                                 <div>
                                     <label class="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">1. Nome no CSV de Qualidade (DE):</label>
                                     <select id="vg-depara-qual-select" onchange="const inp = document.getElementById('vg-depara-qual-custom'); if(this.value === '__CUSTOM__'){ inp.classList.remove('hidden'); inp.focus(); } else { inp.classList.add('hidden'); inp.value = ''; }" class="w-full p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none focus:border-indigo-500">
@@ -36159,7 +36236,7 @@ storage: {
                     app.syncOperacoesFromSetorial();
                     const opsSetoriais = [...(app.getOperacoesSetoriais() || [])];
                     const rawUserOps = (Array.isArray(u.operacoes) ? u.operacoes : Object.values(u.operacoes || {})).filter(Boolean);
-                    const userOpsUpper = [...new Set(rawUserOps.map(normOp).filter(Boolean))];
+                    const userOpsUpper = [...new Set(rawUserOps.map(op => normOp(typeof app.resolverNomeOperacao === 'function' ? app.resolverNomeOperacao(op) : op)).filter(Boolean))];
                     const knownSetUpper = new Set(opsSetoriais.map(op => normOp(op.nome)));
                     userOpsUpper.forEach(opU => {
                         if (!knownSetUpper.has(opU)) {
@@ -36220,6 +36297,9 @@ storage: {
                                         <input type="checkbox" value="${esc(op.nome)}" data-hc="${hcOp}" data-div="${divisorSeSelecionar}" onchange="app.ui.atualizarPreviewSpanModal()" class="hier-op-check w-4 h-4 accent-indigo-600 rounded shrink-0" ${isChecked ? 'checked' : ''}>
                                         <div class="min-w-0">
                                             <div class="text-sm font-bold text-slate-800 dark:text-white leading-snug break-words">${esc(app.utils.fixEncoding(op.nome))}</div>
+                                            ${Array.isArray(op.origensAgrupadas) && op.origensAgrupadas.length > 1
+                                                ? `<div class="text-[10px] font-bold text-amber-600 dark:text-amber-400 leading-snug">Unifica: ${esc(op.origensAgrupadas.join(' + '))}</div>`
+                                                : ''}
                                             ${partesSub.length > 0
                                                 ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 leading-snug break-words">${esc(partesSub.join(' • '))}</div>`
                                                 : `<div class="text-[10px] text-emerald-500 font-bold">Exclusiva (${esc(frenteLabel)} livre)</div>`}
@@ -36290,6 +36370,248 @@ storage: {
                     if (el) el.textContent = soma;
                 },
 
+                _coletarOperacoesDisponiveisParaUnificar() {
+                    const headcounts = app.config?.headcountRH || {};
+                    const ignorados = Array.isArray(app.config?.ignoredSetoresRH) ? app.config.ignoredSetoresRH : [];
+                    const dePara = app.config?.deParaSetoresVG || {};
+                    const qualidadeRaw = app.visaoGeralData || {};
+                    const grupos = Array.isArray(app.config?.operacoesAgrupadas) ? app.config.operacoesAgrupadas : [];
+                    const nomesGruposVirtuais = new Set(grupos.map(g => String(g?.nome || '').trim().toUpperCase()).filter(Boolean));
+                    const rawMap = new Map();
+
+                    const addRaw = (nomeRaw, hcVal, origemTag) => {
+                        const clean = app.utils && app.utils.fixEncoding
+                            ? app.utils.fixEncoding(String(nomeRaw || '').trim()).toUpperCase()
+                            : String(nomeRaw || '').trim().toUpperCase();
+                        if (!clean || ignorados.includes(clean)) return;
+                        if (nomesGruposVirtuais.has(clean) && headcounts[clean] === undefined && qualidadeRaw[clean] === undefined) return;
+                        const prev = rawMap.get(clean);
+                        const h = parseInt(hcVal) || 0;
+                        if (!prev) {
+                            rawMap.set(clean, { nome: clean, hc: h, origem: origemTag || 'Portal' });
+                        } else {
+                            if (h > prev.hc) prev.hc = h;
+                            if (origemTag && prev.origem.indexOf(origemTag) === -1) prev.origem += ` · ${origemTag}`;
+                        }
+                    };
+
+                    Object.keys(headcounts).forEach(k => addRaw(k, headcounts[k], 'RH'));
+                    Object.keys(qualidadeRaw).forEach(k => {
+                        const mapped = dePara[k];
+                        const target = String(mapped || k || '').trim().toUpperCase();
+                        if (target) addRaw(target, headcounts[target] || 0, mapped ? 'DE/PARA' : 'Qualidade');
+                    });
+                    Object.values(dePara).forEach(dest => {
+                        if (dest) addRaw(dest, headcounts[String(dest).trim().toUpperCase()] || 0, 'DE/PARA');
+                    });
+                    (app.users || []).forEach(u => {
+                        (Array.isArray(u?.operacoes) ? u.operacoes : []).forEach(o => addRaw(o, headcounts[String(o || '').trim().toUpperCase()] || 0, 'Equipe'));
+                    });
+                    (Array.isArray(app.turmasList) ? app.turmasList : Object.values(app.turmasList || {})).forEach(t => {
+                        const opT = t && (t.operacao || t.setor || t.nomeOperacao);
+                        if (opT) addRaw(opT, headcounts[String(opT).trim().toUpperCase()] || 0, 'Turma');
+                    });
+
+                    return Array.from(rawMap.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+                },
+
+                abrirModalUnificarOperacoes(statusFeedback = '') {
+                    const esc = (v) => (app.utils && app.utils.escapeHtml) ? app.utils.escapeHtml(v) : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+                    const grupos = Array.isArray(app.config?.operacoesAgrupadas) ? app.config.operacoesAgrupadas : [];
+                    const todasOps = this._coletarOperacoesDisponiveisParaUnificar();
+
+                    const membroGrupoMap = new Map();
+                    grupos.forEach(g => {
+                        if (!g || !Array.isArray(g.origens)) return;
+                        g.origens.forEach(o => membroGrupoMap.set(String(o || '').trim().toUpperCase(), g.nome));
+                    });
+
+                    const gruposCardsHtml = grupos.length === 0
+                        ? `<div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 text-xs text-slate-400 italic">Nenhum agrupamento configurado ainda. Marque 2, 3 ou mais operações abaixo e defina como serão chamadas.</div>`
+                        : grupos.map(g => {
+                            const origens = Array.isArray(g.origens) ? g.origens : [];
+                            const totalHc = app.getHeadcountOperacao(g.nome);
+                            return `
+                                <div class="p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-800/80 flex items-start justify-between gap-3">
+                                    <div class="min-w-0 flex-1">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <span class="text-[10px] font-bold uppercase text-amber-800 dark:text-amber-300">Chamadas DE:</span>
+                                            <span class="px-2.5 py-0.5 rounded-lg bg-amber-400/90 text-slate-950 text-[11px] font-black uppercase">${esc(g.nome)}</span>
+                                            <span class="text-[11px] font-extrabold text-amber-800 dark:text-amber-300 tabular-nums">${totalHc} op. somados</span>
+                                        </div>
+                                        <div class="flex flex-wrap gap-1 mt-1.5">
+                                            ${origens.map(o => `<span class="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-amber-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200">${esc(o)}</span>`).join('')}
+                                        </div>
+                                    </div>
+                                    <button type="button" onclick="app.ui.removerAgrupamentoOperacoes('${esc(g.id)}')" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-white hover:bg-red-50 dark:bg-slate-800 dark:hover:bg-red-950/50 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 text-[11px] font-bold cursor-pointer transition" title="Desfazer sem perder nenhuma configuração anterior">
+                                        <i class="fa-solid fa-link-slash mr-1"></i>Desfazer
+                                    </button>
+                                </div>
+                            `;
+                        }).join('');
+
+                    const opsCheckListHtml = todasOps.map(op => {
+                        const emGrupo = membroGrupoMap.get(op.nome);
+                        return `
+                            <label data-op-search="${esc(op.nome.toLowerCase())}" class="unif-op-row flex items-center justify-between gap-3 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-amber-400 cursor-pointer transition">
+                                <div class="flex items-center gap-2.5 min-w-0">
+                                    <input type="checkbox" value="${esc(op.nome)}" data-hc="${op.hc}" onchange="this.closest('label').classList.toggle('border-amber-500', this.checked); this.closest('label').classList.toggle('bg-amber-50/40', this.checked); app.ui.atualizarPreviewUnificarOps();" class="unif-op-check w-4 h-4 accent-amber-500 rounded shrink-0">
+                                    <div class="min-w-0">
+                                        <div class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${esc(op.nome)}</div>
+                                        <div class="text-[10px] text-slate-400 truncate">${esc(op.origem)}${emGrupo ? ` • <span class="text-amber-600 dark:text-amber-400 font-bold">Chamada de: ${esc(emGrupo)}</span>` : ''}</div>
+                                    </div>
+                                </div>
+                                <span class="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-[10px] font-black text-slate-700 dark:text-slate-200 tabular-nums shrink-0">${op.hc} op.</span>
+                            </label>
+                        `;
+                    }).join('');
+
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-object-group text-amber-500 mr-2"></i> Unificar Operações (Apelido Agrupador)`;
+                    document.getElementById('modal-content').innerHTML = `
+                        <div class="space-y-4">
+                            <div class="p-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 flex items-start gap-2.5">
+                                <i class="fa-solid fa-shield-check text-emerald-600 mt-0.5"></i>
+                                <div>Suas configurações atuais (<strong>DE/PARA</strong>, <strong>Metas</strong>, <strong>RH</strong> e vínculos originais dos colaboradores) são mantidas intactas. Escolha abaixo quais operações passarão a ser chamadas por um único nome no Organograma, Operações e Span.</div>
+                            </div>
+
+                            ${statusFeedback ? `
+                                <div class="p-3 rounded-xl bg-amber-100 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 text-xs font-bold text-amber-900 dark:text-amber-200">
+                                    <i class="fa-solid fa-circle-check mr-1.5 text-amber-600"></i>${esc(statusFeedback)}
+                                </div>
+                            ` : ''}
+
+                            <div>
+                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400 mb-2">Regras Ativas (${grupos.length})</div>
+                                <div class="space-y-2 max-h-40 overflow-y-auto custom-scrollbar pr-1">${gruposCardsHtml}</div>
+                            </div>
+
+                            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-3">
+                                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div class="text-[11px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">1. Lista de Todas as Operações (${todasOps.length})</div>
+                                    <div id="unif-preview-resumo" class="text-[11px] font-extrabold text-amber-700 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/50 px-2.5 py-0.5 rounded-full">0 selecionada(s) · 0 op.</div>
+                                </div>
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-[11px] text-slate-500 dark:text-slate-400">Marque 2, 3 ou mais operações:</span>
+                                    <input type="text" oninput="app.ui.filtrarListaUnificarOps(this.value)" placeholder="Buscar operação..." class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none w-52 dark:text-white">
+                                </div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto custom-scrollbar pr-1">
+                                    ${opsCheckListHtml || '<div class="col-span-2 text-center text-xs text-slate-400 italic py-4">Nenhuma operação encontrada na base atual.</div>'}
+                                </div>
+
+                                <div class="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                                    <label class="block text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">2. Essas operações selecionadas serão chamadas DE:</label>
+                                    <input type="text" id="unif-nome-grupo" placeholder="Digite o nome único (ex.: HOSPITAIS ou BULLA - WEX)" class="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-xs font-black uppercase text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-amber-500">
+                                    <div id="unif-sugestoes-chips" class="flex flex-wrap gap-1.5"></div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    document.getElementById('modal-actions').innerHTML = `
+                        <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer">Fechar</button>
+                        <button type="button" onclick="app.ui.salvarAgrupamentoOperacoes()" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black shadow-sm cursor-pointer transition"><i class="fa-solid fa-check mr-1.5"></i>Salvar Regra</button>
+                    `;
+                    const gm = document.getElementById('global-modal');
+                    const box = gm ? gm.firstElementChild : null;
+                    if (box) {
+                        box.classList.remove('max-w-lg');
+                        box.classList.add('max-w-4xl');
+                    }
+                    if (gm && !gm._wideObs) {
+                        gm._wideObs = new MutationObserver(() => {
+                            if (gm.classList.contains('hidden') && gm.firstElementChild) {
+                                gm.firstElementChild.classList.remove('max-w-4xl');
+                                gm.firstElementChild.classList.add('max-w-lg');
+                            }
+                        });
+                        gm._wideObs.observe(gm, { attributes: true, attributeFilter: ['class'] });
+                    }
+                    gm.classList.remove('hidden');
+                },
+
+                filtrarListaUnificarOps(termo = '') {
+                    const q = String(termo || '').trim().toLowerCase();
+                    document.querySelectorAll('#modal-content .unif-op-row').forEach(row => {
+                        const hay = row.getAttribute('data-op-search') || '';
+                        row.style.display = (!q || hay.includes(q)) ? '' : 'none';
+                    });
+                },
+
+                atualizarPreviewUnificarOps() {
+                    const checks = Array.from(document.querySelectorAll('#modal-content .unif-op-check:checked'));
+                    const soma = checks.reduce((acc, c) => acc + (parseInt(c.getAttribute('data-hc')) || 0), 0);
+                    const el = document.getElementById('unif-preview-resumo');
+                    if (el) el.textContent = `${checks.length} selecionada(s) · ${soma} op.`;
+                    const chipsBox = document.getElementById('unif-sugestoes-chips');
+                    if (chipsBox) {
+                        const esc = (v) => (app.utils && app.utils.escapeHtml) ? app.utils.escapeHtml(v) : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+                        chipsBox.innerHTML = checks.slice(0, 4).map(c => {
+                            const val = String(c.value || '').trim();
+                            return `<button type="button" onclick="const inp=document.getElementById('unif-nome-grupo'); if(inp) inp.value=this.getAttribute('data-nome');" data-nome="${esc(val)}" class="px-2 py-0.5 rounded-lg bg-slate-200/80 hover:bg-amber-200 dark:bg-slate-700 dark:hover:bg-amber-900/50 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer transition" title="Usar este nome">Usar: ${esc(val)}</button>`;
+                        }).join('');
+                    }
+                },
+
+                salvarAgrupamentoOperacoes() {
+                    const nomeRaw = document.getElementById('unif-nome-grupo')?.value || '';
+                    const nomeGrupo = (app.utils && app.utils.fixEncoding ? app.utils.fixEncoding(nomeRaw) : nomeRaw).trim().toUpperCase();
+                    const selecionadas = Array.from(document.querySelectorAll('#modal-content .unif-op-check:checked'))
+                        .map(c => String(c.value || '').trim().toUpperCase())
+                        .filter(Boolean);
+
+                    if (!nomeGrupo || nomeGrupo.length < 2) {
+                        return app.ui.showAlert("Atenção", "Informe como essas operações selecionadas serão chamadas (ex.: HOSPITAIS).", "warning");
+                    }
+
+                    if (!app.config || typeof app.config !== 'object') app.config = {};
+                    if (!Array.isArray(app.config.operacoesAgrupadas)) app.config.operacoesAgrupadas = [];
+
+                    const existingIdx = app.config.operacoesAgrupadas.findIndex(g => g && String(g.nome || '').trim().toUpperCase() === nomeGrupo);
+                    if (existingIdx === -1 && selecionadas.length < 2) {
+                        return app.ui.showAlert("Atenção", "Selecione pelo menos 2 operações para juntar em uma única operação.", "warning");
+                    }
+                    if (selecionadas.length === 0) {
+                        return app.ui.showAlert("Atenção", "Selecione ao menos 1 operação para adicionar.", "warning");
+                    }
+
+                    const selSet = new Set(selecionadas);
+                    app.config.operacoesAgrupadas = app.config.operacoesAgrupadas
+                        .map(g => {
+                            if (!g || !Array.isArray(g.origens)) return null;
+                            if (String(g.nome || '').trim().toUpperCase() === nomeGrupo) return g;
+                            const kept = g.origens.filter(o => !selSet.has(String(o || '').trim().toUpperCase()));
+                            return kept.length >= 2 ? { ...g, origens: kept } : null;
+                        })
+                        .filter(Boolean);
+
+                    if (existingIdx !== -1) {
+                        const target = app.config.operacoesAgrupadas.find(g => String(g.nome || '').trim().toUpperCase() === nomeGrupo);
+                        if (target) {
+                            target.origens = Array.from(new Set([...(target.origens || []), ...selecionadas]));
+                        } else {
+                            app.config.operacoesAgrupadas.push({ id: `grp_${Date.now()}`, nome: nomeGrupo, origens: selecionadas });
+                        }
+                    } else {
+                        app.config.operacoesAgrupadas.push({ id: `grp_${Date.now()}`, nome: nomeGrupo, origens: selecionadas });
+                    }
+
+                    // Mantém intactos app.users, headcountRH, DE/PARA e metas originais: tudo resolve em tempo real via app.resolverNomeOperacao()
+                    app.storage.saveConfig();
+                    app.syncOperacoesFromSetorial();
+                    app.ui._refreshSpanOrHierarquiaInPlace();
+                    this.abrirModalUnificarOperacoes(`${selecionadas.length} operações agora são chamadas de "${nomeGrupo}" (${app.getHeadcountOperacao(nomeGrupo)} op.) — configurações atuais preservadas.`);
+                    if (app.ui.showToast) app.ui.showToast(`Regra salva: "${nomeGrupo}"!`, "success");
+                },
+
+                removerAgrupamentoOperacoes(grpId) {
+                    if (!app.config || !Array.isArray(app.config.operacoesAgrupadas)) return;
+                    app.config.operacoesAgrupadas = app.config.operacoesAgrupadas.filter(g => String(g.id) !== String(grpId));
+                    app.storage.saveConfig();
+                    app.syncOperacoesFromSetorial();
+                    app.ui._refreshSpanOrHierarquiaInPlace();
+                    this.abrirModalUnificarOperacoes('Regra removida! As operações originais foram restauradas sem alterações.');
+                    if (app.ui.showToast) app.ui.showToast("Agrupamento desfeito!", "info");
+                },
+
                 salvarOperacoesMonitorHierarquia(matricula) {
                     const normMat = app.storage._normalizeMat(matricula);
                     const matches = (app.users || []).filter(x => x && app.storage._normalizeMat(x.matricula) === normMat);
@@ -36353,17 +36675,31 @@ storage: {
                 },
 
                 abrirModalAlocarEquipeGestor(matriculaGestor) {
-                    const gestor = app.users.find(x => x.matricula === matriculaGestor);
+                    const normMat = app.storage._normalizeMat(matriculaGestor);
+                    const gestor = app.users.find(x => app.storage._normalizeMat(x.matricula) === normMat);
                     if (!gestor) return;
-                    const elegiveis = app.users.filter(u => u.matricula !== matriculaGestor && !['Gerente', 'Gestor'].includes(u.tipoAcesso || 'Qualidade'));
+                    const liderEhGerente = (gestor.tipoAcesso || '') === 'Gerente';
+                    const elegiveis = app.users.filter(u => {
+                        if (app.storage._normalizeMat(u.matricula) === normMat) return false;
+                        const role = u.tipoAcesso || 'Qualidade';
+                        if (role === 'Gerente' || role === 'Operador') return false;
+                        if (!liderEhGerente && role === 'Gestor') return false;
+                        return true;
+                    });
 
                     const rowsHtml = elegiveis.map(u => {
-                        const isMembro = u.gestorMatricula === matriculaGestor;
-                        const outroGestor = u.gestorMatricula && u.gestorMatricula !== matriculaGestor ? app.users.find(g => g.matricula === u.gestorMatricula) : null;
+                        const isMembro = app.storage._normalizeMat(u.gestorMatricula) === normMat;
+                        const outroGestor = u.gestorMatricula && app.storage._normalizeMat(u.gestorMatricula) !== normMat
+                            ? app.users.find(g => app.storage._normalizeMat(g.matricula) === app.storage._normalizeMat(u.gestorMatricula))
+                            : null;
                         const sp = app.getSpanUsuario(u);
                         const cargo = u.tipoAcesso || 'Qualidade';
                         const rotuloCargo = cargo === 'Treinamento' ? `Treinamento • ${u.subclasse || 'Instrutor'}` : cargo;
-                        const badgeColor = cargo === 'Treinamento' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300';
+                        const badgeColor = cargo === 'Treinamento'
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                            : (cargo === 'Dev' ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300'
+                            : (cargo === 'Gestor' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                            : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'));
                         return `
                             <label class="flex items-center justify-between gap-3 p-3 rounded-2xl border ${isMembro ? 'border-amber-500 bg-amber-50/40 dark:bg-amber-900/20' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'} cursor-pointer hover:border-amber-400 transition">
                                 <div class="flex items-center gap-3 min-w-0">
@@ -36374,7 +36710,7 @@ storage: {
                                             <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${badgeColor}">${rotuloCargo}</span>
                                         </div>
                                         <div class="text-[10px] text-slate-400 truncate">
-                                            ${outroGestor ? `Atualmente com: <strong>${outroGestor.nome}</strong>` : (isMembro ? '<span class="text-amber-600 font-bold">Já na equipe deste Gestor</span>' : 'Sem gestor definido')}
+                                            ${outroGestor ? `Atualmente com: <strong>${outroGestor.nome}</strong>` : (isMembro ? '<span class="text-amber-600 font-bold">Já na equipe deste líder</span>' : 'Sem gestor definido')}
                                         </div>
                                     </div>
                                 </div>
@@ -36383,33 +36719,40 @@ storage: {
                         `;
                     }).join('');
 
-                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-users-gear text-amber-500 mr-2"></i> Alocar Equipe — Gestor(a) ${gestor.nome}`;
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-users-gear text-amber-500 mr-2"></i> Alocar Equipe — ${liderEhGerente ? 'Gerente' : 'Gestor(a)'} ${gestor.nome}`;
                     document.getElementById('modal-content').innerHTML = `
-                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">Marque os colaboradores de <strong>Qualidade</strong> e <strong>Treinamento</strong> que respondem diretamente a <strong>${gestor.nome}</strong> na hierarquia:</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">Marque os colaboradores (incluindo <strong>Dev</strong>${liderEhGerente ? ', <strong>Gestores</strong>' : ''}, <strong>Qualidade</strong> e <strong>Treinamento</strong>) que respondem diretamente a <strong>${gestor.nome}</strong> na hierarquia:</p>
                         <div class="grid grid-cols-1 gap-2.5 max-h-[380px] overflow-y-auto custom-scrollbar pr-1">
                             ${rowsHtml || '<div class="text-center text-slate-400 italic p-6">Nenhum colaborador elegível encontrado.</div>'}
                         </div>
                     `;
                     document.getElementById('modal-actions').innerHTML = `
                         <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-sm">Cancelar</button>
-                        <button type="button" onclick="app.ui.salvarEquipeGestorHierarquia('${gestor.matricula}')" class="px-6 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-sm shadow-lg">Salvar Equipe do Gestor</button>
+                        <button type="button" onclick="app.ui.salvarEquipeGestorHierarquia('${gestor.matricula}')" class="px-6 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-sm shadow-lg">Salvar Equipe</button>
                     `;
                     document.getElementById('global-modal').classList.remove('hidden');
                 },
 
                 salvarEquipeGestorHierarquia(matriculaGestor) {
-                    const selecionados = new Set(Array.from(document.querySelectorAll('.hier-membro-check:checked')).map(c => c.value));
+                    const normMat = app.storage._normalizeMat(matriculaGestor);
+                    const gestor = app.users.find(x => app.storage._normalizeMat(x.matricula) === normMat);
+                    const liderEhGerente = (gestor?.tipoAcesso || '') === 'Gerente';
+                    const selecionados = new Set(Array.from(document.querySelectorAll('.hier-membro-check:checked')).map(c => app.storage._normalizeMat(c.value)));
                     const alterados = [];
                     const nowIso = new Date().toISOString();
                     app.users.forEach(u => {
-                        if (['Gerente', 'Gestor'].includes(u.tipoAcesso || 'Qualidade')) return;
-                        if (selecionados.has(u.matricula)) {
-                            if (u.gestorMatricula !== matriculaGestor) {
-                                u.gestorMatricula = matriculaGestor;
+                        const role = u.tipoAcesso || 'Qualidade';
+                        if (role === 'Gerente' || role === 'Operador') return;
+                        if (!liderEhGerente && role === 'Gestor') return;
+                        const uNorm = app.storage._normalizeMat(u.matricula);
+                        const curGestorNorm = app.storage._normalizeMat(u.gestorMatricula);
+                        if (selecionados.has(uNorm)) {
+                            if (curGestorNorm !== normMat) {
+                                u.gestorMatricula = gestor ? gestor.matricula : matriculaGestor;
                                 u.atualizadoEm = nowIso;
                                 alterados.push(u);
                             }
-                        } else if (u.gestorMatricula === matriculaGestor) {
+                        } else if (curGestorNorm === normMat) {
                             u.gestorMatricula = null;
                             u.atualizadoEm = nowIso;
                             alterados.push(u);
@@ -36418,12 +36761,12 @@ storage: {
                     document.getElementById('global-modal').classList.add('hidden');
                     app.ui._refreshSpanOrHierarquiaInPlace();
                     if (app.ui && app.ui.showToast) {
-                        app.ui.showToast("Equipe do gestor atualizada!", "success");
+                        app.ui.showToast("Equipe atualizada!", "success");
                     }
                     if (alterados.length > 0) {
                         if (app.jovemAprendizAudit) {
-                            const detalhes = alterados.map(u => `${u.nome} (#${u.matricula}): ${u.gestorMatricula === matriculaGestor ? 'Vinculado ao gestor' : 'Desvinculado do gestor'}`);
-                            app.jovemAprendizAudit.registrarSeAplicavel('Alocação de Equipe (Hierarquia)', gestor, detalhes, 'hierarquia');
+                            const detalhes = alterados.map(u => `${u.nome} (#${u.matricula}): ${app.storage._normalizeMat(u.gestorMatricula) === normMat ? 'Vinculado à liderança' : 'Desvinculado da liderança'}`);
+                            app.jovemAprendizAudit.registrarSeAplicavel('Alocação de Equipe (Hierarquia)', gestor || { nome: matriculaGestor, matricula: matriculaGestor }, detalhes, 'hierarquia');
                         }
                         Promise.all(alterados.map(u => app.storage.saveUserByMatricula(u.matricula, {
                             gestorMatricula: u.gestorMatricula || null,
@@ -36444,7 +36787,9 @@ storage: {
                     const u = app.users.find(x => app.storage._normalizeMat(x.matricula) === normMat);
                     if (!u) return;
                     const cargo = u.tipoAcesso || 'Qualidade';
-                    const gestores = app.users.filter(g => (g.tipoAcesso || 'Qualidade') === 'Gestor' && g.matricula !== u.matricula);
+                    const lideresGerentes = app.users.filter(g => (g.tipoAcesso || '') === 'Gerente' && app.storage._normalizeMat(g.matricula) !== normMat);
+                    const lideresGestores = app.users.filter(g => (g.tipoAcesso || '') === 'Gestor' && app.storage._normalizeMat(g.matricula) !== normMat);
+                    const curGestorNorm = app.storage._normalizeMat(u.gestorMatricula);
                     const selCls = 'w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 outline-none focus:border-indigo-500';
                     document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-user-pen text-indigo-500 mr-2"></i> ${u.nome}`;
                     document.getElementById('modal-content').innerHTML = `
@@ -36463,12 +36808,13 @@ storage: {
                                 </select>
                             </div>
                             <div>
-                                <label class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Responde a (Gestor)</label>
+                                <label class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Responde a (Gerente ou Gestor)</label>
                                 <select id="hier-edit-gestor" class="${selCls}">
-                                    <option value="">Sem gestor</option>
-                                    ${gestores.map(g => `<option value="${g.matricula}" ${u.gestorMatricula === g.matricula ? 'selected' : ''}>${g.nome}</option>`).join('')}
+                                    <option value="">Sem superior vinculado</option>
+                                    ${lideresGerentes.map(g => `<option value="${g.matricula}" ${curGestorNorm === app.storage._normalizeMat(g.matricula) ? 'selected' : ''}>Gerente: ${g.nome}</option>`).join('')}
+                                    ${lideresGestores.map(g => `<option value="${g.matricula}" ${curGestorNorm === app.storage._normalizeMat(g.matricula) ? 'selected' : ''}>Supervisor/Gestor: ${g.nome}</option>`).join('')}
                                 </select>
-                                <p class="text-[11px] text-slate-400 mt-1.5">Ignorado para Gestor e Gerente.</p>
+                                <p class="text-[11px] text-slate-400 mt-1.5">Permite colocar <strong>Dev</strong>, <strong>Gestor</strong> e equipe diretamente abaixo do <strong>Gerente</strong> (ou abaixo de um Gestor). Ignorado apenas para Gerente.</p>
                             </div>
                         </div>
                     `;
@@ -36511,7 +36857,14 @@ storage: {
                     } else {
                         u.subclasse = null;
                     }
-                    u.gestorMatricula = (novoCargo === 'Gerente' || novoCargo === 'Gestor') ? null : (novoGestor || null);
+                    if (novoCargo === 'Gerente') {
+                        u.gestorMatricula = null;
+                    } else if (novoCargo === 'Gestor') {
+                        const supObj = novoGestor ? app.users.find(x => app.storage._normalizeMat(x.matricula) === app.storage._normalizeMat(novoGestor)) : null;
+                        u.gestorMatricula = (supObj && supObj.tipoAcesso === 'Gerente') ? supObj.matricula : null;
+                    } else {
+                        u.gestorMatricula = novoGestor || null;
+                    }
                     const nowRoleTs = Date.now();
                     u.roleUpdatedAt = nowRoleTs;
                     u.atualizadoEm = new Date().toISOString();
@@ -40423,6 +40776,1247 @@ storage: {
                 },
 
 
+                _hierarquiaViewMode: 'organograma',
+                _orgGestorFilter: 'todos',
+                _orgRoleFilter: 'todos',
+                _orgSearch: '',
+                _orgZoom: 1,
+                _orgCollapsed: {},
+
+                setHierarquiaViewMode(mode = 'organograma') {
+                    this._hierarquiaViewMode = (mode === 'lista') ? 'lista' : 'organograma';
+                    this._refreshSpanOrHierarquiaInPlace();
+                },
+
+                setOrgFilter(patch = {}) {
+                    if (Object.prototype.hasOwnProperty.call(patch, 'gestor')) this._orgGestorFilter = patch.gestor || 'todos';
+                    if (Object.prototype.hasOwnProperty.call(patch, 'role')) this._orgRoleFilter = patch.role || 'todos';
+                    if (Object.prototype.hasOwnProperty.call(patch, 'search')) this._orgSearch = String(patch.search || '');
+                    this._refreshSpanOrHierarquiaInPlace();
+                },
+
+                toggleOrgCollapse(key) {
+                    if (!key) return;
+                    if (!this._orgCollapsed || typeof this._orgCollapsed !== 'object') this._orgCollapsed = {};
+                    if (this._orgCollapsed[key]) delete this._orgCollapsed[key];
+                    else this._orgCollapsed[key] = true;
+                    this._refreshSpanOrHierarquiaInPlace();
+                },
+
+                stepOrgZoom(delta) {
+                    const next = Math.max(0.55, Math.min(1.35, Number(((this._orgZoom || 1) + delta).toFixed(2))));
+                    this._orgZoom = next;
+                    const canvas = document.getElementById('org-canvas');
+                    const lbl = document.getElementById('org-zoom-label');
+                    if (canvas) canvas.style.transform = `scale(${next})`;
+                    if (lbl) lbl.textContent = `${Math.round(next * 100)}%`;
+                    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._drawOrgConnectors());
+                    else this._drawOrgConnectors();
+                },
+
+                resetOrgZoom() {
+                    this._orgZoom = 1;
+                    const canvas = document.getElementById('org-canvas');
+                    const lbl = document.getElementById('org-zoom-label');
+                    if (canvas) canvas.style.transform = 'scale(1)';
+                    if (lbl) lbl.textContent = '100%';
+                    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._drawOrgConnectors());
+                    else this._drawOrgConnectors();
+                },
+
+                centerOrgView() {
+                    this.resetOrgZoom();
+                    const vp = document.getElementById('org-viewport');
+                    if (vp) {
+                        const targetLeft = Math.max(0, (vp.scrollWidth - vp.clientWidth) / 2);
+                        vp.scrollTo({ left: targetLeft, top: 0, behavior: 'smooth' });
+                    }
+                    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._drawOrgConnectors());
+                },
+
+                _getOrgCargoLabel(u, baseRole) {
+                    const custom = String(u?.cargo || '').trim();
+                    const customLow = custom.toLowerCase();
+                    if (baseRole === 'Gerente') return 'GERENTE DE QUALIDADE E TREINAMENTO';
+                    if (baseRole === 'Gestor') {
+                        if (!custom || customLow === 'gestor' || customLow.includes('supervisor') || customLow === 'qualidade' || customLow === 'treinamento' || customLow.includes('operador')) {
+                            return 'SUPERVISOR DE QUALIDADE E TREINAMENTO';
+                        }
+                        return custom.toUpperCase();
+                    }
+                    if (baseRole === 'Dev') {
+                        if (!custom || customLow === 'dev' || customLow.includes('desenvolvimento')) return 'ANALISTA DE DADOS';
+                        return custom.toUpperCase();
+                    }
+                    if (custom && !customLow.includes('operador')) return custom.toUpperCase();
+                    if (baseRole === 'Treinamento') return u?.subclasse === 'Analista' ? 'ANALISTA DE TREINAMENTO' : 'INSTRUTOR DE TREINAMENTO';
+                    if (baseRole === 'Qualidade') return 'MONITOR DE CALL CENTER';
+                    if (baseRole === 'Jovem Aprendiz') return 'JOVEM APRENDIZ';
+                    if (baseRole === 'R&S') return 'RECRUTAMENTO & SELEÇÃO';
+                    return String(baseRole || 'EQUIPE').toUpperCase();
+                },
+
+                _getOrgRolePalette(baseRole) {
+                    const map = {
+                        Gerente: { ring: 'ring-rose-500', hexRing: '#f43f5e', topPill: 'bg-[#0f3d75] dark:bg-rose-900 text-white', hexTop: '#0f3d75', subPill: 'bg-rose-600 text-white', hexSub: '#e11d48', badge: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800' },
+                        Gestor: { ring: 'ring-[#0f3d75] dark:ring-indigo-400', hexRing: '#0f3d75', topPill: 'bg-[#0f3d75] dark:bg-indigo-900 text-white', hexTop: '#0f3d75', subPill: 'bg-[#366fb5] dark:bg-indigo-600 text-white', hexSub: '#366fb5', badge: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800' },
+                        Treinamento: { ring: 'ring-emerald-600 dark:ring-emerald-400', hexRing: '#059669', topPill: 'bg-[#0f3d75] dark:bg-slate-800 text-white', hexTop: '#0f3d75', subPill: 'bg-emerald-600 text-white', hexSub: '#059669', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800' },
+                        Qualidade: { ring: 'ring-blue-600 dark:ring-sky-400', hexRing: '#2563eb', topPill: 'bg-[#0f3d75] dark:bg-slate-800 text-white', hexTop: '#0f3d75', subPill: 'bg-[#366fb5] dark:bg-blue-600 text-white', hexSub: '#366fb5', badge: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800' },
+                        'Jovem Aprendiz': { ring: 'ring-cyan-500', hexRing: '#06b6d4', topPill: 'bg-[#0f3d75] dark:bg-slate-800 text-white', hexTop: '#0f3d75', subPill: 'bg-cyan-600 text-white', hexSub: '#0891b2', badge: 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/50 dark:text-cyan-300 dark:border-cyan-800' },
+                        'R&S': { ring: 'ring-pink-500', hexRing: '#ec4899', topPill: 'bg-[#0f3d75] dark:bg-slate-800 text-white', hexTop: '#0f3d75', subPill: 'bg-pink-600 text-white', hexSub: '#db2777', badge: 'bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-950/50 dark:text-pink-300 dark:border-pink-800' },
+                        Dev: { ring: 'ring-violet-600', hexRing: '#7c3aed', topPill: 'bg-[#0f3d75] dark:bg-slate-800 text-white', hexTop: '#0f3d75', subPill: 'bg-violet-600 text-white', hexSub: '#7c3aed', badge: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800' }
+                    };
+                    return map[baseRole] || map.Qualidade;
+                },
+
+                _buildOrgTreeData({ gerentes, gestores, operacionais, opsSetoriais, cargoDe }) {
+                    const normMat = (m) => {
+                        const base = app.storage?._normalizeMat
+                            ? app.storage._normalizeMat(m)
+                            : String(m || '').trim().toUpperCase();
+                        return base.replace(/^0+(?=\d)/, '');
+                    };
+                    const normOp = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+
+                    const hcByOp = {};
+                    (opsSetoriais || []).forEach(o => {
+                        if (o && o.nome) hcByOp[normOp(o.nome)] = parseInt(o.headcount, 10) || 0;
+                    });
+
+                    // Garante unicidade absoluta por matrícula (nenhum gerente, gestor ou monitor se repete)
+                    const seenMats = new Set();
+                    const gerentesDedup = [];
+                    (gerentes || []).forEach(u => {
+                        const k = normMat(u.matricula);
+                        if (!k || seenMats.has(k)) return;
+                        seenMats.add(k);
+                        gerentesDedup.push(u);
+                    });
+
+                    const gestoresDedup = [];
+                    const gestorMatMap = new Map();
+                    (gestores || []).forEach(u => {
+                        const k = normMat(u.matricula);
+                        if (!k || seenMats.has(k)) return;
+                        seenMats.add(k);
+                        gestoresDedup.push(u);
+                        gestorMatMap.set(k, u);
+                    });
+
+                    const teamMembers = [];
+                    (operacionais || []).forEach(u => {
+                        if (cargoDe(u) === 'Operador') return;
+                        const k = normMat(u.matricula);
+                        if (!k || seenMats.has(k)) return;
+                        seenMats.add(k);
+                        teamMembers.push(u);
+                    });
+
+                    const membersByGestor = new Map();
+                    gestoresDedup.forEach(g => membersByGestor.set(normMat(g.matricula), []));
+                    const gerenteMatSet = new Set(gerentesDedup.map(g => normMat(g.matricula)));
+                    const gerenteDirectStaffRaw = [];
+                    const semGestorMembers = [];
+
+                    teamMembers.forEach(u => {
+                        const gm = normMat(u.gestorMatricula);
+                        const roleU = cargoDe(u);
+                        if (gm && membersByGestor.has(gm)) {
+                            membersByGestor.get(gm).push(u);
+                        } else if ((gm && gerenteMatSet.has(gm)) || (!gm && gerentesDedup.length > 0 && (roleU === 'Jovem Aprendiz' || roleU === 'Dev'))) {
+                            gerenteDirectStaffRaw.push(u);
+                        } else {
+                            semGestorMembers.push(u);
+                        }
+                    });
+                    const staffWeight = { Dev: 0, 'Jovem Aprendiz': 1, 'R&S': 2 };
+                    gerenteDirectStaffRaw.sort((a, b) => {
+                        const wa = staffWeight[cargoDe(a)] ?? 9;
+                        const wb = staffWeight[cargoDe(b)] ?? 9;
+                        if (wa !== wb) return wa - wb;
+                        return app.utils.fixEncoding(a.nome).localeCompare(app.utils.fixEncoding(b.nome), 'pt-BR');
+                    });
+
+                    const gFilter = this._orgGestorFilter || 'todos';
+                    const rFilter = this._orgRoleFilter || 'todos';
+                    const qNorm = normOp(this._orgSearch || '');
+
+                    const matchesMember = (u) => {
+                        const role = cargoDe(u);
+                        if (rFilter !== 'todos' && role !== rFilter) return false;
+                        if (qNorm) {
+                            const cargoLbl = this._getOrgCargoLabel(u, role);
+                            const opsStr = (Array.isArray(u.operacoes) ? u.operacoes : []).join(' ');
+                            const hay = normOp(`${app.utils.fixEncoding(u.nome)} ${u.matricula} ${role} ${cargoLbl} ${opsStr}`);
+                            if (!hay.includes(qNorm)) return false;
+                        }
+                        return true;
+                    };
+
+                    // Agrupa colaboradores por operação (monitores/treinadores que atendem múltiplas operações aparecem em cada operação que atuam)
+                    const roleWeight = { Treinamento: 0, Qualidade: 1, 'Jovem Aprendiz': 2, 'R&S': 3, Dev: 4 };
+                    const groupMembersUnique = (list) => {
+                        const groups = new Map();
+                        (list || []).filter(matchesMember).forEach(u => {
+                            const rawOps = Array.isArray(u.operacoes) ? u.operacoes : [];
+                            const uniqueOpsMap = new Map();
+                            rawOps.forEach(o => {
+                                const resolved = typeof app.resolverNomeOperacao === 'function' ? app.resolverNomeOperacao(o) : o;
+                                const clean = app.utils.fixEncoding(String(resolved || '').trim()).toUpperCase();
+                                const n = normOp(clean);
+                                if (n && !uniqueOpsMap.has(n)) uniqueOpsMap.set(n, clean);
+                            });
+
+                            const opEntries = Array.from(uniqueOpsMap.entries()).sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
+                            const targetEntries = opEntries.length > 0 ? opEntries : [['__SEM_OP__', 'SEM OPERAÇÃO']];
+
+                            targetEntries.forEach(([grpKey, grpTitle]) => {
+                                if (!groups.has(grpKey)) {
+                                    groups.set(grpKey, {
+                                        key: grpKey,
+                                        nome: grpTitle,
+                                        opsList: grpKey === '__SEM_OP__' ? [] : [grpTitle],
+                                        isMultiOp: false,
+                                        hc: grpKey === '__SEM_OP__' ? 0 : (hcByOp[grpKey] || 0),
+                                        members: []
+                                    });
+                                }
+                                groups.get(grpKey).members.push(u);
+                            });
+                        });
+
+                        const cols = Array.from(groups.values()).sort((a, b) => {
+                            if (a.key === '__SEM_OP__') return 1;
+                            if (b.key === '__SEM_OP__') return -1;
+                            return a.nome.localeCompare(b.nome, 'pt-BR');
+                        });
+
+                        cols.forEach(col => {
+                            col.members.sort((a, b) => {
+                                const wa = roleWeight[cargoDe(a)] ?? 9;
+                                const wb = roleWeight[cargoDe(b)] ?? 9;
+                                if (wa !== wb) return wa - wb;
+                                return app.utils.fixEncoding(a.nome).localeCompare(app.utils.fixEncoding(b.nome), 'pt-BR');
+                            });
+                        });
+                        return cols;
+                    };
+
+                    const leaderBranches = [];
+                    if (gFilter === 'todos') {
+                        gestoresDedup.forEach(g => {
+                            const gm = normMat(g.matricula);
+                            const lids = membersByGestor.get(gm) || [];
+                            leaderBranches.push({
+                                id: `gestor_${g.matricula}`,
+                                gestor: g,
+                                label: app.utils.fixEncoding(g.nome),
+                                opCols: groupMembersUnique(lids),
+                                totalMembers: lids.length
+                            });
+                        });
+                        if (semGestorMembers.length > 0) {
+                            leaderBranches.push({
+                                id: 'sem_gestor',
+                                gestor: null,
+                                label: 'Apoio & Sem Gestor Vinculado',
+                                opCols: groupMembersUnique(semGestorMembers),
+                                totalMembers: semGestorMembers.length
+                            });
+                        }
+                    } else if (gFilter === '__SEM_GESTOR__') {
+                        leaderBranches.push({
+                            id: 'sem_gestor',
+                            gestor: null,
+                            label: 'Apoio & Sem Gestor Vinculado',
+                            opCols: groupMembersUnique(semGestorMembers),
+                            totalMembers: semGestorMembers.length
+                        });
+                    } else {
+                        const gm = normMat(gFilter);
+                        const gObj = gestorMatMap.get(gm);
+                        if (gObj) {
+                            const lids = membersByGestor.get(gm) || [];
+                            leaderBranches.push({
+                                id: `gestor_${gObj.matricula}`,
+                                gestor: gObj,
+                                label: app.utils.fixEncoding(gObj.nome),
+                                opCols: groupMembersUnique(lids),
+                                totalMembers: lids.length
+                            });
+                        }
+                    }
+
+                    const gerenteDirectStaff = gerenteDirectStaffRaw.filter(matchesMember);
+                    const visibleBranches = leaderBranches.filter(b => {
+                        if (b.opCols.length > 0) return true;
+                        if (rFilter === 'todos' && qNorm === '') return true;
+                        if (rFilter === 'todos' && qNorm !== '' && b.gestor) {
+                            const hayGestor = normOp(`${app.utils.fixEncoding(b.gestor.nome)} ${b.gestor.matricula} SUPERVISOR DE QUALIDADE E TREINAMENTO`);
+                            if (hayGestor.includes(qNorm)) return true;
+                        }
+                        return false;
+                    });
+                    return {
+                        gerentes: gerentesDedup,
+                        gerenteDirectStaff,
+                        gestores: gestoresDedup,
+                        teamMembers,
+                        membersByGestor,
+                        semGestorMembers,
+                        leaderBranches: visibleBranches,
+                        normMat,
+                        gFilter,
+                        rFilter,
+                        qNorm
+                    };
+                },
+
+                abrirFichaOrganograma(matricula) {
+                    const matNorm = app.storage?._normalizeMat ? app.storage._normalizeMat(matricula) : String(matricula || '').trim().toUpperCase();
+                    const u = (app.users || []).find(x => (app.storage?._normalizeMat ? app.storage._normalizeMat(x.matricula) : String(x.matricula || '').trim().toUpperCase()) === matNorm);
+                    if (!u) return;
+
+                    const esc = app.utils.escapeHtml;
+                    const baseRole = u.tipoAcesso || 'Qualidade';
+                    const cargoLbl = this._getOrgCargoLabel(u, baseRole);
+                    const pal = this._getOrgRolePalette(baseRole);
+                    const nome = app.utils.fixEncoding(u.nome || '');
+                    const avatar = u.foto || `https://ui-avatars.com/api/?name=${encodeURIComponent(nome)}&background=0f3d75&color=ffffff&size=256`;
+                    const sp = app.getSpanUsuario(u);
+                    const spanVal = sp.span !== undefined ? sp.span : (sp.totalOperadores || 0);
+                    const ops = (sp.detalhes || []).map(d => ({ nome: app.utils.fixEncoding(d.nome), hc: d.headcount || 0 }));
+                    const normM = (m) => app.storage?._normalizeMat ? app.storage._normalizeMat(m) : String(m || '').trim().toUpperCase();
+                    const gestorUser = u.gestorMatricula ? (app.users || []).find(g => normM(g.matricula) === normM(u.gestorMatricula)) : null;
+                    const gestorNome = gestorUser ? `${app.utils.fixEncoding(gestorUser.nome)} (${gestorUser.tipoAcesso || 'Gestor'})` : 'Sem gestor vinculado';
+                    const isGestor = app.isGestor();
+                    const isJovemApr = typeof app.isJovemAprendiz === 'function' && app.isJovemAprendiz();
+                    const podeEditar = app.isSuperAdmin() || isGestor || isJovemApr;
+
+                    const titleEl = document.getElementById('modal-title');
+                    const contentEl = document.getElementById('modal-content');
+                    const actionsEl = document.getElementById('modal-actions');
+                    if (!titleEl || !contentEl || !actionsEl) return;
+
+                    titleEl.innerHTML = `<i class="fa-solid fa-sitemap text-indigo-600"></i> Ficha no Organograma`;
+                    contentEl.innerHTML = `
+                        <div class="space-y-4">
+                            <div class="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700">
+                                <img src="${avatar}" class="w-24 h-24 rounded-full object-cover object-[50%_20%] ring-4 ${pal.ring} shadow-md shrink-0">
+                                <div class="text-center sm:text-left min-w-0 flex-1">
+                                    <div class="text-lg font-black text-slate-900 dark:text-white leading-tight">${esc(nome)}</div>
+                                    <div class="mt-1 inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide border ${pal.badge}">${esc(cargoLbl)}</div>
+                                    <div class="text-xs text-slate-500 dark:text-slate-400 mt-1.5 flex flex-wrap justify-center sm:justify-start gap-x-3 gap-y-1">
+                                        <span><strong>Matrícula:</strong> #${esc(u.matricula)}</span>
+                                        <span><strong>Gestor:</strong> ${esc(gestorNome)}</span>
+                                        <span><strong>Span:</strong> ${spanVal} op.</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div>
+                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400 mb-2">Operações Vinculadas (${ops.length})</div>
+                                ${ops.length === 0
+                                    ? `<div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs text-slate-400 italic">Nenhuma operação atribuída no momento.</div>`
+                                    : `<div class="flex flex-wrap gap-1.5">${ops.map(o => `<span class="px-2.5 py-1 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-200 border border-indigo-200/80 dark:border-indigo-800 text-xs font-bold">${esc(o.nome)} <span class="opacity-65">(${o.hc} op.)</span></span>`).join('')}</div>`}
+                            </div>
+
+                            ${podeEditar ? `
+                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                    <label class="px-3 py-2 rounded-xl bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition">
+                                        <i class="fa-solid fa-camera"></i> Foto
+                                        <input type="file" accept="image/*" onchange="document.getElementById('global-modal').classList.add('hidden'); app.admin.atualizarFotoPerfilHierarquia(event, '${esc(u.matricula)}')" class="hidden">
+                                    </label>
+                                    <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden'); app.ui.abrirModalOperacoesMonitor('${esc(u.matricula)}')" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition">
+                                        <i class="fa-solid fa-layer-group"></i> Operações
+                                    </button>
+                                    <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden'); app.ui.abrirModalEditarMembro('${esc(u.matricula)}')" class="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition">
+                                        <i class="fa-solid fa-sitemap"></i> Gestor
+                                    </button>
+                                    <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden'); app.admin.openEditUser('${esc(u.matricula)}')" class="px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition">
+                                        <i class="fa-solid fa-sliders"></i> Editar
+                                    </button>
+                                </div>
+                            ` : ''}
+                        </div>
+                    `;
+                    actionsEl.innerHTML = `
+                        <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden'); app.ui.viewUserProfile('${esc(u.matricula)}')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"><i class="fa-solid fa-address-card mr-1.5"></i>Perfil Completo</button>
+                        <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer">Fechar</button>
+                    `;
+                    document.getElementById('global-modal').classList.remove('hidden');
+                },
+
+                _drawOrgConnectors() {
+                    const canvas = document.getElementById('org-canvas');
+                    const svg = document.getElementById('org-connectors-svg');
+                    if (!canvas || !svg) return;
+                    const z = this._orgZoom || 1;
+                    const cRect = canvas.getBoundingClientRect();
+                    if (!cRect.width || !cRect.height) return;
+                    const w = canvas.scrollWidth || (cRect.width / z);
+                    const h = canvas.scrollHeight || (cRect.height / z);
+                    svg.setAttribute('width', String(Math.ceil(w)));
+                    svg.setAttribute('height', String(Math.ceil(h)));
+                    svg.setAttribute('viewBox', `0 0 ${Math.ceil(w)} ${Math.ceil(h)}`);
+
+                    const isDark = document.documentElement.classList.contains('dark');
+                    const strokeColor = isDark ? '#60a5fa' : '#0f3d75';
+                    const nodesById = {};
+                    canvas.querySelectorAll('[data-org-id]').forEach(el => {
+                        nodesById[el.getAttribute('data-org-id')] = el;
+                    });
+
+                    // Agrupa filhos pelo parentId para desenhar conectores ortogonais limpos sem cruzar blocos
+                    const childrenByParent = new Map();
+                    canvas.querySelectorAll('[data-org-parent]').forEach(child => {
+                        const parentId = child.getAttribute('data-org-parent');
+                        if (!parentId || !nodesById[parentId]) return;
+                        if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+                        childrenByParent.get(parentId).push(child);
+                    });
+
+                    const paths = [];
+                    childrenByParent.forEach((children, parentId) => {
+                        const parent = nodesById[parentId];
+                        const pRect = parent.getBoundingClientRect();
+                        const px = ((pRect.left - cRect.left) + (pRect.width / 2)) / z;
+                        const py = (pRect.bottom - cRect.top) / z;
+
+                        const pRight = (pRect.right - cRect.left) / z;
+                        const staffItems = [];
+                        const items = [];
+                        children.forEach(ch => {
+                            const r = ch.getBoundingClientRect();
+                            if (ch.getAttribute('data-org-staff') === '1') {
+                                staffItems.push({
+                                    left: (r.left - cRect.left) / z - 3,
+                                    xCenter: ((r.left - cRect.left) + (r.width / 2)) / z,
+                                    top: (r.top - cRect.top) / z - 3,
+                                    midY: ((r.top - cRect.top) + (r.height / 2)) / z
+                                });
+                            } else {
+                                const pt = {
+                                    x: ((r.left - cRect.left) + (r.width / 2)) / z,
+                                    y: (r.top - cRect.top) / z - 3
+                                };
+                                if (pt.y > py + 4) items.push(pt);
+                            }
+                        });
+
+                        staffItems.forEach(st => {
+                            if (st.left > px + 24 && st.top < py + 80) {
+                                if (st.midY < py + 12) {
+                                    paths.push(`<path d="M ${pRight.toFixed(1)} ${st.midY.toFixed(1)} L ${st.left.toFixed(1)} ${st.midY.toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linecap="round" marker-end="url(#org-arrowhead)" opacity="0.85" />`);
+                                } else {
+                                    paths.push(`<path d="M ${px.toFixed(1)} ${py.toFixed(1)} L ${px.toFixed(1)} ${st.midY.toFixed(1)} L ${st.left.toFixed(1)} ${st.midY.toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#org-arrowhead)" opacity="0.85" />`);
+                                }
+                            } else if (st.top > py + 4) {
+                                const railY = py + Math.max(12, (st.top - py) * 0.5);
+                                paths.push(`<path d="M ${px.toFixed(1)} ${py.toFixed(1)} L ${px.toFixed(1)} ${railY.toFixed(1)} L ${st.xCenter.toFixed(1)} ${railY.toFixed(1)} L ${st.xCenter.toFixed(1)} ${st.top.toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#org-arrowhead)" opacity="0.85" />`);
+                            }
+                        });
+
+                        if (items.length === 0) return;
+
+                        // Agrupa filhos por linha visual (top semelhante) para nunca atravessar cards acima
+                        const rows = [];
+                        items.sort((a, b) => a.y - b.y).forEach(pt => {
+                            const lastRow = rows[rows.length - 1];
+                            if (!lastRow || Math.abs(pt.y - lastRow[0].y) > 48) rows.push([pt]);
+                            else lastRow.push(pt);
+                        });
+
+                        if (rows.length === 1) {
+                            const row = rows[0];
+                            const minY = Math.min(...row.map(pt => pt.y));
+                            const railY = py + Math.max(12, Math.min(24, (minY - py) * 0.5));
+                            row.forEach(pt => {
+                                if (Math.abs(pt.x - px) < 2) {
+                                    paths.push(`<path d="M ${px.toFixed(1)} ${py.toFixed(1)} L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linecap="round" marker-end="url(#org-arrowhead)" opacity="0.82" />`);
+                                } else {
+                                    paths.push(`<path d="M ${px.toFixed(1)} ${py.toFixed(1)} L ${px.toFixed(1)} ${railY.toFixed(1)} L ${pt.x.toFixed(1)} ${railY.toFixed(1)} L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#org-arrowhead)" opacity="0.82" />`);
+                                }
+                            });
+                        } else {
+                            // Para múltiplas linhas em grid de 2 colunas, usa o corredor central (px) entre as colunas
+                            const row0MinY = Math.min(...rows[0].map(pt => pt.y));
+                            const firstRailY = py + Math.max(12, (row0MinY - py) * 0.45);
+                            const lastRailY = Math.max(...rows.map(r => Math.min(...r.map(pt => pt.y)) - 16));
+                            paths.push(`<line x1="${px.toFixed(1)}" y1="${py.toFixed(1)}" x2="${px.toFixed(1)}" y2="${lastRailY.toFixed(1)}" stroke="${strokeColor}" stroke-width="2" stroke-linecap="round" opacity="0.55" />`);
+
+                            rows.forEach((row, rIdx) => {
+                                const minY = Math.min(...row.map(pt => pt.y));
+                                const railY = rIdx === 0 ? firstRailY : (minY - 16);
+                                row.forEach(pt => {
+                                    if (Math.abs(pt.x - px) < 2) {
+                                        paths.push(`<path d="M ${px.toFixed(1)} ${railY.toFixed(1)} L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linecap="round" marker-end="url(#org-arrowhead)" opacity="0.85" />`);
+                                    } else {
+                                        paths.push(`<path d="M ${px.toFixed(1)} ${railY.toFixed(1)} L ${pt.x.toFixed(1)} ${railY.toFixed(1)} L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#org-arrowhead)" opacity="0.85" />`);
+                                    }
+                                });
+                            });
+                        }
+                    });
+
+                    svg.innerHTML = `
+                        <defs>
+                            <marker id="org-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="${strokeColor}" />
+                            </marker>
+                        </defs>
+                        ${paths.join('')}
+                    `;
+                },
+
+                _initOrgPan() {
+                    const vp = document.getElementById('org-viewport');
+                    if (!vp || vp.dataset.panBound === '1') return;
+                    vp.dataset.panBound = '1';
+                    let dragging = false, startX = 0, startY = 0, sLeft = 0, sTop = 0;
+                    vp.addEventListener('mousedown', (ev) => {
+                        if (ev.target.closest('button, a, input, select, [data-org-interactive="1"]')) return;
+                        dragging = true;
+                        startX = ev.clientX;
+                        startY = ev.clientY;
+                        sLeft = vp.scrollLeft;
+                        sTop = vp.scrollTop;
+                        vp.classList.add('cursor-grabbing');
+                    });
+                    window.addEventListener('mousemove', (ev) => {
+                        if (!dragging) return;
+                        vp.scrollLeft = sLeft - (ev.clientX - startX);
+                        vp.scrollTop = sTop - (ev.clientY - startY);
+                    });
+                    window.addEventListener('mouseup', () => {
+                        if (!dragging) return;
+                        dragging = false;
+                        vp.classList.remove('cursor-grabbing');
+                    });
+                    if (!this._orgResizeBound) {
+                        this._orgResizeBound = true;
+                        window.addEventListener('resize', () => {
+                            if (app.currentTab === 'hierarquia' || app.currentTab === 'gestao_equipe') {
+                                this._drawOrgConnectors();
+                            }
+                        });
+                    }
+                },
+
+                async exportarOrganograma(formato = 'png') {
+                    const btnId = formato === 'pdf' ? 'org-export-pdf-btn' : 'org-export-png-btn';
+                    const btnEl = document.getElementById(btnId);
+                    const oldHtml = btnEl ? btnEl.innerHTML : '';
+                    if (btnEl) {
+                        btnEl.disabled = true;
+                        btnEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Gerando...`;
+                    }
+                    try {
+                        app.syncOperacoesFromSetorial();
+                        const opsSetoriais = app.getOperacoesSetoriais();
+                        const cargoDe = (u) => {
+                            if (u.tipoAcesso) return u.tipoAcesso;
+                            if (u.turmaId || (u.cargo && u.cargo.includes('Operador'))) return 'Operador';
+                            return 'Qualidade';
+                        };
+                        const tree = this._buildOrgTreeData({
+                            gerentes: app.users.filter(u => cargoDe(u) === 'Gerente'),
+                            gestores: app.users.filter(u => cargoDe(u) === 'Gestor'),
+                            operacionais: app.users.filter(u => !['Gerente', 'Gestor'].includes(cargoDe(u))),
+                            opsSetoriais,
+                            cargoDe
+                        });
+
+                        const loadSafeImage = (url) => new Promise((resolve) => {
+                            if (!url) return resolve(null);
+                            const img = new Image();
+                            let done = false;
+                            const finish = (res) => { if (!done) { done = true; resolve(res); } };
+                            const timer = setTimeout(() => finish(null), 1300);
+                            if (!String(url).startsWith('data:')) img.crossOrigin = 'anonymous';
+                            img.onload = () => { clearTimeout(timer); finish(img); };
+                            img.onerror = () => { clearTimeout(timer); finish(null); };
+                            img.src = url;
+                        });
+
+                        const allUsers = [...tree.gerentes, ...(tree.gerenteDirectStaff || [])];
+                        tree.leaderBranches.forEach(br => {
+                            if (br.gestor) allUsers.push(br.gestor);
+                            br.opCols.forEach(col => col.members.forEach(m => allUsers.push(m)));
+                        });
+                        const imgCache = new Map();
+                        await Promise.all(allUsers.map(async u => {
+                            if (imgCache.has(u.matricula)) return;
+                            const loaded = u.foto ? await loadSafeImage(u.foto) : null;
+                            imgCache.set(u.matricula, loaded);
+                        }));
+
+                        // Calcula dimensões compactas e equilibradas (aproveitamento máximo em paisagem no PDF/PNG)
+                        const padX = 24;
+                        const headerH = 74;
+                        const cardW = 172;
+                        const cardH = 144;
+                        const colW = 186;
+                        const colGap = 12;
+                        const memberGap = 10;
+                        const opHeaderH = 46;
+                        const branchHeadH = 186;
+                        const branchPad = 14;
+                        const branchGapX = 18;
+                        const branchGapY = 24;
+                        const staffList = tree.gerenteDirectStaff || [];
+                        const staffCols = Math.min(2, Math.max(1, staffList.length));
+                        const staffRows = Math.ceil(staffList.length / 2);
+                        const staffBoxHActual = staffList.length > 0 ? (26 + staffRows * (cardH + 8) + 6) : 0;
+                        const showGer = tree.gerentes.length > 0 && tree.gFilter === 'todos';
+                        const gerRowH = showGer ? Math.max(174, staffBoxHActual + 16) : 0;
+
+                        const totalBranches = tree.leaderBranches.length;
+                        const branchLayouts = tree.leaderBranches.map(br => {
+                            if (br.opCols.length === 0) {
+                                return { br, boxW: 236, boxH: branchHeadH + 44 + branchPad, opRows: [], rowHeights: [], maxColsRow: 1 };
+                            }
+                            const maxColsRow = totalBranches <= 1
+                                ? Math.min(5, br.opCols.length)
+                                : (totalBranches <= 3
+                                    ? (br.opCols.length <= 3 ? br.opCols.length : Math.min(3, Math.ceil(br.opCols.length / 2)))
+                                    : Math.min(2, br.opCols.length));
+                            const innerW = Math.max(cardW + 14, maxColsRow * colW + (maxColsRow - 1) * colGap);
+                            const boxW = innerW + branchPad * 2;
+                            const opRows = [];
+                            for (let i = 0; i < br.opCols.length; i += maxColsRow) {
+                                opRows.push(br.opCols.slice(i, i + maxColsRow));
+                            }
+                            let opsTotalH = 0;
+                            const rowHeights = opRows.map(r => {
+                                const maxMembers = Math.max(1, ...r.map(c => c.members.length));
+                                const rh = opHeaderH + 14 + maxMembers * (cardH + memberGap);
+                                opsTotalH += rh + 14;
+                                return rh;
+                            });
+                            const boxH = branchHeadH + opsTotalH + branchPad;
+                            return { br, boxW, boxH, opRows, rowHeights, maxColsRow };
+                        });
+
+                        // Empacota ramos em paisagem (até ~2150px por linha) para eliminar espaços vazios verticais no PDF
+                        const maxRowTargetW = 2150;
+                        const branchGridRows = [];
+                        let curRow = [];
+                        let curRowW = 0;
+                        branchLayouts.forEach(bl => {
+                            const nextW = curRow.length === 0 ? bl.boxW : (curRowW + branchGapX + bl.boxW);
+                            if (curRow.length > 0 && nextW > maxRowTargetW) {
+                                branchGridRows.push(curRow);
+                                curRow = [bl];
+                                curRowW = bl.boxW;
+                            } else {
+                                curRow.push(bl);
+                                curRowW = nextW;
+                            }
+                        });
+                        if (curRow.length > 0) branchGridRows.push(curRow);
+
+                        const rowWidths = branchGridRows.map(r => r.reduce((s, b) => s + b.boxW, 0) + Math.max(0, r.length - 1) * branchGapX);
+                        const maxBranchesW = rowWidths.length ? Math.max(...rowWidths) : 0;
+                        const staffBoxW = staffList.length > 0 ? (staffCols * (cardW + 10) + 18) : 0;
+                        const gSpanAll = tree.gerentes.length * cardW + Math.max(0, tree.gerentes.length - 1) * 20;
+                        const maxLeft = Math.max(maxBranchesW / 2, gSpanAll / 2, 320);
+                        const maxRight = Math.max(maxBranchesW / 2, gSpanAll / 2 + (staffBoxW > 0 ? (44 + staffBoxW) : 0), 320);
+                        const canvasW = Math.ceil(padX * 2 + maxLeft + maxRight);
+                        const gerCenterX = Math.round(padX + maxLeft);
+                        const branchesH = branchGridRows.reduce((s, r, idx) => s + Math.max(...r.map(b => b.boxH)) + (idx < branchGridRows.length - 1 ? branchGapY : 0), 0);
+                        const canvasH = Math.max(400, headerH + gerRowH + branchesH + 28);
+
+                        const scale = 2;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = canvasW * scale;
+                        canvas.height = canvasH * scale;
+                        const ctx = canvas.getContext('2d');
+                        ctx.scale(scale, scale);
+                        ctx.imageSmoothingEnabled = true;
+                        ctx.imageSmoothingQuality = 'high';
+
+                        // Fundo limpo estilo portal
+                        ctx.fillStyle = '#f8fafc';
+                        ctx.fillRect(0, 0, canvasW, canvasH);
+                        ctx.fillStyle = 'rgba(148,163,184,0.22)';
+                        for (let gx = 20; gx < canvasW; gx += 22) {
+                            for (let gy = 20; gy < canvasH; gy += 22) {
+                                ctx.beginPath();
+                                ctx.arc(gx, gy, 1, 0, Math.PI * 2);
+                                ctx.fill();
+                            }
+                        }
+
+                        const drawRoundRect = (x, y, w, h, r, fill, stroke, lineW = 1.5) => {
+                            const rad = Math.min(r, w / 2, h / 2);
+                            ctx.beginPath();
+                            ctx.moveTo(x + rad, y);
+                            ctx.lineTo(x + w - rad, y);
+                            ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+                            ctx.lineTo(x + w, y + h - rad);
+                            ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+                            ctx.lineTo(x + rad, y + h);
+                            ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+                            ctx.lineTo(x, y + rad);
+                            ctx.quadraticCurveTo(x, y, x + rad, y);
+                            ctx.closePath();
+                            if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+                            if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineW; ctx.stroke(); }
+                        };
+
+                        const drawArrowDown = (x, y) => {
+                            ctx.fillStyle = '#0f3d75';
+                            ctx.beginPath();
+                            ctx.moveTo(x - 4.5, y - 6);
+                            ctx.lineTo(x + 4.5, y - 6);
+                            ctx.lineTo(x, y);
+                            ctx.closePath();
+                            ctx.fill();
+                        };
+
+                        const drawOrtho = (x1, y1, railY, x2, y2) => {
+                            ctx.strokeStyle = '#0f3d75';
+                            ctx.lineWidth = 2;
+                            ctx.beginPath();
+                            ctx.moveTo(x1, y1);
+                            ctx.lineTo(x1, railY);
+                            ctx.lineTo(x2, railY);
+                            ctx.lineTo(x2, y2 - 4);
+                            ctx.stroke();
+                            drawArrowDown(x2, y2);
+                        };
+
+                        const wrapTextLines = (text, maxW, font) => {
+                            ctx.font = font;
+                            const words = String(text || '').split(/\s+/);
+                            const lines = [];
+                            let cur = '';
+                            words.forEach(w => {
+                                const test = cur ? `${cur} ${w}` : w;
+                                if (ctx.measureText(test).width <= maxW) cur = test;
+                                else { if (cur) lines.push(cur); cur = w; }
+                            });
+                            if (cur) lines.push(cur);
+                            return lines.slice(0, 2);
+                        };
+
+                        const drawPersonCard = (u, cx, topY) => {
+                            const role = cargoDe(u);
+                            const pal = this._getOrgRolePalette(role);
+                            const nomeFull = app.utils.fixEncoding(u.nome || '');
+                            const parts = nomeFull.split(/\s+/).filter(Boolean);
+                            const shortName = parts.length <= 2 ? nomeFull : `${parts[0]} ${parts[1]}`;
+                            const cargoLbl = this._getOrgCargoLabel(u, role);
+
+                            // Avatar circular em alta nitidez
+                            const avR = 38;
+                            const avCy = topY + avR;
+                            ctx.save();
+                            ctx.beginPath();
+                            ctx.arc(cx, avCy, avR, 0, Math.PI * 2);
+                            ctx.closePath();
+                            ctx.clip();
+                            const img = imgCache.get(u.matricula);
+                            if (img) {
+                                const ratio = Math.max((avR * 2) / img.width, (avR * 2) / img.height);
+                                const dw = img.width * ratio;
+                                const dh = img.height * ratio;
+                                const dy = dh > (avR * 2) ? avCy - dh * 0.42 : avCy - dh / 2;
+                                ctx.imageSmoothingEnabled = true;
+                                ctx.imageSmoothingQuality = 'high';
+                                ctx.drawImage(img, cx - dw / 2, dy, dw, dh);
+                            } else {
+                                ctx.fillStyle = '#e2e8f0';
+                                ctx.fillRect(cx - avR, avCy - avR, avR * 2, avR * 2);
+                                ctx.fillStyle = '#0f3d75';
+                                ctx.font = '800 22px Poppins, Arial, sans-serif';
+                                ctx.textAlign = 'center';
+                                ctx.textBaseline = 'middle';
+                                const ini = parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : nomeFull.slice(0, 2).toUpperCase();
+                                ctx.fillText(ini, cx, avCy + 1);
+                            }
+                            ctx.restore();
+                            ctx.beginPath();
+                            ctx.arc(cx, avCy, avR + 1.5, 0, Math.PI * 2);
+                            ctx.strokeStyle = pal.hexRing;
+                            ctx.lineWidth = 3;
+                            ctx.stroke();
+
+                            // Pílula Nome
+                            const pillW = cardW;
+                            const pillX = cx - pillW / 2;
+                            const nameY = topY + avR * 2 + 6;
+                            drawRoundRect(pillX, nameY, pillW, 25, 12, pal.hexTop, null);
+                            ctx.fillStyle = '#ffffff';
+                            ctx.font = '800 11.5px Poppins, Arial, sans-serif';
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'middle';
+                            let displayName = shortName;
+                            while (displayName.length > 4 && ctx.measureText(displayName).width > pillW - 18) {
+                                displayName = displayName.slice(0, -1);
+                            }
+                            if (displayName !== shortName) displayName += '…';
+                            ctx.fillText(displayName, cx, nameY + 13);
+
+                            // Pílula Cargo
+                            const cargoY = nameY + 26;
+                            const cargoLines = wrapTextLines(cargoLbl, pillW - 16, '800 8.5px Poppins, Arial, sans-serif');
+                            drawRoundRect(pillX, cargoY, pillW, 32, 12, pal.hexSub, null);
+                            ctx.fillStyle = '#ffffff';
+                            ctx.font = '800 8.5px Poppins, Arial, sans-serif';
+                            if (cargoLines.length === 1) {
+                                ctx.fillText(cargoLines[0], cx, cargoY + 16);
+                            } else {
+                                ctx.fillText(cargoLines[0], cx, cargoY + 11);
+                                ctx.fillText(cargoLines[1], cx, cargoY + 22);
+                            }
+                        };
+
+                        // Cabeçalho do documento
+                        ctx.fillStyle = '#0f3d75';
+                        ctx.font = '900 20px Poppins, Arial, sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('ORGANOGRAMA — QUALIDADE & TREINAMENTO', gerCenterX, 30);
+                        ctx.fillStyle = '#64748b';
+                        ctx.font = '600 11px Poppins, Arial, sans-serif';
+                        const filtroInfo = tree.gFilter === 'todos' ? 'Toda a Estrutura' : `Gestão: ${tree.leaderBranches[0]?.label || tree.gFilter}`;
+                        ctx.fillText(`${filtroInfo} • Gerado em ${new Date().toLocaleDateString('pt-BR')}`, gerCenterX, 50);
+
+                        let cursorY = headerH;
+                        const centerX = gerCenterX;
+                        let gerBottomY = cursorY;
+
+                        if (showGer) {
+                            const gCount = tree.gerentes.length;
+                            const gSpan = gCount * cardW + (gCount - 1) * 20;
+                            let gx = centerX - gSpan / 2 + cardW / 2;
+                            tree.gerentes.forEach(gr => {
+                                drawPersonCard(gr, gx, cursorY);
+                                gx += cardW + 20;
+                            });
+                            if (staffList.length > 0) {
+                                const sBoxX = centerX + gSpan / 2 + 44;
+                                const sBoxY = cursorY - 4;
+                                const sBoxW = staffBoxW;
+                                const sBoxH = staffBoxHActual;
+                                drawRoundRect(sBoxX, sBoxY, sBoxW, sBoxH, 16, '#ffffff', '#c4b5fd', 1.5);
+                                ctx.fillStyle = '#6d28d9';
+                                ctx.font = '800 8.5px Poppins, Arial, sans-serif';
+                                ctx.textAlign = 'center';
+                                ctx.fillText('STAFF DIRETO DA GERÊNCIA', sBoxX + sBoxW / 2, sBoxY + 13);
+                                staffList.forEach((st, sIdx) => {
+                                    const sc = sIdx % 2;
+                                    const sr = Math.floor(sIdx / 2);
+                                    const sx = sBoxX + 14 + cardW / 2 + sc * (cardW + 10);
+                                    const sy = sBoxY + 24 + sr * (cardH + 8);
+                                    drawPersonCard(st, sx, sy);
+                                });
+                                const armY = cursorY + 70;
+                                ctx.strokeStyle = '#0f3d75';
+                                ctx.lineWidth = 2;
+                                ctx.beginPath();
+                                ctx.moveTo(centerX + gSpan / 2 + 2, armY);
+                                ctx.lineTo(sBoxX - 4, armY);
+                                ctx.stroke();
+                                ctx.fillStyle = '#0f3d75';
+                                ctx.beginPath();
+                                ctx.moveTo(sBoxX - 7, armY - 4.5);
+                                ctx.lineTo(sBoxX - 7, armY + 4.5);
+                                ctx.lineTo(sBoxX, armY);
+                                ctx.closePath();
+                                ctx.fill();
+                            }
+                            gerBottomY = cursorY + 140;
+                            cursorY += gerRowH;
+                        }
+
+                        // Conecta Gerente -> Blocos de Gestores pelo corredor central (nunca atravessa cards!)
+                        if (showGer && branchGridRows.length > 0) {
+                            let simY = cursorY;
+                            const rowTargets = [];
+                            branchGridRows.forEach(row => {
+                                const rw = row.reduce((s, b) => s + b.boxW, 0) + (row.length - 1) * branchGapX;
+                                let bx = centerX - rw / 2;
+                                const pts = [];
+                                row.forEach(b => {
+                                    pts.push({ x: bx + b.boxW / 2, y: simY });
+                                    bx += b.boxW + branchGapX;
+                                });
+                                rowTargets.push({ y: simY, pts });
+                                simY += Math.max(...row.map(b => b.boxH)) + branchGapY;
+                            });
+
+                            if (rowTargets.length > 1) {
+                                const useOuterGutter = (rowTargets[0].pts.length % 2 === 1);
+                                const spineX = useOuterGutter ? (padX - 10) : centerX;
+                                const firstRailY = gerBottomY + 14;
+                                const lastRailY = rowTargets[rowTargets.length - 1].y - 12;
+                                ctx.strokeStyle = 'rgba(15,61,117,0.55)';
+                                ctx.lineWidth = 2;
+                                ctx.beginPath();
+                                if (useOuterGutter) {
+                                    ctx.moveTo(centerX, gerBottomY + 4);
+                                    ctx.lineTo(centerX, firstRailY);
+                                    ctx.lineTo(spineX, firstRailY);
+                                    ctx.lineTo(spineX, lastRailY);
+                                } else {
+                                    ctx.moveTo(centerX, gerBottomY + 4);
+                                    ctx.lineTo(centerX, lastRailY);
+                                }
+                                ctx.stroke();
+                                rowTargets.forEach((rt, rIdx) => {
+                                    const railY = rIdx === 0 ? firstRailY : (rt.y - 12);
+                                    rt.pts.forEach(pt => drawOrtho(rIdx === 0 ? centerX : spineX, rIdx === 0 ? (gerBottomY + 4) : railY, railY, pt.x, pt.y));
+                                });
+                            } else {
+                                rowTargets.forEach((rt) => {
+                                    const railY = gerBottomY + 14;
+                                    rt.pts.forEach(pt => drawOrtho(centerX, gerBottomY + 4, railY, pt.x, pt.y));
+                                });
+                            }
+                        }
+
+                        // Desenha cada bloco de Gestor + suas Operações + Colaboradores
+                        branchGridRows.forEach(row => {
+                            const rw = row.reduce((s, b) => s + b.boxW, 0) + (row.length - 1) * branchGapX;
+                            const rowMaxH = Math.max(...row.map(b => b.boxH));
+                            let bx = centerX - rw / 2;
+
+                            row.forEach(b => {
+                                drawRoundRect(bx, cursorY, b.boxW, b.boxH, 20, '#ffffff', '#cbd5e1', 1.5);
+                                const bCx = bx + b.boxW / 2;
+                                const headBottomY = cursorY + 20 + 140;
+
+                                if (b.br.gestor) {
+                                    drawPersonCard(b.br.gestor, bCx, cursorY + 20);
+                                } else {
+                                    drawRoundRect(bCx - 140, cursorY + 44, 280, 42, 21, '#334155', null);
+                                    ctx.fillStyle = '#ffffff';
+                                    ctx.font = '800 12px Poppins, Arial, sans-serif';
+                                    ctx.textAlign = 'center';
+                                    ctx.textBaseline = 'middle';
+                                    ctx.fillText(b.br.label.toUpperCase(), bCx, cursorY + 65);
+                                }
+
+                                let opY = cursorY + branchHeadH;
+                                if (b.opRows.length === 0) {
+                                    drawRoundRect(bCx - 98, opY + 4, 196, 26, 13, '#f1f5f9', '#cbd5e1', 1);
+                                    ctx.fillStyle = '#64748b';
+                                    ctx.font = '700 9.5px Poppins, Arial, sans-serif';
+                                    ctx.textAlign = 'center';
+                                    ctx.textBaseline = 'middle';
+                                    ctx.fillText(b.br.totalMembers === 0 ? 'SEM LIDERADOS ABAIXO' : 'SEM INTEGRANTES NO FILTRO', bCx, opY + 17);
+                                }
+                                b.opRows.forEach((opRow, rIdx) => {
+                                    const rowW = opRow.length * colW + (opRow.length - 1) * colGap;
+                                    let ox = bCx - rowW / 2;
+                                    if (rIdx === 0) {
+                                        const railY = headBottomY + 14;
+                                        opRow.forEach((col, cIdx) => {
+                                            drawOrtho(bCx, b.br.gestor ? headBottomY + 2 : cursorY + 86, railY, ox + colW / 2 + cIdx * (colW + colGap), opY);
+                                        });
+                                    }
+
+                                    opRow.forEach((col, cIdx) => {
+                                        const colX = ox + cIdx * (colW + colGap);
+                                        const colCx = colX + colW / 2;
+                                        drawRoundRect(colX, opY, colW, opHeaderH, 12, '#fffbeb', '#f59e0b', 2);
+                                        drawRoundRect(colX, opY, colW, 5, 4, '#d97706', null);
+                                        ctx.fillStyle = '#b45309';
+                                        ctx.font = '800 8px Poppins, Arial, sans-serif';
+                                        ctx.textAlign = 'center';
+                                        ctx.textBaseline = 'middle';
+                                        ctx.fillText('OPERAÇÃO', colCx, opY + 14);
+
+                                        ctx.fillStyle = '#0f172a';
+                                        ctx.font = '900 10px Poppins, Arial, sans-serif';
+                                        const labelFull = col.hc > 0 ? `${col.nome} (${col.hc} op.)` : col.nome;
+                                        let lblDraw = labelFull;
+                                        while (lblDraw.length > 5 && ctx.measureText(lblDraw).width > colW - 14) lblDraw = lblDraw.slice(0, -1);
+                                        if (lblDraw !== labelFull) lblDraw += '…';
+                                        ctx.fillText(lblDraw, colCx, opY + 31);
+
+                                        let mY = opY + opHeaderH + 14;
+                                        col.members.forEach((m, mIdx) => {
+                                            ctx.strokeStyle = 'rgba(15,61,117,0.45)';
+                                            ctx.lineWidth = 2;
+                                            ctx.beginPath();
+                                            ctx.moveTo(colCx, mIdx === 0 ? opY + opHeaderH : mY - memberGap);
+                                            ctx.lineTo(colCx, mY);
+                                            ctx.stroke();
+                                            drawPersonCard(m, colCx, mY);
+                                            mY += cardH + memberGap;
+                                        });
+                                    });
+                                    opY += b.rowHeights[rIdx] + 14;
+                                });
+
+                                bx += b.boxW + branchGapX;
+                            });
+                            cursorY += rowMaxH + branchGapY;
+                        });
+
+                        const dateTag = new Date().toISOString().slice(0, 10);
+                        if (formato === 'pdf') {
+                            if (!window.jspdf || !window.jspdf.jsPDF) {
+                                alert('Biblioteca PDF indisponível no momento. Tente baixar em PNG.');
+                                return;
+                            }
+                            const imgData = canvas.toDataURL('image/png');
+                            const orient = canvasW >= canvasH ? 'l' : 'p';
+                            const doc = new window.jspdf.jsPDF({ orientation: orient, unit: 'px', format: [canvasW, canvasH] });
+                            doc.addImage(imgData, 'PNG', 0, 0, canvasW, canvasH);
+                            doc.save(`Organograma_Qualidade_${dateTag}.pdf`);
+                        } else {
+                            const url = canvas.toDataURL('image/png');
+                            const link = document.createElement('a');
+                            link.href = url;
+                            link.download = `Organograma_Qualidade_${dateTag}.png`;
+                            document.body.appendChild(link);
+                            link.click();
+                            link.remove();
+                        }
+                    } catch (err) {
+                        console.error('Erro ao exportar organograma:', err);
+                        alert('Não foi possível exportar o organograma.');
+                    } finally {
+                        if (btnEl) {
+                            btnEl.disabled = false;
+                            btnEl.innerHTML = oldHtml;
+                        }
+                    }
+                },
+
+                _buildOrganogramaHtml({ gerentes, gestores, operacionais, opsSetoriais, cargoDe, avatarDe, podeEditarHierarquia }) {
+                    const esc = app.utils.escapeHtml;
+                    const tree = this._buildOrgTreeData({ gerentes, gestores, operacionais, opsSetoriais, cargoDe });
+                    const collapsed = this._orgCollapsed || {};
+                    const zoom = this._orgZoom || 1;
+
+                    const renderAvatarCard = (u, nodeId, parentId = '', extraBadge = '', extraChipsHtml = '') => {
+                        const role = cargoDe(u);
+                        const pal = this._getOrgRolePalette(role);
+                        const nomeFull = app.utils.fixEncoding(u.nome || '');
+                        const parts = nomeFull.split(/\s+/).filter(Boolean);
+                        const shortName = parts.length <= 2 ? nomeFull : `${parts[0]} ${parts[1]}`;
+                        const cargoLbl = this._getOrgCargoLabel(u, role);
+                        const safeMat = esc(u.matricula);
+                        const avSizeCls = role === 'Gerente' ? 'w-24 h-24' : 'w-20 h-20';
+                        const distinctOpsCount = Array.isArray(u.operacoes) ? new Set(u.operacoes.map(o => String(o || '').trim().toUpperCase()).filter(Boolean)).size : 0;
+                        const sharedBadge = (!extraBadge && distinctOpsCount > 1 && !['Gerente', 'Gestor'].includes(role))
+                            ? `<span class="absolute -bottom-1 -right-1 px-1.5 py-0.2 rounded-full bg-slate-800/90 text-white text-[9px] font-black shadow" title="Atua em ${distinctOpsCount} operações">+${distinctOpsCount - 1} op.</span>`
+                            : '';
+
+                        return `
+                            <div id="org-node-${esc(nodeId)}" ${nodeId ? `data-org-id="${esc(nodeId)}"` : ''} ${parentId ? `data-org-parent="${esc(parentId)}"` : ''} data-org-interactive="1"
+                                onclick="app.ui.abrirFichaOrganograma('${safeMat}')"
+                                class="group flex flex-col items-center cursor-pointer select-none transition-transform duration-150 hover:-translate-y-0.5 w-[192px] shrink-0"
+                                title="Clique para ver detalhes e ações de ${esc(nomeFull)}">
+                                <div class="relative z-10 mb-2">
+                                    <img src="${avatarDe(u)}" alt="${esc(nomeFull)}" loading="eager" decoding="sync" class="${avSizeCls} rounded-full object-cover object-[50%_20%] ring-[3px] ${pal.ring} bg-white dark:bg-slate-800 shadow-md group-hover:scale-105 transition-transform">
+                                    ${extraBadge || sharedBadge}
+                                </div>
+                                <div class="flex flex-col items-center w-full gap-0.5">
+                                    <div class="${pal.topPill} w-full px-3 py-1 rounded-t-xl rounded-b-sm text-xs font-extrabold tracking-tight text-center shadow-xs truncate">${esc(shortName)}</div>
+                                    <div class="${pal.subPill} w-full px-2.5 py-1.5 rounded-b-xl rounded-t-sm text-[9px] font-black uppercase tracking-wide text-center leading-tight shadow-xs min-h-[34px] flex items-center justify-center">${esc(cargoLbl)}</div>
+                                </div>
+                                ${extraChipsHtml}
+                            </div>
+                        `;
+                    };
+
+                    const renderOpColumn = (opCol, parentId, branchPrefix, attachParent = true) => {
+                        const colKey = `${branchPrefix}_${opCol.key}`;
+                        const isColCollapsed = Boolean(collapsed[colKey]);
+                        const multiHint = opCol.isMultiOp && opCol.opsList.length > 0
+                            ? `<div class="mt-1.5 flex flex-wrap justify-center gap-1">${opCol.opsList.map(opN => `<span class="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[9px] font-bold text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700">${esc(opN)}</span>`).join('')}</div>`
+                            : '';
+
+                        return `
+                            <div class="flex flex-col items-center w-[204px] shrink-0">
+                                <button type="button" data-org-id="op_${esc(colKey)}" ${attachParent && parentId ? `data-org-parent="${esc(parentId)}"` : ''} data-org-interactive="1"
+                                    onclick="app.ui.toggleOrgCollapse('${esc(colKey)}')"
+                                    class="w-full px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100/90 dark:bg-amber-950/60 dark:hover:bg-amber-900/70 border-2 border-amber-400 dark:border-amber-500/80 border-b-4 text-slate-900 dark:text-amber-50 shadow-xs flex flex-col items-center justify-center gap-1 transition cursor-pointer z-10"
+                                    title="Operação: ${esc(opCol.opsList.length ? opCol.opsList.join(' · ') : opCol.nome)} — Clique para recolher/expandir">
+                                    <div class="w-full flex items-center justify-between gap-1 text-[8.5px] font-black uppercase tracking-widest text-amber-700 dark:text-amber-300">
+                                        <span class="inline-flex items-center gap-1"><i class="fa-solid fa-layer-group"></i> Operação</span>
+                                        <i class="fa-solid ${isColCollapsed ? 'fa-plus' : 'fa-minus'} text-[9px] opacity-80"></i>
+                                    </div>
+                                    <div class="w-full flex items-center justify-center gap-1.5">
+                                        <span class="text-xs font-black uppercase tracking-tight text-center leading-tight line-clamp-2 text-slate-900 dark:text-white">${esc(opCol.nome)}</span>
+                                        ${opCol.hc > 0 ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-400/90 dark:bg-amber-500 text-slate-950 text-[9px] font-black tabular-nums shrink-0">${opCol.hc} op.</span>` : ''}
+                                    </div>
+                                </button>
+                                ${multiHint}
+                                ${isColCollapsed ? `
+                                    <div class="mt-2 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-500 border border-slate-200 dark:border-slate-700">
+                                        ${opCol.members.length} integrante(s)
+                                    </div>
+                                ` : `
+                                    <div class="flex flex-col items-center pt-3">
+                                        ${opCol.members.map((m, mIdx) => `
+                                            <div class="flex flex-col items-center">
+                                                <div class="w-0.5 ${mIdx === 0 ? 'h-3' : 'h-4'} bg-[#0f3d75]/45 dark:bg-sky-400/45"></div>
+                                                ${renderAvatarCard(m, '', '')}
+                                            </div>
+                                        `).join('')}
+                                    </div>
+                                `}
+                            </div>
+                        `;
+                    };
+
+                    const showGerenciaRow = tree.gerentes.length > 0 && tree.gFilter === 'todos';
+                    const topGerenteId = tree.gerentes[0] ? `ger_${tree.gerentes[0].matricula}` : '';
+                    const staffDiretoGerencia = tree.gerenteDirectStaff || [];
+                    const branchesCount = tree.leaderBranches.length;
+                    const singleBranchMode = branchesCount === 1;
+
+                    const treeContentHtml = (branchesCount === 0 && staffDiretoGerencia.length === 0)
+                        ? `<div class="py-16 text-center text-sm text-slate-400 italic">Nenhum integrante encontrado neste filtro no organograma.</div>`
+                        : `
+                            <div class="flex flex-col items-center gap-10 w-full">
+                                ${showGerenciaRow ? `
+                                    <div class="w-full max-w-[1360px] mx-auto grid grid-cols-1 ${staffDiretoGerencia.length > 0 ? 'lg:grid-cols-[1fr_auto_1fr]' : ''} items-center gap-6">
+                                        ${staffDiretoGerencia.length > 0 ? `<div class="hidden lg:block"></div>` : ''}
+                                        <div class="flex flex-wrap items-start justify-center gap-8 justify-self-center">
+                                            ${tree.gerentes.map((gr, gIdx) => renderAvatarCard(gr, gIdx === 0 ? topGerenteId : `ger_${gr.matricula}`, '', `<span class="absolute -bottom-1 -right-1 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[9px] font-black shadow" title="Gerência">${tree.gestores.length} gest.</span>`)).join('')}
+                                        </div>
+                                        ${staffDiretoGerencia.length > 0 ? `
+                                            <div data-org-id="ger_staff_box" data-org-parent="${esc(topGerenteId)}" data-org-staff="1" data-org-interactive="1"
+                                                class="justify-self-center lg:justify-self-start rounded-2xl border border-violet-200 dark:border-violet-800/80 bg-white/95 dark:bg-slate-900/90 px-4 py-3 shadow-xs flex flex-col items-center gap-2">
+                                                <span class="text-[9.5px] font-black uppercase tracking-wider text-violet-700 dark:text-violet-300">Staff Direto da Gerência</span>
+                                                <div class="grid grid-cols-1 ${staffDiretoGerencia.length >= 2 ? 'sm:grid-cols-2' : ''} gap-4 justify-items-center">
+                                                    ${staffDiretoGerencia.map(st => renderAvatarCard(st, '', '')).join('')}
+                                                </div>
+                                            </div>
+                                        ` : ''}
+                                    </div>
+                                ` : ''}
+
+                                <div class="${singleBranchMode ? 'flex justify-center w-full' : 'grid grid-cols-1 xl:grid-cols-2 gap-x-10 gap-y-12 items-start w-full max-w-[1360px] mx-auto'}">
+                                    ${tree.leaderBranches.map((br, brIdx) => {
+                                        const isBrCollapsed = Boolean(collapsed[br.id]);
+                                        const brNodeId = br.gestor ? `sup_${br.gestor.matricula}` : 'sup_sem_gestor';
+                                        const parentRef = showGerenciaRow ? topGerenteId : '';
+                                        const oddLastSpan = (!singleBranchMode && branchesCount % 2 === 1 && brIdx === branchesCount - 1) ? 'xl:col-span-2 xl:max-w-[780px] xl:mx-auto w-full' : 'w-full';
+
+                                        const headHtml = br.gestor
+                                            ? renderAvatarCard(br.gestor, '', '', `<span class="absolute -bottom-1 -right-1 px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[9px] font-black shadow" title="Total de liderados">${br.totalMembers}</span>`)
+                                            : `<div class="px-5 py-2.5 rounded-full bg-slate-700 text-white text-xs font-extrabold shadow-sm">${esc(br.label)} (${br.totalMembers})</div>`;
+
+                                        // Divide colunas de operação em linhas equilibradas de até 3 (ou 2 dentro do card de grid) para manter alinhamento rígido
+                                        const maxPerRow = singleBranchMode ? 4 : 2;
+                                        const opRows = [];
+                                        for (let i = 0; i < br.opCols.length; i += maxPerRow) {
+                                            opRows.push(br.opCols.slice(i, i + maxPerRow));
+                                        }
+
+                                        return `
+                                            <div id="org-node-${esc(brNodeId)}" data-org-id="${esc(brNodeId)}" ${parentRef ? `data-org-parent="${esc(parentRef)}"` : ''} data-org-interactive="1"
+                                                class="${oddLastSpan} rounded-3xl border border-slate-200/90 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/90 shadow-xs p-5 flex flex-col items-center gap-6">
+                                                <div class="flex flex-col items-center gap-1.5" data-org-id="head_${esc(brNodeId)}">
+                                                    ${headHtml}
+                                                    ${br.opCols.length > 0 ? `
+                                                        <button type="button" data-org-interactive="1" onclick="app.ui.toggleOrgCollapse('${esc(br.id)}')" class="text-[10px] font-bold text-slate-400 hover:text-indigo-600 cursor-pointer">
+                                                            ${isBrCollapsed ? `Expandir equipe (${br.totalMembers})` : `Recolher (${br.opCols.length} grupo${br.opCols.length === 1 ? '' : 's'})`}
+                                                        </button>
+                                                    ` : ''}
+                                                </div>
+                                                ${!isBrCollapsed && br.opCols.length > 0 ? `
+                                                    <div class="flex flex-col items-center gap-7 w-full">
+                                                        ${opRows.map((rowCols, rIdx) => `
+                                                            <div class="flex flex-wrap items-start justify-center gap-5 w-full">
+                                                                ${rowCols.map(oc => renderOpColumn(oc, `head_${brNodeId}`, br.id, rIdx === 0)).join('')}
+                                                            </div>
+                                                        `).join('')}
+                                                    </div>
+                                                ` : (!isBrCollapsed ? `
+                                                    <div class="px-3.5 py-2 rounded-full bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                                        ${br.totalMembers === 0 ? 'Gestão sem liderados abaixo' : 'Nenhum integrante neste filtro para este gestor'}
+                                                    </div>
+                                                ` : '')}
+                                            </div>
+                                        `;
+                                    }).join('')}
+                                </div>
+                            </div>
+                        `;
+
+                    return `
+                        <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+                            <!-- Barra Interativa do Organograma -->
+                            <div class="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col gap-3">
+                                <div class="flex flex-wrap items-center justify-between gap-3">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">Gestão:</span>
+                                        <button type="button" onclick="app.ui.setOrgFilter({gestor:'todos'})" class="px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition ${tree.gFilter === 'todos' ? 'bg-[#0f3d75] text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'}">Todos</button>
+                                        ${tree.gestores.map(g => {
+                                            const first = app.utils.fixEncoding(g.nome).split(' ')[0];
+                                            const cnt = (tree.membersByGestor.get(tree.normMat(g.matricula)) || []).length;
+                                            const active = tree.normMat(tree.gFilter) === tree.normMat(g.matricula);
+                                            return `<button type="button" onclick="app.ui.setOrgFilter({gestor:'${esc(g.matricula)}'})" class="px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition ${active ? 'bg-[#0f3d75] text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'}">${esc(first)} <span class="opacity-70">(${cnt})</span></button>`;
+                                        }).join('')}
+                                        ${tree.semGestorMembers.length > 0 ? `<button type="button" onclick="app.ui.setOrgFilter({gestor:'__SEM_GESTOR__'})" class="px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition ${tree.gFilter === '__SEM_GESTOR__' ? 'bg-[#0f3d75] text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'}">Sem Gestor (${tree.semGestorMembers.length})</button>` : ''}
+                                    </div>
+
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <div class="relative w-48 sm:w-52">
+                                            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                                            <input type="text" id="org-search-input" value="${esc(this._orgSearch || '')}" oninput="app.ui.setOrgFilter({search: this.value})" placeholder="Filtrar no organograma..." class="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none focus:ring-2 focus:ring-indigo-500 dark:text-white">
+                                        </div>
+                                        <div class="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700">
+                                            <button type="button" onclick="app.ui.stepOrgZoom(-0.15)" class="w-7 h-7 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold cursor-pointer" title="Diminuir zoom"><i class="fa-solid fa-minus"></i></button>
+                                            <span id="org-zoom-label" class="px-2 text-[11px] font-black text-slate-700 dark:text-slate-200 tabular-nums">${Math.round(zoom * 100)}%</span>
+                                            <button type="button" onclick="app.ui.stepOrgZoom(0.15)" class="w-7 h-7 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold cursor-pointer" title="Aumentar zoom"><i class="fa-solid fa-plus"></i></button>
+                                            <button type="button" onclick="app.ui.centerOrgView()" class="px-2 h-7 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer" title="Centralizar e resetar zoom">Centralizar</button>
+                                        </div>
+                                        <div class="inline-flex items-center gap-1.5">
+                                            <button type="button" id="org-export-png-btn" onclick="app.ui.exportarOrganograma('png')" class="px-3 py-1.5 rounded-xl bg-[#0f3d75] hover:bg-[#174f96] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition" title="Baixar Organograma como Imagem PNG">
+                                                <i class="fa-solid fa-download"></i> PNG
+                                            </button>
+                                            <button type="button" id="org-export-pdf-btn" onclick="app.ui.exportarOrganograma('pdf')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition" title="Baixar Organograma em PDF">
+                                                <i class="fa-solid fa-file-pdf"></i> PDF
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                        ${[
+                                            { id: 'todos', label: 'Toda Equipe' },
+                                            { id: 'Qualidade', label: 'Monitores (Qualidade)' },
+                                            { id: 'Treinamento', label: 'Treinamento' },
+                                            { id: 'Jovem Aprendiz', label: 'Jovem Aprendiz' },
+                                            { id: 'Dev', label: 'Dev' },
+                                            { id: 'R&S', label: 'R&S' }
+                                        ].map(rf => `<button type="button" onclick="app.ui.setOrgFilter({role:'${rf.id}'})" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition ${tree.rFilter === rf.id ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800' : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'}">${rf.label}</button>`).join('')}
+                                    </div>
+                                    <div class="text-[11px] text-slate-400 font-medium flex items-center gap-3">
+                                        <span><i class="fa-regular fa-hand-pointer mr-1 text-indigo-500"></i>Monitores e treinadores por operação &bull; Clique na pessoa p/ ficha</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Viewport Interativo Centralizado e Alinhado -->
+                            <div id="org-viewport" class="relative overflow-auto max-h-[820px] min-h-[440px] p-5 sm:p-8 cursor-grab select-none bg-slate-50/70 dark:bg-slate-950/50"
+                                style="background-image: radial-gradient(rgba(148,163,184,0.22) 1px, transparent 1px); background-size: 20px 20px;">
+                                <div class="text-center mb-6">
+                                    <span class="text-lg font-black tracking-[0.18em] uppercase text-[#0f3d75] dark:text-sky-300">Organograma</span>
+                                </div>
+                                <div class="w-full flex justify-center">
+                                    <div id="org-canvas" class="relative w-full max-w-[1400px] origin-top transition-transform duration-150" style="transform: scale(${zoom});">
+                                        <svg id="org-connectors-svg" class="absolute inset-0 pointer-events-none z-0 overflow-visible"></svg>
+                                        <div class="relative z-10 w-full">${treeContentHtml}</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                },
+
                 renderView_Hierarquia(container) {
                     if (!app.hasAdminAccess('hierarquia') && !app.hasAdminAccess('gestao_equipe') && !app.isGestor() && !app.isSuperAdmin()) return;
                     app.syncOperacoesFromSetorial();
@@ -40430,8 +42024,23 @@ storage: {
                     const totalOperadoresGlobal = opsSetoriais.reduce((acc, op) => acc + (parseInt(op.headcount) || 0), 0);
 
                     const cargoDe = (u) => {
-                        if (u.tipoAcesso) return u.tipoAcesso;
-                        if (u.turmaId || (u.cargo && u.cargo.includes('Operador'))) return 'Operador';
+                        const rawTipo = String(u?.tipoAcesso || '').trim();
+                        if (rawTipo) {
+                            const low = rawTipo.toLowerCase();
+                            if (low === 'gerente') return 'Gerente';
+                            if (low === 'gestor' || low.includes('supervisor')) return 'Gestor';
+                            if (low === 'qualidade') return 'Qualidade';
+                            if (low === 'treinamento') return 'Treinamento';
+                            if (low === 'jovem aprendiz') return 'Jovem Aprendiz';
+                            if (low === 'r&s') return 'R&S';
+                            if (low === 'dev') return 'Dev';
+                            if (low === 'operador') return 'Operador';
+                            return rawTipo;
+                        }
+                        const cargoRaw = String(u?.cargo || '').toLowerCase();
+                        if (cargoRaw.includes('supervisor') || cargoRaw === 'gestor') return 'Gestor';
+                        if (cargoRaw.includes('gerente')) return 'Gerente';
+                        if (u?.turmaId || cargoRaw.includes('operador')) return 'Operador';
                         return 'Qualidade';
                     };
                     const isGestor = app.isGestor();
@@ -40465,7 +42074,7 @@ storage: {
                         'Gestor': 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800',
                         'Gerente': 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-300 dark:border-rose-800'
                     };
-                    const avatarDe = (u) => u.foto || `https://ui-avatars.com/api/?name=${encodeURIComponent(app.utils.fixEncoding(u.nome))}&background=e2e8f0&color=475569&size=128`;
+                    const avatarDe = (u) => u.foto || `https://ui-avatars.com/api/?name=${encodeURIComponent(app.utils.fixEncoding(u.nome))}&background=e2e8f0&color=475569&size=256`;
 
                     // Linha unificada de pessoa (Hierarquia + Gestão da Equipe)
                     const renderPessoa = (u) => {
@@ -40487,7 +42096,7 @@ storage: {
                             <div data-search="${searchMeta}" data-role="${cargo}" class="hierarquia-user-row group flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-2.5 rounded-xl border-b border-slate-100/80 dark:border-slate-800/60 last:border-b-0 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors">
                                 <div class="flex items-center gap-3 min-w-[240px] flex-1">
                                     <div class="relative shrink-0">
-                                        <img src="${avatarDe(u)}" onclick="app.ui.viewUserProfile('${u.matricula}')" class="w-10 h-10 rounded-full object-cover cursor-pointer ring-1 ring-slate-200 dark:ring-slate-700" title="Ver Perfil e Log de Atividade">
+                                        <img src="${avatarDe(u)}" onclick="app.ui.viewUserProfile('${u.matricula}')" class="w-12 h-12 rounded-full object-cover object-[50%_20%] cursor-pointer ring-1 ring-slate-200 dark:ring-slate-700" title="Ver Perfil e Log de Atividade">
                                         <span class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ${dot[cargo] || dot.Qualidade} ring-2 ring-white dark:ring-slate-900" title="${cargo}"></span>
                                     </div>
                                     <div class="min-w-0 flex-1">
@@ -40570,17 +42179,34 @@ storage: {
                         ? Math.round(monitoresQualidade.reduce((acc, m) => acc + (app.getSpanUsuario(m).span || 0), 0) / monitoresQualidade.length)
                         : 0;
 
-                    const totalLideradosComGestor = operacionais.filter(u => u.gestorMatricula && gestores.some(g => g.matricula === u.gestorMatricula)).length;
+                    const gerenciaMatSet = new Set(gerentes.map(g => app.storage._normalizeMat(g.matricula)));
+                    const gestoresMatSetLista = new Set(gestores.map(g => app.storage._normalizeMat(g.matricula)));
+                    const isStaffDiretoGer = (u) => {
+                        const gm = app.storage._normalizeMat(u.gestorMatricula);
+                        if (gm && gerenciaMatSet.has(gm)) return true;
+                        const roleU = cargoDe(u);
+                        return !gm && gerentes.length > 0 && (roleU === 'Jovem Aprendiz' || roleU === 'Dev');
+                    };
+                    const totalLideradosComGestor = operacionais.filter(u => {
+                        const gm = app.storage._normalizeMat(u.gestorMatricula);
+                        return (gm && (gerenciaMatSet.has(gm) || gestoresMatSetLista.has(gm))) || isStaffDiretoGer(u);
+                    }).length;
 
-                    // Gerência
+                    // Gerência e staff direto (ex.: Dev e Jovem Aprendiz)
+                    const staffGerencia = operacionais.filter(isStaffDiretoGer);
                     const gerenciaHtml = gerentes.length === 0
                         ? `<div class="text-xs text-slate-400 italic p-3">Defina um colaborador com o cargo <strong>Gerente</strong> para ocupar o topo.</div>`
-                        : gerentes.map(renderPessoa).join('');
-                    const gerenciaPanel = painel('Gerência Geral', `${gerentes.length} gerente(s) · ${totalOperadoresGlobal} operadores no setorial`, gerenciaHtml, 'bg-rose-500');
+                        : gerentes.map(renderPessoa).join('') + (staffGerencia.length > 0
+                            ? `<div class="mx-3 my-1.5 border-t border-dashed border-slate-200 dark:border-slate-700"></div><div class="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400">Staff Direto da Gerência</div>` + staffGerencia.map(renderPessoa).join('')
+                            : '');
+                    const btnAlocarGer = (gerentes.length > 0 && podeEditarHierarquia)
+                        ? `<button type="button" onclick="app.ui.abrirModalAlocarEquipeGestor('${gerentes[0].matricula}')" class="shrink-0 text-[11px] font-bold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-600 hover:text-white text-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-rose-600 transition"><i class="fa-solid fa-user-plus mr-1"></i>Alocar Equipe</button>`
+                        : '';
+                    const gerenciaPanel = painel('Gerência Geral', `${gerentes.length} gerente(s) · ${staffGerencia.length} direto(s) · ${totalOperadoresGlobal} operadores no setorial`, gerenciaHtml, 'bg-rose-500', btnAlocarGer);
 
                     // Gestores e suas equipes com span exato baseado nos liderados
                     const gestoresPanels = gestores.map(gestor => {
-                        const liderados = operacionais.filter(u => u.gestorMatricula === gestor.matricula);
+                        const liderados = operacionais.filter(u => app.storage._normalizeMat(u.gestorMatricula) === app.storage._normalizeMat(gestor.matricula));
                         const spanEquipe = liderados.reduce((acc, m) => acc + (app.getSpanUsuario(m).span || 0), 0);
                         const corpo = renderPessoa(gestor) +
                             `<div class="mx-3 my-1.5 border-t border-dashed border-slate-200 dark:border-slate-700"></div>` +
@@ -40592,8 +42218,11 @@ storage: {
                     }).join('');
 
                     // Sem gestor
-                    const gestoresSet = new Set(gestores.map(g => g.matricula));
-                    const semGestor = operacionais.filter(u => !u.gestorMatricula || !gestoresSet.has(u.gestorMatricula));
+                    const semGestor = operacionais.filter(u => {
+                        if (isStaffDiretoGer(u)) return false;
+                        const gm = app.storage._normalizeMat(u.gestorMatricula);
+                        return !gm || (!gerenciaMatSet.has(gm) && !gestoresMatSetLista.has(gm));
+                    });
                     const semGestorPanel = semGestor.length > 0
                         ? painel('Sem Gestor Vinculado', `${semGestor.length} integrante(s) aguardando vínculo`, semGestor.map(renderPessoa).join(''), 'bg-slate-400')
                         : '';
@@ -40611,17 +42240,31 @@ storage: {
                         { id: 'Dev', label: 'Dev', count: app.users.filter(u => cargoDe(u) === 'Dev').length }
                     ].map(r => `<button type="button" data-role="${r.id}" onclick="app.ui.filterHierarquiaView(undefined, '${r.id}')" class="hierarquia-role-pill px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${activeRole === r.id ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">${r.label} <span class="opacity-60 ml-0.5 tabular-nums">${r.count}</span></button>`).join('');
 
+                    const viewMode = this._hierarquiaViewMode === 'lista' ? 'lista' : 'organograma';
+                    const organogramaHtml = viewMode === 'organograma'
+                        ? this._buildOrganogramaHtml({ gerentes, gestores, operacionais, opsSetoriais, cargoDe, avatarDe, podeEditarHierarquia })
+                        : '';
+
                     container.innerHTML = `
                         <div class="space-y-4 animate-fade-in w-full max-w-none">
                             <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
                                 <div>
                                     <h2 class="text-2xl font-extrabold text-slate-800 dark:text-white tracking-tight">Equipe, Hierarquia & Span</h2>
-                                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Gerencie colaboradores, grupos de acesso ADM, fotos de perfil e hierarquia da equipe.</p>
+                                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Visualize o organograma interativo por liderança e operação ou gerencie acessos, fotos e vínculos na lista.</p>
                                 </div>
-                                <div class="flex flex-wrap gap-2">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <div class="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                                        <button type="button" id="hierarquia-tab-org" onclick="app.ui.setHierarquiaViewMode('organograma')" class="px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition ${viewMode === 'organograma' ? 'bg-white dark:bg-slate-900 text-[#0f3d75] dark:text-sky-300 shadow-xs' : 'text-slate-500 hover:text-slate-800 dark:text-slate-300'}"><i class="fa-solid fa-sitemap"></i> Organograma</button>
+                                        <button type="button" id="hierarquia-tab-lista" onclick="app.ui.setHierarquiaViewMode('lista')" class="px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition ${viewMode === 'lista' ? 'bg-white dark:bg-slate-900 text-[#0f3d75] dark:text-sky-300 shadow-xs' : 'text-slate-500 hover:text-slate-800 dark:text-slate-300'}"><i class="fa-solid fa-list-check"></i> Lista &amp; Edição</button>
+                                    </div>
                                     ${isSuper ? `
                                         <button type="button" onclick="app.jovemAprendizAudit && app.jovemAprendizAudit.abrirModalRelatorioDiario()" class="px-3.5 py-2 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-700 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/60 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 text-xs font-extrabold transition cursor-pointer" title="Ver todas as alterações realizadas por Jovem Aprendiz por dia">
                                             <i class="fa-solid fa-clipboard-list mr-1.5"></i>Relatório Diário (J. Aprendiz)
+                                        </button>
+                                    ` : ''}
+                                    ${podeEditarHierarquia ? `
+                                        <button type="button" id="btn-unificar-operacoes" onclick="app.ui.abrirModalUnificarOperacoes()" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 text-xs font-extrabold transition cursor-pointer" title="Juntar 2, 3 ou mais operações como UMA única operação">
+                                            <i class="fa-solid fa-object-group mr-1.5"></i>Unificar Operações${Array.isArray(app.config?.operacoesAgrupadas) && app.config.operacoesAgrupadas.length > 0 ? ` (${app.config.operacoesAgrupadas.length})` : ''}
                                         </button>
                                     ` : ''}
                                     <button type="button" onclick="app.ui.renderTab('analitico_visao_geral', true)" class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition"><i class="fa-solid fa-chart-simple mr-1.5"></i>Visão Geral Setorial</button>
@@ -40641,24 +42284,44 @@ storage: {
                                 ${kpi('Liderados Vinculados', `${totalLideradosComGestor}/${operacionais.length}`, operacionais.length - totalLideradosComGestor > 0 ? `${operacionais.length - totalLideradosComGestor} sem gestor` : '100% vinculados')}
                             </div>
 
-                            <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-                                <div class="flex flex-wrap gap-1">${rolePills}</div>
-                                <div class="relative w-full md:w-72">
-                                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                    <input type="text" value="${this._hierarquiaSearch || ''}" oninput="app.ui.filterHierarquiaView(this.value, '__keep__')" placeholder="Buscar nome, matrícula ou operação..." class="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none focus:ring-2 focus:ring-indigo-500 dark:text-white">
+                            ${viewMode === 'organograma' ? organogramaHtml : `
+                                <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+                                    <div class="flex flex-wrap gap-1">${rolePills}</div>
+                                    <div class="relative w-full md:w-72">
+                                        <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                                        <input type="text" value="${this._hierarquiaSearch || ''}" oninput="app.ui.filterHierarquiaView(this.value, '__keep__')" placeholder="Buscar nome, matrícula ou operação..." class="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none focus:ring-2 focus:ring-indigo-500 dark:text-white">
+                                    </div>
                                 </div>
-                            </div>
 
-                            <div class="space-y-4">
-                                ${gerenciaPanel}
-                                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-                                    ${gestoresPanels}
-                                    ${semGestorPanel}
+                                <div class="space-y-4">
+                                    ${gerenciaPanel}
+                                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                                        ${gestoresPanels}
+                                        ${semGestorPanel}
+                                    </div>
                                 </div>
-                            </div>
+                            `}
                         </div>
                     `;
-                    if (this._hierarquiaSearch || (this._hierarquiaCargo && this._hierarquiaCargo !== 'todos')) {
+                    if (viewMode === 'organograma') {
+                        this._initOrgPan();
+                        this._drawOrgConnectors();
+                        const vp = document.getElementById('org-viewport');
+                        if (vp && vp.scrollWidth > vp.clientWidth) {
+                            vp.scrollLeft = Math.max(0, (vp.scrollWidth - vp.clientWidth) / 2);
+                        }
+                        if (typeof requestAnimationFrame === 'function') {
+                            requestAnimationFrame(() => this._drawOrgConnectors());
+                        }
+                        setTimeout(() => this._drawOrgConnectors(), 180);
+                        if (this._orgSearch) {
+                            const sEl = document.getElementById('org-search-input');
+                            if (sEl && document.activeElement !== sEl) {
+                                sEl.focus();
+                                try { sEl.setSelectionRange(sEl.value.length, sEl.value.length); } catch (e) {}
+                            }
+                        }
+                    } else if (this._hierarquiaSearch || (this._hierarquiaCargo && this._hierarquiaCargo !== 'todos')) {
                         this.filterHierarquiaView(this._hierarquiaSearch || '', this._hierarquiaCargo || 'todos');
                     }
                 },
@@ -51881,6 +53544,18 @@ storage: {
 
                         const projs = Object.values(app.anatelData.projetos);
                         
+                        const formatKantarAtualizacao = (projObj) => {
+                            let raw = projObj?.atualizadoEm || '';
+                            if (!raw) {
+                                const m = String(projObj?.id || '').match(/^proj_(\d{10,})$/);
+                                if (m) raw = Number(m[1]);
+                            }
+                            if (!raw) return 'Sem data registrada';
+                            const dt = new Date(raw);
+                            if (isNaN(dt.getTime())) return 'Sem data registrada';
+                            return dt.toLocaleDateString('pt-BR') + ' às ' + dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                        };
+
                         if (projs.length === 0) {
                             htmlLobby += `<div class="col-span-1 md:col-span-3 p-12 text-center glass-card rounded-3xl border-dashed border-2 border-slate-300 dark:border-slate-700"><i class="fa-solid fa-folder-open text-6xl text-slate-300 dark:text-slate-600 mb-4 animate-pulse"></i><h3 class="font-extrabold text-xl text-slate-700 dark:text-slate-200 mb-2">Nenhum projeto cadastrado</h3><p class="text-slate-500 text-sm">Clique em Novo Projeto para iniciar a importação dos seus arquivos.</p></div>`;
                         } else {
@@ -51895,6 +53570,7 @@ storage: {
                                 let falta = Math.max(0, metaAbsoluta - qTotalAuditado);
                                 let corProgresso = parseFloat(pctProgresso) >= (p.meta||10) ? 'bg-green-500' : 'bg-blue-500';
                                 let corTexto = parseFloat(pctProgresso) >= (p.meta||10) ? 'text-green-600 dark:text-green-400' : 'text-slate-800 dark:text-white';
+                                const updLabel = formatKantarAtualizacao(p);
 
                                 htmlLobby += `
                                     <div class="glass-card p-6 rounded-3xl shadow-sm hover:shadow-md border-t-4 border-t-blue-500 hover:border-blue-400 transition-all cursor-pointer group flex flex-col relative" onclick="app.admin.kantarAbrirProjeto('${p.id}')">
@@ -51904,7 +53580,11 @@ storage: {
                                         </div>
                                         <div class="w-12 h-12 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 rounded-2xl flex items-center justify-center text-xl mb-4 border border-blue-100 dark:border-blue-800/50 group-hover:bg-blue-500 group-hover:text-white transition-colors"><i class="fa-solid fa-chart-pie"></i></div>
                                         <h3 class="font-black text-lg text-slate-800 dark:text-white mb-1 truncate pr-14" title="${p.nome}">${p.nome}</h3>
-                                        <p class="text-xs text-slate-500 font-bold tracking-widest uppercase mb-3">Pesquisas Base: <span class="text-blue-500">${qReals}</span></p>
+                                        <p class="text-xs text-slate-500 font-bold tracking-widest uppercase mb-1.5">Pesquisas Base: <span class="text-blue-500">${qReals}</span></p>
+                                        <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-3 flex items-center gap-1.5" data-proj-updated="${p.id}">
+                                            <i class="fa-regular fa-clock text-[10px] text-slate-400"></i>
+                                            <span>Última atualização: <strong class="text-slate-700 dark:text-slate-200">${updLabel}</strong></span>
+                                        </div>
                                         
                                         <div class="mt-auto border-t border-slate-100 dark:border-slate-700 pt-3 flex flex-col gap-2 relative z-10">
                                             <div class="flex justify-between items-end">
@@ -51981,6 +53661,18 @@ storage: {
                     
                     const textoPronto = `${selectedCamp ? `Projeto: ${projeto.nome} | Campanha: ${selectedCamp}` : `Projeto: ${projeto.nome}`}\nAtualmente temos ${totalRealizadas} pesquisas realizadas e ${totalMonitoriasRealizadas} monitorias, representando ${pctComCanceladas}% do total de pesquisas.\n${totalEscuta} validadas pelo portal HSR e ${totalNovasCanc} canceladas, impossibilitando a validação.`;
                     
+                    const projAtualizadoLabel = (() => {
+                        let raw = projeto?.atualizadoEm || '';
+                        if (!raw) {
+                            const m = String(projeto?.id || '').match(/^proj_(\d{10,})$/);
+                            if (m) raw = Number(m[1]);
+                        }
+                        if (!raw) return 'Sem data registrada';
+                        const dt = new Date(raw);
+                        if (isNaN(dt.getTime())) return 'Sem data registrada';
+                        return dt.toLocaleDateString('pt-BR') + ' às ' + dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                    })();
+
                     let html = `
                         <div class="mb-4">
                             <button onclick="app.admin.kantarVoltarLobby()" class="text-blue-500 font-bold text-sm mb-4 hover:underline"><i class="fa-solid fa-arrow-left"></i> Voltar para Projetos</button>
@@ -51988,7 +53680,12 @@ storage: {
                         <div class="mb-8 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
                             <div class="w-full xl:w-auto">
                                 <h2 class="text-3xl font-extrabold text-slate-800 dark:text-white tracking-tight">Relatório de Pesquisas: ${projeto.nome}</h2>
-                                <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">Visão consolidada de qualidade e cancelamentos deste projeto.</p>
+                                <div class="flex flex-wrap items-center gap-3 mt-1">
+                                    <p class="text-slate-500 dark:text-slate-400 text-sm">Visão consolidada de qualidade e cancelamentos deste projeto.</p>
+                                    <span id="proj-active-updated" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                        <i class="fa-regular fa-clock text-[10px] text-blue-500"></i> Última atualização: <strong>${projAtualizadoLabel}</strong>
+                                    </span>
+                                </div>
                             </div>
                     `;
 
