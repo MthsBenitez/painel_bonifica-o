@@ -1197,6 +1197,9 @@ storage: {
                             if (app.diarioBordo && typeof app.diarioBordo._reconciliarTurmasOrfas === 'function') {
                                 app.diarioBordo._reconciliarTurmasOrfas();
                             }
+                            if (app.diarioBordo && typeof app.diarioBordo._ensureTurmasCodigosUnicos === 'function') {
+                                app.diarioBordo._ensureTurmasCodigosUnicos(true);
+                            }
                         } catch(e) {}
                     }
 
@@ -8785,8 +8788,138 @@ storage: {
                 });
             },
 
+            _extractCodigoNumTurma(val) {
+                if (typeof val === 'number' && Number.isFinite(val) && val > 0) return Math.floor(val);
+                const m = String(val || '').match(/(\d+)/);
+                if (!m) return 0;
+                const n = parseInt(m[1], 10);
+                return Number.isFinite(n) && n > 0 ? n : 0;
+            },
+
+            getTurmaCodigoTag(t) {
+                if (!t) return '';
+                const n = this._extractCodigoNumTurma(t.codigoUnico || t.codigoTag);
+                return n > 0 ? `#${String(n).padStart(4, '0')}` : '';
+            },
+
+            matchTurmaCodigoBusca(t, queryRaw) {
+                const q = String(queryRaw || '').trim().toLowerCase();
+                if (!q) return true;
+                const tag = this.getTurmaCodigoTag(t).toLowerCase();
+                if (!tag) return false;
+                const numClean = String(parseInt(tag.slice(1), 10) || '');
+                if (q.startsWith('#')) {
+                    const qBody = q.slice(1).trim();
+                    if (!qBody) return true;
+                    const qNoZero = qBody.replace(/^0+/, '');
+                    return tag.includes(q) || (`#${numClean}`).includes(q) || (qNoZero !== '' && numClean === qNoZero);
+                }
+                const qNoZero = q.replace(/^0+/, '');
+                return tag.includes(q) || tag.slice(1).includes(q) || (qNoZero !== '' && numClean === qNoZero);
+            },
+
+            _assignCodigoUnicoSingleTurma(t) {
+                if (!t || typeof t !== 'object') return t;
+                const cur = this._extractCodigoNumTurma(t.codigoUnico || t.codigoTag);
+                const used = new Set();
+                let maxNum = 0;
+                Object.values(app.turmasTreinamentoList || {}).forEach(item => {
+                    if (!item || typeof item !== 'object' || item === t || (t.id && item.id === t.id)) return;
+                    const n = this._extractCodigoNumTurma(item.codigoUnico || item.codigoTag);
+                    if (n > 0) {
+                        used.add(n);
+                        if (n > maxNum) maxNum = n;
+                    }
+                });
+                if (cur > 0 && !used.has(cur)) {
+                    t.codigoUnico = cur;
+                    t.codigoTag = `#${String(cur).padStart(4, '0')}`;
+                    return t;
+                }
+                const next = maxNum + 1;
+                t.codigoUnico = next;
+                t.codigoTag = `#${String(next).padStart(4, '0')}`;
+                return t;
+            },
+
+            _ensureTurmasCodigosUnicos(persistirCloud = false) {
+                if (!app.turmasTreinamentoList || typeof app.turmasTreinamentoList !== 'object') return [];
+                const entries = Object.entries(app.turmasTreinamentoList)
+                    .filter(([, v]) => v && typeof v === 'object');
+                if (entries.length === 0) return [];
+
+                const extractTs = (k, v) => {
+                    const c = Number(v.criadoEm);
+                    if (Number.isFinite(c) && c > 0) return c;
+                    const idMatch = String(v.id || k || '').match(/\d{10,13}/);
+                    if (idMatch) {
+                        const n = Number(idMatch[0]);
+                        if (Number.isFinite(n) && n > 0) return n;
+                    }
+                    const dtMs = Date.parse(String(v.dataInicio || ''));
+                    return Number.isFinite(dtMs) && dtMs > 0 ? dtMs : 0;
+                };
+
+                entries.sort(([ka, a], [kb, b]) => {
+                    const ta = extractTs(ka, a);
+                    const tb = extractTs(kb, b);
+                    if (ta !== tb) return ta - tb;
+                    return String(a.id || ka || '').localeCompare(String(b.id || kb || ''));
+                });
+
+                const usedNums = new Set();
+                let maxNum = 0;
+                const needAssign = [];
+                const changedKeys = [];
+
+                entries.forEach(([k, v]) => {
+                    if (!v.id) v.id = k;
+                    const n = this._extractCodigoNumTurma(v.codigoUnico || v.codigoTag);
+                    if (n > 0 && !usedNums.has(n)) {
+                        usedNums.add(n);
+                        if (n > maxNum) maxNum = n;
+                        const canonicalTag = `#${String(n).padStart(4, '0')}`;
+                        if (v.codigoUnico !== n || v.codigoTag !== canonicalTag) {
+                            v.codigoUnico = n;
+                            v.codigoTag = canonicalTag;
+                            changedKeys.push([k, v]);
+                        }
+                    } else {
+                        needAssign.push([k, v]);
+                    }
+                });
+
+                needAssign.forEach(([k, v]) => {
+                    let next = maxNum + 1;
+                    while (usedNums.has(next)) next++;
+                    usedNums.add(next);
+                    maxNum = next;
+                    v.codigoUnico = next;
+                    v.codigoTag = `#${String(next).padStart(4, '0')}`;
+                    changedKeys.push([k, v]);
+                });
+
+                if (changedKeys.length > 0) {
+                    try { localStorage.setItem('soft_turmas_treinamento_backup', JSON.stringify(app.turmasTreinamentoList)); } catch (e) {}
+                    if (persistirCloud && app.storage && typeof app.storage._writeFirebaseNodeFast === 'function' && !this._codigoBackfillSaving) {
+                        this._codigoBackfillSaving = true;
+                        Promise.allSettled(
+                            changedKeys.map(([k, v]) =>
+                                app.storage._writeFirebaseNodeFast(
+                                    'sistema_bonificacao/turmas_treinamento/' + k,
+                                    { codigoUnico: v.codigoUnico, codigoTag: v.codigoTag },
+                                    'PATCH'
+                                ).catch(() => {})
+                            )
+                        ).finally(() => { this._codigoBackfillSaving = false; });
+                    }
+                }
+                return changedKeys.map(([, v]) => v);
+            },
+
             _ensureTurmasIds() {
                 this._reconciliarTurmasOrfas();
+                this._ensureTurmasCodigosUnicos(false);
                 if (!app.turmasTreinamentoList || typeof app.turmasTreinamentoList !== 'object') return [];
                 const list = [];
                 Object.entries(app.turmasTreinamentoList).forEach(([k, v]) => {
@@ -9982,7 +10115,8 @@ storage: {
                             <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-700">
                                 <div class="space-y-1">
                                     <div class="flex flex-wrap items-center gap-2">
-                                        <span class="px-2.5 py-0.5 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-[10px] font-black uppercase tracking-wider">
+                                        ${this.getTurmaCodigoTag(t) ? `<span class="px-2.5 py-0.5 rounded-lg bg-slate-900 dark:bg-slate-600 text-white text-[10px] font-black tabular-nums tracking-wide" title="ID único da turma">${esc(this.getTurmaCodigoTag(t))}</span>` : ''}
+                                        <span class="px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-white text-[10px] font-black uppercase tracking-wider">
                                             ${esc(t.operacao)}
                                         </span>
                                         <span class="px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider ${saudeBadge} flex items-center gap-1">
@@ -10145,7 +10279,7 @@ storage: {
                 const turmasFiltradas = q
                     ? turmas.filter(t => {
                         const hay = `${t.operacao || ''} ${t.numeroTurma || ''} ${t.treinadorNome || ''} ${t.responsavelIntegracaoNome || ''} ${t.status || ''}`.toLowerCase();
-                        return hay.includes(q);
+                        return hay.includes(q) || this.matchTurmaCodigoBusca(t, q);
                     })
                     : turmas;
 
@@ -10212,7 +10346,10 @@ storage: {
                                                 <button type="button" data-tid="${esc(t.id)}" onclick="app.diarioBordo.selecionarTurmaResumoRapido(this.dataset.tid)" class="px-3.5 py-2 rounded-xl text-left border transition cursor-pointer flex items-center gap-2.5 ${selected ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-300'}">
                                                     <span class="w-2 h-2 rounded-full shrink-0 ${isDone ? 'bg-teal-400' : 'bg-amber-400'}"></span>
                                                     <div>
-                                                        <div class="text-xs font-black leading-tight">${esc(t.numeroTurma)}</div>
+                                                        <div class="text-xs font-black leading-tight flex items-center gap-1.5">
+                                                            ${this.getTurmaCodigoTag(t) ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-black tabular-nums ${selected ? 'bg-white/20 text-white' : 'bg-slate-900 dark:bg-slate-700 text-white'}">${esc(this.getTurmaCodigoTag(t))}</span>` : ''}
+                                                            <span>${esc(t.numeroTurma)}</span>
+                                                        </div>
                                                         <div class="text-[10px] ${selected ? 'text-indigo-100' : 'text-slate-400'} font-semibold">
                                                             ${opSelecionada === 'TODAS' ? `${esc(t.operacao)} • ` : ''}${esc(t.status || 'Em Andamento')} • ${qtdDiarios} diário${qtdDiarios !== 1 ? 's' : ''}
                                                         </div>
@@ -10724,6 +10861,8 @@ storage: {
                     });
                 }
                 if (!app.turmasTreinamentoList) app.turmasTreinamentoList = {};
+                this._ensureTurmasCodigosUnicos(false);
+                this._assignCodigoUnicoSingleTurma(t);
                 app.turmasTreinamentoList[t.id] = t;
 
                 // Sincroniza logins de todos os alunos no banco
@@ -10739,11 +10878,13 @@ storage: {
                         : (t.tipoTurma === 'integracao' && !travar
                             ? "Integração Salva em Aberto!"
                             : "Turma Salva e Bloqueada!");
+                    const tagCod = this.getTurmaCodigoTag(t);
+                    const badgeCodMsg = tagCod ? ` (ID único: <strong>${tagCod}</strong>)` : '';
                     let msgSucesso = t.tipoTurma === 'reciclagem'
-                        ? `Turma de Reciclagem "${t.numeroTurma}" (${t.operacao}) registrada com ${t.quantidadeAlunos || 0} participante(s)!`
+                        ? `Turma de Reciclagem "${t.numeroTurma}"${badgeCodMsg} (${t.operacao}) registrada com ${t.quantidadeAlunos || 0} participante(s)!`
                         : (t.tipoTurma === 'integracao' && !travar
-                            ? `Lista "${t.numeroTurma}" salva em aberto com ${t.colaboradores.length} participante(s). Integração não utiliza Diário de Bordo: baixe a lista em PDF para assinaturas e anexe a foto assinada depois.`
-                            : `A turma "${t.numeroTurma}" (${t.operacao}) com ${t.colaboradores.length} alunos foi registrada. Logins dos alunos criados (Matrícula e Senha CPF).`);
+                            ? `Lista "${t.numeroTurma}"${badgeCodMsg} salva em aberto com ${t.colaboradores.length} participante(s). Integração não utiliza Diário de Bordo: baixe a lista em PDF para assinaturas e anexe a foto assinada depois.`
+                            : `A turma "${t.numeroTurma}"${badgeCodMsg} (${t.operacao}) com ${t.colaboradores.length} alunos foi registrada. Logins dos alunos criados (Matrícula e Senha CPF).`);
                     if (faltasInt.length > 0) {
                         msgSucesso += `<br><br><div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-bold"><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1.5"></i>Sinalização: ${faltasInt.length} colaborador(es) com falta registrada nesta integração já foram sinalizados para Gestão/Dev na aba Faltas na Integração.</div>`;
                     }
@@ -31064,12 +31205,12 @@ storage: {
                             if (filtroTipo === 'integracao' && t.tipoTurma !== 'integracao') return false;
                             if (filtroTipo === 'reciclagem' && t.tipoTurma !== 'reciclagem') return false;
                             if (filtroBusca) {
-                                const hay = `${t.numeroTurma || ''} ${t.operacao || ''} ${t.treinadorNome || ''} ${t.responsavelIntegracaoNome || ''}`.toLowerCase();
+                                const hay = `${app.diarioBordo.getTurmaCodigoTag(t)} ${t.numeroTurma || ''} ${t.operacao || ''} ${t.treinadorNome || ''} ${t.responsavelIntegracaoNome || ''}`.toLowerCase();
                                 const colabMatch = Array.isArray(t.colaboradores) && t.colaboradores.some(c =>
                                     String(c.nome || '').toLowerCase().includes(filtroBusca) ||
                                     String(c.matricula || '').toLowerCase().includes(filtroBusca)
                                 );
-                                if (!hay.includes(filtroBusca) && !colabMatch) return false;
+                                if (!hay.includes(filtroBusca) && !colabMatch && !app.diarioBordo.matchTurmaCodigoBusca(t, filtroBusca)) return false;
                             }
                             return true;
                         }).sort((a, b) => String(b.dataInicio || '').localeCompare(String(a.dataInicio || '')));
@@ -31198,7 +31339,7 @@ storage: {
                                         <div class="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
                                              <div class="relative flex-1 min-w-[200px] max-w-sm">
                                                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                                <input type="text" id="db-turmas-search-input" value="${esc(app.diarioBordo.filtroTurmaBusca || '')}" oninput="app.diarioBordo.filtroTurmaBusca = this.value; app.ui.refreshTabRegionInPlace('diario_bordo', ['db-turmas-count', 'db-turmas-results-wrap']);" placeholder="Buscar turma, instrutor ou aluno..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                                                <input type="text" id="db-turmas-search-input" value="${esc(app.diarioBordo.filtroTurmaBusca || '')}" oninput="app.diarioBordo.filtroTurmaBusca = this.value; app.ui.refreshTabRegionInPlace('diario_bordo', ['db-turmas-count', 'db-turmas-results-wrap']);" placeholder="Buscar por #ID, turma, instrutor ou aluno..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500">
                                             </div>
                                             ${isQualityOnly ? '' : `
                                             <select onchange="app.diarioBordo.filtroTurmaTipo = this.value; app.ui.renderTab('diario_bordo', true);" class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer">
@@ -31236,6 +31377,7 @@ storage: {
                                             <table class="w-full text-left border-collapse text-xs">
                                                 <thead>
                                                     <tr class="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                                        <th class="p-3.5 w-20">#ID</th>
                                                         <th class="p-3.5">Operação</th>
                                                         <th class="p-3.5">Tipo</th>
                                                         <th class="p-3.5">Turma</th>
@@ -31251,8 +31393,12 @@ storage: {
                                                     ${turmasFiltradas.map(t => {
                                                         const d = calcDadosTurma(t);
                                                         const tidEsc = esc(t.id);
+                                                        const codTag = app.diarioBordo.getTurmaCodigoTag(t);
                                                         return `
                                                             <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition">
+                                                                <td class="p-3.5 font-black tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                                                    ${codTag ? `<span class="px-2 py-0.5 rounded-md bg-slate-900 dark:bg-slate-700 text-white text-[10px] font-black">${esc(codTag)}</span>` : '-'}
+                                                                </td>
                                                                 <td class="p-3.5 font-extrabold text-emerald-700 dark:text-emerald-300">${esc(t.operacao)}</td>
                                                                 <td class="p-3.5"><span class="px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase ${d.tipoClasses}">${esc(d.tipoLabel)}</span></td>
                                                                 <td class="p-3.5 font-black text-slate-800 dark:text-white ${isQualityOnly ? '' : 'cursor-pointer hover:text-emerald-600'}" ${isQualityOnly ? '' : `data-tid="${tidEsc}" onclick="app.diarioBordo.abrirDetalhesTurma(this.dataset.tid)"`}>${esc(t.numeroTurma)}</td>
@@ -31324,6 +31470,7 @@ storage: {
                                                         <!-- Linha 1: Operação + Tipo + Status -->
                                                         <div class="flex flex-wrap items-center justify-between gap-1.5">
                                                             <div class="flex flex-wrap items-center gap-1.5">
+                                                                ${app.diarioBordo.getTurmaCodigoTag(t) ? `<span class="px-2 py-0.5 rounded-md bg-slate-900 dark:bg-slate-700 text-white text-[10px] font-black tabular-nums tracking-wide" title="ID único da turma">${esc(app.diarioBordo.getTurmaCodigoTag(t))}</span>` : ''}
                                                                 <span class="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase border border-emerald-200 dark:border-emerald-800">
                                                                     ${esc(t.operacao)}
                                                                 </span>
@@ -32230,28 +32377,31 @@ storage: {
                                 ${navSubTabsHtml}
 
                                 <!-- Cabeçalho da Turma -->
-                                <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-slate-200 dark:border-slate-700 space-y-5">
-                                    <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                                        <div class="space-y-2">
-                                            <div class="flex flex-wrap items-center gap-2">
-                                                <button type="button" onclick="app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer">
-                                                    <i class="fa-solid fa-arrow-left"></i> Turmas
-                                                </button>
-                                                <span class="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase tracking-wider border border-emerald-200 dark:border-emerald-800">
-                                                    ${esc(t.operacao)}
-                                                </span>
-                                                <span class="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${saudeBadge}">
-                                                    <i class="fa-solid ${resumo.saude === 'saudavel' ? 'fa-circle-check' : 'fa-triangle-exclamation'} mr-1"></i> ${esc(resumo.saudeLabel)}
-                                                </span>
-                                                <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold uppercase">
-                                                    ${esc(t.status || 'Em Andamento')}
-                                                </span>
-                                                ${t.travada ? `<span class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700/70 text-slate-500 text-[10px] font-bold" title="Turma travada"><i class="fa-solid fa-lock mr-1"></i> Travada</span>` : ''}
-                                            </div>
-                                            <h2 class="text-2xl font-black text-slate-800 dark:text-white tracking-tight">
+                                <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-slate-200 dark:border-slate-700 space-y-4">
+                                    <!-- Linha 1: Voltar, Badges e Identificação em largura total -->
+                                    <div class="space-y-2.5 min-w-0">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <button type="button" onclick="app.diarioBordo.viewMode = 'turmas'; app.ui.renderTab('diario_bordo', true);" class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-extrabold transition inline-flex items-center gap-1.5 cursor-pointer">
+                                                <i class="fa-solid fa-arrow-left"></i> Turmas
+                                            </button>
+                                            ${app.diarioBordo.getTurmaCodigoTag(t) ? `<span class="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-[10px] font-black tabular-nums tracking-wide" title="ID único da turma">${esc(app.diarioBordo.getTurmaCodigoTag(t))}</span>` : ''}
+                                            <span class="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase tracking-wider border border-emerald-200 dark:border-emerald-800">
+                                                ${esc(t.operacao)}
+                                            </span>
+                                            <span class="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${saudeBadge}">
+                                                <i class="fa-solid ${resumo.saude === 'saudavel' ? 'fa-circle-check' : 'fa-triangle-exclamation'} mr-1"></i> ${esc(resumo.saudeLabel)}
+                                            </span>
+                                            <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold uppercase">
+                                                ${esc(t.status || 'Em Andamento')}
+                                            </span>
+                                            ${t.travada ? `<span class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700/70 text-slate-500 text-[10px] font-bold" title="Turma travada"><i class="fa-solid fa-lock mr-1"></i> Travada</span>` : ''}
+                                        </div>
+
+                                        <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2">
+                                            <h2 id="turma-det-titulo" class="text-2xl font-black text-slate-800 dark:text-white tracking-tight">
                                                 ${esc(t.numeroTurma)}
                                             </h2>
-                                            <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-500 dark:text-slate-400 font-semibold">
+                                            <div id="turma-det-meta" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400 font-semibold">
                                                 <span><i class="fa-solid fa-chalkboard-user text-emerald-600 mr-1"></i> ${esc(resumo.isIntegracao ? (t.responsavelIntegracaoNome || '-') : (t.treinadorNome || '-'))}</span>
                                                 ${app.diarioBordo._toArray(t.convidados).length > 0 ? `<span class="text-violet-600 dark:text-violet-400"><i class="fa-solid fa-user-group mr-1"></i> Convidados: ${app.diarioBordo._toArray(t.convidados).map(c => esc(c.nome || c.matricula)).join(', ')}</span>` : ''}
                                                 <span><i class="fa-regular fa-clock text-emerald-600 mr-1"></i> ${esc(t.horario || '08:00 às 17:00')}</span>
@@ -32259,56 +32409,56 @@ storage: {
                                                 ${!resumo.isIntegracao ? `<span><i class="fa-solid fa-flag-checkered text-indigo-500 mr-1"></i> Previsão Entrega: ${esc(app.diarioBordo._formatDataBr(t.previsaoEntrega))}</span>` : ''}
                                             </div>
                                         </div>
+                                    </div>
 
-                                        <!-- Ações da Turma -->
-                                        <div class="flex flex-wrap items-center gap-2 shrink-0">
-                                            ${resumo.isIntegracao ? `
-                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.gerarListaAssinaturaIntegracaoPDF(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
-                                                    <i class="fa-solid fa-file-pdf"></i> Lista p/ Assinatura (PDF)
-                                                </button>
-                                                ${podeEditar ? `
-                                                    <label class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
-                                                        <i class="fa-solid fa-camera"></i> + Anexar Foto Assinada
-                                                        <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.anexarFotoAssinaturaDireto(event, '${tidEsc}')" class="hidden">
-                                                    </label>
-                                                ` : ''}
-                                                ${podeEditar && t.status !== 'Integrados' ? `
-                                                    <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.finalizarComoIntegrados(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
-                                                        <i class="fa-solid fa-user-check"></i> Finalizar como Integrados
-                                                    </button>
-                                                ` : ''}
-                                            ` : (podeEditar ? `
-                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.novoDiarioComTurma(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
-                                                    <i class="fa-solid fa-plus"></i> + Lançar Diário
-                                                </button>
-                                                ${t.status !== 'Entregue' && t.status !== 'Integrados' ? `
-                                                    <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95" title="Concluir entrega da turma e gerar relatório final">
-                                                        <i class="fa-solid fa-flag-checkered"></i> Finalizar Turma
-                                                    </button>
-                                                ` : ''}
-                                            ` : '')}
-                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-extrabold text-xs transition flex items-center gap-1.5 cursor-pointer">
-                                                <i class="fa-solid fa-bolt text-amber-500"></i> Resumo Rápido
+                                    <!-- Barra de Ações da Turma -->
+                                    <div id="turma-det-acoes" class="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100 dark:border-slate-700/80">
+                                        ${resumo.isIntegracao ? `
+                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.gerarListaAssinaturaIntegracaoPDF(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
+                                                <i class="fa-solid fa-file-pdf"></i> Lista p/ Assinatura (PDF)
                                             </button>
-                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.copiarResumoTurma(this.dataset.tid)" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer">
-                                                <i class="fa-regular fa-copy text-emerald-600"></i> Copiar Resumo
+                                            ${podeEditar ? `
+                                                <label class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
+                                                    <i class="fa-solid fa-camera"></i> + Anexar Foto Assinada
+                                                    <input type="file" multiple accept="image/*,.pdf" onchange="app.diarioBordo.anexarFotoAssinaturaDireto(event, '${tidEsc}')" class="hidden">
+                                                </label>
+                                            ` : ''}
+                                            ${podeEditar && t.status !== 'Integrados' ? `
+                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.finalizarComoIntegrados(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
+                                                    <i class="fa-solid fa-user-check"></i> Finalizar como Integrados
+                                                </button>
+                                            ` : ''}
+                                        ` : (podeEditar ? `
+                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.novoDiarioComTurma(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95">
+                                                <i class="fa-solid fa-plus"></i> + Lançar Diário
                                             </button>
-                                            ${resumo.totalDiarios > 0 ? `
-                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.copiarEmailProntoTurma(this.dataset.tid)" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-extrabold text-xs transition flex items-center gap-1.5 cursor-pointer" title="Copiar E-mail Pronto para Gestores">
-                                                    <i class="fa-solid fa-envelope-open-text text-indigo-500"></i> Copiar E-mail Pronto
+                                            ${t.status !== 'Entregue' && t.status !== 'Integrados' ? `
+                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirModalFinalizarTurma(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95" title="Concluir entrega da turma e gerar relatório final">
+                                                    <i class="fa-solid fa-flag-checkered"></i> Finalizar Turma
                                                 </button>
                                             ` : ''}
-                                            ${!resumo.isIntegracao ? `
-                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.gerarRelatorioFinalTurmaPDF(this.dataset.tid)" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer">
-                                                    <i class="fa-solid fa-file-pdf text-rose-500"></i> PDF Final
-                                                </button>
-                                            ` : ''}
-                                            ${podeEditar && (!t.travada || canManage) ? `
-                                                <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.editarTurma(this.dataset.tid)" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer" title="${t.travada ? 'Editar Turma (Dev/Gestão)' : 'Editar Turma'}">
-                                                    <i class="fa-solid fa-pen-to-square"></i> Editar Turma
-                                                </button>
-                                            ` : ''}
-                                        </div>
+                                        ` : '')}
+                                        <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.abrirResumoRapido(this.dataset.tid)" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-extrabold text-xs transition flex items-center gap-1.5 cursor-pointer">
+                                            <i class="fa-solid fa-bolt text-amber-500"></i> Resumo Rápido
+                                        </button>
+                                        <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.copiarResumoTurma(this.dataset.tid)" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer">
+                                            <i class="fa-regular fa-copy text-emerald-600"></i> Copiar Resumo
+                                        </button>
+                                        ${resumo.totalDiarios > 0 ? `
+                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.copiarEmailProntoTurma(this.dataset.tid)" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-extrabold text-xs transition flex items-center gap-1.5 cursor-pointer" title="Copiar E-mail Pronto para Gestores">
+                                                <i class="fa-solid fa-envelope-open-text text-indigo-500"></i> Copiar E-mail Pronto
+                                            </button>
+                                        ` : ''}
+                                        ${!resumo.isIntegracao ? `
+                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.gerarRelatorioFinalTurmaPDF(this.dataset.tid)" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer">
+                                                <i class="fa-solid fa-file-pdf text-rose-500"></i> PDF Final
+                                            </button>
+                                        ` : ''}
+                                        ${podeEditar && (!t.travada || canManage) ? `
+                                            <button type="button" data-tid="${tidEsc}" onclick="app.diarioBordo.editarTurma(this.dataset.tid)" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer" title="${t.travada ? 'Editar Turma (Dev/Gestão)' : 'Editar Turma'}">
+                                                <i class="fa-solid fa-pen-to-square"></i> Editar Turma
+                                            </button>
+                                        ` : ''}
                                     </div>
 
                                     <!-- Barra de Cronograma + Mini Resumo Executivo -->
@@ -32670,7 +32820,7 @@ storage: {
                                         </div>
                                         <div class="relative">
                                             <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                            <input type="text" id="db-resumo-rapido-busca" value="${esc(buscaRapida)}" oninput="app.diarioBordo.resumoRapidoBusca = this.value; app.diarioBordo.filtrarResumoRapidoDOM();" placeholder="Buscar operação, turma ou instrutor..." class="pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-amber-500 w-full sm:w-72">
+                                            <input type="text" id="db-resumo-rapido-busca" value="${esc(buscaRapida)}" oninput="app.diarioBordo.resumoRapidoBusca = this.value; app.diarioBordo.filtrarResumoRapidoDOM();" placeholder="Buscar #ID, operação, turma ou instrutor..." class="pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-amber-500 w-full sm:w-72">
                                         </div>
                                     </div>
 
@@ -32699,7 +32849,9 @@ storage: {
                                 const turmaMatch = String(d.turma || '').toLowerCase().includes(filtroBusca);
                                 const treinadorMatch = String(d.treinadorNome || '').toLowerCase().includes(filtroBusca);
                                 const opMatch = String(d.operacao || '').toLowerCase().includes(filtroBusca);
-                                if (!turmaMatch && !treinadorMatch && !opMatch) return false;
+                                const tLinked = app.diarioBordo.getTurmaById(d.turmaBaseId) || app.diarioBordo.findTurmaForDiario(d);
+                                const codMatch = tLinked ? app.diarioBordo.matchTurmaCodigoBusca(tLinked, filtroBusca) : false;
+                                if (!turmaMatch && !treinadorMatch && !opMatch && !codMatch) return false;
                             }
                             return true;
                         }).sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
@@ -32742,7 +32894,7 @@ storage: {
                                         <!-- Campo de Busca -->
                                         <div class="flex-1 min-w-[200px] flex items-center gap-2 bg-slate-50 dark:bg-slate-900/50 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
                                             <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs"></i>
-                                            <input type="text" id="db-lista-search-input" value="${esc(app.diarioBordo.filtroBusca || '')}" oninput="app.diarioBordo.filtroBusca = this.value; app.ui.refreshTabRegionInPlace('diario_bordo', ['db-lista-count', 'db-lista-clear-wrap', 'db-lista-results-wrap']);" placeholder="Buscar turma, instrutor ou operação..." class="w-full bg-transparent text-xs text-slate-700 dark:text-slate-200 outline-none placeholder:text-slate-400">
+                                            <input type="text" id="db-lista-search-input" value="${esc(app.diarioBordo.filtroBusca || '')}" oninput="app.diarioBordo.filtroBusca = this.value; app.ui.refreshTabRegionInPlace('diario_bordo', ['db-lista-count', 'db-lista-clear-wrap', 'db-lista-results-wrap']);" placeholder="Buscar por #ID, turma, instrutor ou operação..." class="w-full bg-transparent text-xs text-slate-700 dark:text-slate-200 outline-none placeholder:text-slate-400">
                                         </div>
                                     </div>
 
@@ -32788,6 +32940,11 @@ storage: {
                                                         <!-- Topo do Card -->
                                                         <div class="flex items-start justify-between gap-3 mb-4">
                                                             <div class="flex-1 min-w-0">
+                                                                ${(() => {
+                                                                    const tLinkedCard = app.diarioBordo.getTurmaById(item.turmaBaseId) || app.diarioBordo.findTurmaForDiario(item);
+                                                                    const codTagCard = tLinkedCard ? app.diarioBordo.getTurmaCodigoTag(tLinkedCard) : '';
+                                                                    return codTagCard ? `<span class="inline-block px-2 py-1 rounded-lg text-[10px] font-black tabular-nums bg-slate-900 dark:bg-slate-700 text-white mr-1 mb-1.5">${codTagCard}</span>` : '';
+                                                                })()}
                                                                 <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 mb-1.5">
                                                                     ${item.operacao || 'Operação'}
                                                                 </span>
@@ -33036,9 +33193,10 @@ storage: {
                                                     const qtdLabel = tc.tipoTurma === 'reciclagem'
                                                         ? `${parseInt(tc.quantidadeAlunos, 10) || 0} part.`
                                                         : `${app.diarioBordo._toArray(tc.colaboradores).length} alunos`;
+                                                    const codTagOpt = app.diarioBordo.getTurmaCodigoTag(tc);
                                                     return `
                                                     <option value="${app.diarioBordo._escapeDbHtml(tc.id)}" ${isSelected ? 'selected' : ''}>
-                                                        ${app.diarioBordo._escapeDbHtml(tc.operacao || 'Geral')} • ${app.diarioBordo._escapeDbHtml(tc.numeroTurma || tc.id)} (${qtdLabel})
+                                                        ${codTagOpt ? `${codTagOpt} • ` : ''}${app.diarioBordo._escapeDbHtml(tc.operacao || 'Geral')} • ${app.diarioBordo._escapeDbHtml(tc.numeroTurma || tc.id)} (${qtdLabel})
                                                     </option>`;
                                                 }).join('')}
                                             </select>
@@ -70281,6 +70439,7 @@ Object.assign(app.ui, {
 
                     renderView_Home(container) {
                         const currentUser = app.currentUser || { matricula: 'admin', nome: 'Administrador', tipoAcesso: 'Dev' };
+                        const isGerenteProfile = String(currentUser.tipoAcesso || '').trim().toLowerCase() === 'gerente';
                         const userTabs = app.isAdmin ? null : this.getEffectiveUserTabs(currentUser);
                         const esc = app.utils.escapeHtml;
                         const themeId = this._getUserHomeThemeId();
@@ -70365,8 +70524,9 @@ Object.assign(app.ui, {
                                         <div class="absolute right-32 -top-12 w-64 h-64 ${theme.orb2} rounded-full blur-2xl pointer-events-none"></div>
                                     </div>
 
+                                    ${!isGerenteProfile ? `
                                     <!-- Horário de Brasília & Tempo de Curitiba -->
-                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div id="home-clock-weather-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <!-- Horário de Brasília -->
                                         <div class="rounded-3xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/80 dark:border-slate-800 shadow-sm p-5 sm:p-6 flex items-center justify-between gap-4">
                                             <div class="min-w-0">
@@ -70410,6 +70570,7 @@ Object.assign(app.ui, {
                                             </div>
                                         </div>
                                     </div>
+                                    ` : ''}
 
                                     <!-- Ata Diária Integrada na Aba Inicial -->
                                     <div id="home-ata-diaria-slot"></div>
@@ -70514,9 +70675,11 @@ Object.assign(app.ui, {
                             });
                         }
 
-                        // Inicia Relógio de Brasília e Clima de Curitiba
-                        this._startHomeBrasiliaClock();
-                        this._loadHomeCuritibaWeather(false);
+                        // Inicia Relógio de Brasília e Clima de Curitiba apenas para perfis não-Gerente
+                        if (!isGerenteProfile) {
+                            this._startHomeBrasiliaClock();
+                            this._loadHomeCuritibaWeather(false);
+                        }
                     },
 
                     // =========================================================================
@@ -88495,11 +88658,13 @@ app.laudosAtendimento = {
         searchEmitir: '',
         searchGestao: '',
         opFilter: 'TODAS',
+        subSetorFilter: 'TODOS',
         monitorFilter: 'TODOS',
         procFilter: 'TODAS',
         escalaFilter: 'TODAS',
         statusFilter: 'TODOS',
-        monthFilter: ''
+        monthFilter: '',
+        splitSubSetores: true
     },
 
     MOTIVOS_LAUDO: [
@@ -88667,6 +88832,7 @@ app.laudosAtendimento = {
         r.motivoLaudo = String(r.motivoLaudo || '').trim();
         r.escalaPedagogica = String(r.escalaPedagogica || '').trim();
         r.operacao = String(r.operacao || '').trim();
+        r.subSetor = String(r.subSetor || '').trim();
         r.relatoResumo = String(r.relatoResumo || '').trim();
         r.idLigacao = String(r.idLigacao || '').trim();
         r.dataHoraContato = String(r.dataHoraContato || '').trim();
@@ -88698,6 +88864,12 @@ app.laudosAtendimento = {
 
     _getOperacoesList() {
         const ops = new Set();
+        if (typeof app.getOperacoesSetoriais === 'function') {
+            (app.getOperacoesSetoriais() || []).forEach(o => {
+                const n = typeof o === 'string' ? o : o?.nome;
+                if (n) ops.add(String(n).trim());
+            });
+        }
         Object.values(app.operacoesList || {}).forEach(o => {
             if (o && o.nome) ops.add(String(o.nome).trim());
         });
@@ -88746,17 +88918,59 @@ app.laudosAtendimento = {
         const nomeNorm = String(val || '').trim().toLowerCase();
         if (!nomeNorm) return;
         const userMatch = (app.users || []).find(u => u && String(u.nome || '').trim().toLowerCase() === nomeNorm);
-        if (userMatch && userMatch.operacao) {
-            const opSel = document.getElementById('laudo-atd-operacao');
-            if (opSel && !opSel.value) {
-                const targetOp = String(userMatch.operacao).trim();
-                const hasOpt = Array.from(opSel.options).some(o => o.value === targetOp);
-                if (hasOpt) {
-                    opSel.value = targetOp;
-                    this._toggleCustomSelect('laudo-atd-operacao', 'laudo-atd-operacao-outro-wrap');
-                }
+        if (!userMatch) return;
+        const rawSub = String(userMatch.subSetor || userMatch.operacao || (Array.isArray(userMatch.operacoes) && userMatch.operacoes[0]) || '').trim();
+        if (!rawSub) return;
+        const opSel = document.getElementById('laudo-atd-operacao');
+        if (opSel && !opSel.value) {
+            const resolvedOp = (typeof app.resolverNomeOperacao === 'function')
+                ? app.resolverNomeOperacao(rawSub)
+                : rawSub;
+            const candidates = [resolvedOp, rawSub].filter(Boolean);
+            const matchedOpt = candidates.find(c =>
+                Array.from(opSel.options).some(o => o.value.toUpperCase() === c.toUpperCase())
+            );
+            if (matchedOpt) {
+                const exactVal = Array.from(opSel.options).find(o => o.value.toUpperCase() === matchedOpt.toUpperCase())?.value || '';
+                opSel.value = exactVal;
+                this._toggleCustomSelect('laudo-atd-operacao', 'laudo-atd-operacao-outro-wrap');
+                this._syncSubSetorSelect(exactVal, rawSub);
             }
         }
+    },
+
+    _onOperacaoChange(presetSubSetor = '') {
+        this._toggleCustomSelect('laudo-atd-operacao', 'laudo-atd-operacao-outro-wrap');
+        const opVal = this._getSelectOrCustomValue('laudo-atd-operacao', 'laudo-atd-operacao-outro');
+        this._syncSubSetorSelect(opVal, presetSubSetor);
+    },
+
+    _syncSubSetorSelect(opNome, presetSubSetor = '') {
+        const wrap = document.getElementById('laudo-atd-subsetor-wrap');
+        const sel = document.getElementById('laudo-atd-subsetor');
+        if (!wrap || !sel) return;
+        const opClean = String(opNome || '').trim();
+        const subSetores = (opClean && typeof app.getSubSetoresOperacao === 'function')
+            ? app.getSubSetoresOperacao(opClean)
+            : [];
+        const presetUpper = String(presetSubSetor || '').trim().toUpperCase();
+        if (subSetores.length === 0) {
+            wrap.classList.add('hidden');
+            sel.required = false;
+            sel.innerHTML = '<option value="">Selecionar sub-setor...</option>';
+            sel.value = '';
+            return;
+        }
+        const opts = [...subSetores];
+        if (presetUpper && !opts.some(s => s.toUpperCase() === presetUpper)) {
+            opts.unshift(presetUpper);
+        }
+        sel.innerHTML = '<option value="">Selecionar sub-setor...</option>' +
+            opts.map(ss => `<option value="${this._esc(ss)}">${this._esc(ss)}</option>`).join('');
+        const matched = opts.find(s => s.toUpperCase() === presetUpper);
+        sel.value = matched || '';
+        sel.required = true;
+        wrap.classList.remove('hidden');
     },
 
     _toggleCustomSelect(selectId, wrapId) {
@@ -88946,6 +89160,11 @@ app.laudosAtendimento = {
         const motivoLaudo = this._getSelectOrCustomValue('laudo-atd-motivo', 'laudo-atd-motivo-outro');
         const escalaPedagogica = this._getSelectOrCustomValue('laudo-atd-escala', 'laudo-atd-escala-outro');
         const operacao = this._getSelectOrCustomValue('laudo-atd-operacao', 'laudo-atd-operacao-outro');
+        const subWrap = document.getElementById('laudo-atd-subsetor-wrap');
+        const subSel = document.getElementById('laudo-atd-subsetor');
+        const subSetor = (subSel && (!subWrap || !subWrap.classList.contains('hidden')))
+            ? String(subSel.value || '').trim()
+            : '';
         const relatoResumo = String(document.getElementById('laudo-atd-relato-resumo')?.value || '').trim();
         const idLigacao = String(document.getElementById('laudo-atd-id-ligacao')?.value || '').trim();
         const dataHoraContato = String(document.getElementById('laudo-atd-dt-hora')?.value || '').trim();
@@ -88965,6 +89184,7 @@ app.laudosAtendimento = {
             motivoLaudo,
             escalaPedagogica,
             operacao,
+            subSetor,
             relatoResumo,
             idLigacao,
             dataHoraContato,
@@ -88987,6 +89207,10 @@ app.laudosAtendimento = {
         if (!d.motivoLaudo) missing.push('Motivo do Laudo');
         if (!d.escalaPedagogica) missing.push('Escala Pedagógica');
         if (!d.operacao) missing.push('Operação');
+        const subSetoresOp = (d.operacao && typeof app.getSubSetoresOperacao === 'function')
+            ? app.getSubSetoresOperacao(d.operacao)
+            : [];
+        if (subSetoresOp.length > 0 && !d.subSetor) missing.push('Sub-setor da Operação');
         if (!d.relatoResumo && !d.relatoDetalhes) missing.push('Relato da Reclamação');
         if (!d.tipoFalha) missing.push('Tipo da Falha');
         if (!d.oportunidadesMelhoria) missing.push('Oportunidades de melhoria do Call Center');
@@ -89206,7 +89430,7 @@ app.laudosAtendimento = {
                         <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Operador(a)</span><strong class="text-slate-800 dark:text-white">${esc(item.operador || '-')}</strong></div>
                     </div>
                     <div class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-1.5">
-                        <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Operação</span><strong class="text-indigo-700 dark:text-indigo-300">${esc(item.operacao || '-')}</strong></div>
+                        <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Operação</span><strong class="text-indigo-700 dark:text-indigo-300">${esc(item.operacao || '-')}${item.subSetor ? ` <span class="text-slate-400">&bull;</span> <span class="text-slate-800 dark:text-white">${esc(item.subSetor)}</span>` : ''}</strong></div>
                         <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Motivo do Laudo</span><strong class="text-slate-800 dark:text-white">${esc(item.motivoLaudo || '-')}</strong></div>
                         <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Escala Pedagógica</span><strong class="text-rose-700 dark:text-rose-300">${esc(item.escalaPedagogica || '-')}</strong></div>
                     </div>
@@ -89337,7 +89561,7 @@ app.laudosAtendimento = {
 
             doc.setFontSize(7);
             doc.setTextColor(50, 50, 50);
-            doc.text(cleanTxt((item.operacao || '-').toUpperCase()).slice(0, 26), boxX + (boxW / 2), curY + 17, { align: 'center' });
+            doc.text(cleanTxt((item.subSetor || item.operacao || '-').toUpperCase()).slice(0, 26), boxX + (boxW / 2), curY + 17, { align: 'center' });
 
             curY += 27;
         };
@@ -89383,7 +89607,7 @@ app.laudosAtendimento = {
         const rowH = 14;
 
         drawInfoCell(marginX, curY, c2, rowH, 'Controle Emissão de Laudo', item.controle);
-        drawInfoCell(marginX + c2, curY, c2, rowH, 'Operação', item.operacao);
+        drawInfoCell(marginX + c2, curY, c2, rowH, 'Operação', item.subSetor ? `${item.operacao} — ${item.subSetor}` : item.operacao);
         curY += rowH;
 
         drawInfoCell(marginX, curY, c3, rowH, 'Data da Solicitação do Laudo', dtSol);
@@ -89549,6 +89773,7 @@ app.laudosAtendimento = {
             'Motivo do Laudo': it.motivoLaudo,
             'Escala pedagógica': it.escalaPedagogica,
             'Operação': it.operacao,
+            'Sub-setor': it.subSetor || '',
             'Relato da Reclamação': it.relatoResumo,
             'Detalhamento / Evidência': this._buildRelatoEvidenceText(it),
             'Reclamação Procedente': it.reclamacaoProcedente,
@@ -89575,13 +89800,14 @@ app.laudosAtendimento = {
         const q = String(u.searchGestao || '').trim().toLowerCase();
         return this._getAllSorted().filter(it => {
             if (u.opFilter !== 'TODAS' && it.operacao !== u.opFilter) return false;
+            if (u.subSetorFilter && u.subSetorFilter !== 'TODOS' && it.subSetor !== u.subSetorFilter) return false;
             if (u.monitorFilter !== 'TODOS' && it.monitorResponsavel !== u.monitorFilter) return false;
             if (u.procFilter !== 'TODAS' && it.reclamacaoProcedente !== u.procFilter) return false;
             if (u.escalaFilter !== 'TODAS' && it.escalaPedagogica !== u.escalaFilter) return false;
             if (u.statusFilter !== 'TODOS' && it.statusGestao !== u.statusFilter) return false;
             if (u.monthFilter && !String(it.dataAvaliacao || '').startsWith(u.monthFilter)) return false;
             if (q) {
-                const hay = [it.controle, it.operador, it.solicitante, it.monitorResponsavel, it.operacao, it.motivoLaudo, it.idLigacao, it.relatoResumo, it.relatoDetalhes].join(' ').toLowerCase();
+                const hay = [it.controle, it.operador, it.solicitante, it.monitorResponsavel, it.operacao, it.subSetor, it.motivoLaudo, it.idLigacao, it.relatoResumo, it.relatoDetalhes].join(' ').toLowerCase();
                 if (!hay.includes(q)) return false;
             }
             return true;
@@ -89639,7 +89865,7 @@ app.laudosAtendimento = {
             : allItems.filter(it => it.criadoPorMat === me.matricula || String(it.monitorResponsavel || '').toLowerCase() === me.nome.toLowerCase());
         const qEmitir = String(this._ui.searchEmitir || '').trim().toLowerCase();
         const filteredMyItems = qEmitir
-            ? myItems.filter(it => [it.controle, it.operador, it.operacao, it.solicitante, it.idLigacao, it.motivoLaudo].join(' ').toLowerCase().includes(qEmitir))
+            ? myItems.filter(it => [it.controle, it.operador, it.operacao, it.subSetor, it.solicitante, it.idLigacao, it.motivoLaudo].join(' ').toLowerCase().includes(qEmitir))
             : myItems;
 
         container.innerHTML = `
@@ -89688,13 +89914,21 @@ app.laudosAtendimento = {
                             </div>
                             <div>
                                 <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Operação *</label>
-                                <select id="laudo-atd-operacao" required onchange="app.laudosAtendimento._toggleCustomSelect('laudo-atd-operacao', 'laudo-atd-operacao-outro-wrap')" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                <select id="laudo-atd-operacao" required onchange="app.laudosAtendimento._onOperacaoChange()" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
                                     <option value="">Selecione...</option>
                                     ${ops.map(op => `<option value="${esc(op)}">${esc(op)}</option>`).join('')}
                                     <option value="__OUTRO__">Outra Operação (Digitar)...</option>
                                 </select>
                                 <div id="laudo-atd-operacao-outro-wrap" class="hidden mt-1.5">
-                                    <input id="laudo-atd-operacao-outro" type="text" placeholder="Digite a operação (ex: UNIMED)" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-xs font-bold text-slate-800 dark:text-white outline-none" />
+                                    <input id="laudo-atd-operacao-outro" type="text" oninput="app.laudosAtendimento._syncSubSetorSelect(this.value)" placeholder="Digite a operação (ex: UNIMED)" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-xs font-bold text-slate-800 dark:text-white outline-none" />
+                                </div>
+                                <div id="laudo-atd-subsetor-wrap" class="hidden mt-2">
+                                    <label class="block text-[10px] font-black uppercase text-indigo-600 dark:text-indigo-400 mb-1">
+                                        <i class="fa-solid fa-sitemap mr-1"></i>Sub-setor *
+                                    </label>
+                                    <select id="laudo-atd-subsetor" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer">
+                                        <option value="">Selecionar sub-setor...</option>
+                                    </select>
                                 </div>
                             </div>
                             <div>
@@ -89861,6 +90095,7 @@ app.laudosAtendimento = {
 
         // Pre-popula selects respeitando valores customizados
         this._setSelectOrCustomValue('laudo-atd-operacao', 'laudo-atd-operacao-outro-wrap', 'laudo-atd-operacao-outro', base.operacao);
+        this._syncSubSetorSelect(base.operacao, base.subSetor);
         this._setSelectOrCustomValue('laudo-atd-motivo', 'laudo-atd-motivo-outro-wrap', 'laudo-atd-motivo-outro', base.motivoLaudo);
         this._setSelectOrCustomValue('laudo-atd-escala', 'laudo-atd-escala-outro-wrap', 'laudo-atd-escala-outro', base.escalaPedagogica);
         this._setSelectOrCustomValue('laudo-atd-falha', 'laudo-atd-falha-outro-wrap', 'laudo-atd-falha-outro', base.tipoFalha);
@@ -89876,7 +90111,7 @@ app.laudosAtendimento = {
             : allItems.filter(it => it.criadoPorMat === me.matricula || String(it.monitorResponsavel || '').toLowerCase() === me.nome.toLowerCase());
         const q = String(this._ui.searchEmitir || '').trim().toLowerCase();
         const filtered = q
-            ? myItems.filter(it => [it.controle, it.operador, it.operacao, it.solicitante, it.idLigacao, it.motivoLaudo].join(' ').toLowerCase().includes(q))
+            ? myItems.filter(it => [it.controle, it.operador, it.operacao, it.subSetor, it.solicitante, it.idLigacao, it.motivoLaudo].join(' ').toLowerCase().includes(q))
             : myItems;
         wrap.innerHTML = this._buildLaudosListHtml(filtered, false);
     },
@@ -89903,6 +90138,7 @@ app.laudosAtendimento = {
                                         <span class="w-1.5 h-1.5 rounded-full ${stMeta.dot}"></span>${esc(stMeta.label)}
                                     </span>
                                     ${it.operacao ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">${esc(it.operacao)}</span>` : ''}
+                                    ${it.subSetor ? `<span class="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold">${esc(it.subSetor)}</span>` : ''}
                                     ${it.escalaPedagogica ? `<span class="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold">${esc(it.escalaPedagogica)}</span>` : ''}
                                 </div>
                                 <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
@@ -89964,13 +90200,24 @@ app.laudosAtendimento = {
         const pctProc = total > 0 ? Math.round((procedentes / total) * 100) : 0;
 
         const ops = Array.from(new Set(all.map(i => i.operacao).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        const subSetoresPool = new Set(
+            all.filter(i => (this._ui.opFilter === 'TODAS' || i.operacao === this._ui.opFilter) && i.subSetor).map(i => i.subSetor)
+        );
+        if (this._ui.opFilter !== 'TODAS' && typeof app.getSubSetoresOperacao === 'function') {
+            app.getSubSetoresOperacao(this._ui.opFilter).forEach(ss => subSetoresPool.add(ss));
+        }
+        const subSetoresGestao = Array.from(subSetoresPool).sort((a, b) => a.localeCompare(b, 'pt-BR'));
         const monitors = Array.from(new Set(all.map(i => i.monitorResponsavel).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
         const escalas = Array.from(new Set(all.map(i => i.escalaPedagogica).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
-        const buildRanking = (field) => {
+        const temSubSetores = all.some(i => Boolean(i.subSetor));
+        const splitSub = Boolean(this._ui.splitSubSetores && temSubSetores);
+
+        const buildRanking = (fieldOrFn) => {
             const counts = {};
             filtered.forEach(it => {
-                const v = String(it[field] || 'Não informado').trim();
+                const rawVal = typeof fieldOrFn === 'function' ? fieldOrFn(it) : it[fieldOrFn];
+                const v = String(rawVal || 'Não informado').trim();
                 counts[v] = (counts[v] || 0) + 1;
             });
             const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
@@ -90050,8 +90297,15 @@ app.laudosAtendimento = {
                 <!-- Mini Painel Analítico -->
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
                     <div class="p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 space-y-2.5">
-                        <div class="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">Por Operação</div>
-                        ${buildRanking('operacao')}
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">${splitSub ? 'Por Operação / Sub-setor' : 'Por Operação'}</span>
+                            ${temSubSetores ? `
+                                <button type="button" onclick="app.laudosAtendimento.setGestaoFilter({splitSubSetores: ${splitSub ? 'false' : 'true'}})" class="px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer transition ${splitSub ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'}" title="Alternar entre operação consolidada e desmembrada por sub-setor">
+                                    ${splitSub ? 'Desmembrado' : 'Agrupado'}
+                                </button>
+                            ` : ''}
+                        </div>
+                        ${buildRanking(it => (splitSub && it.subSetor) ? `${it.operacao} · ${it.subSetor}` : it.operacao)}
                     </div>
                     <div class="p-4 rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 space-y-2.5">
                         <div class="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">Escala Pedagógica</div>
@@ -90070,16 +90324,24 @@ app.laudosAtendimento = {
                 <!-- Filtros -->
                 <div class="rounded-2xl bg-white/95 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-sm">
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
-                        <div class="lg:col-span-4 relative">
+                        <div class="${subSetoresGestao.length > 0 ? 'lg:col-span-2' : 'lg:col-span-4'} relative">
                             <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
                             <input id="laudos-gestao-search" type="text" value="${esc(this._ui.searchGestao)}" oninput="app.laudosAtendimento.setGestaoFilter({searchGestao: this.value})" placeholder="Buscar controle, operador, solicitante, ID..." class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none" />
                         </div>
                         <div class="lg:col-span-2">
-                            <select onchange="app.laudosAtendimento.setGestaoFilter({opFilter: this.value})" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+                            <select onchange="app.laudosAtendimento.setGestaoFilter({opFilter: this.value, subSetorFilter: 'TODOS'})" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
                                 <option value="TODAS">Todas Operações</option>
                                 ${ops.map(o => `<option value="${esc(o)}" ${this._ui.opFilter === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
                             </select>
                         </div>
+                        ${subSetoresGestao.length > 0 ? `
+                            <div class="lg:col-span-2">
+                                <select onchange="app.laudosAtendimento.setGestaoFilter({subSetorFilter: this.value})" class="w-full px-3 py-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                                    <option value="TODOS">Todos Sub-setores</option>
+                                    ${subSetoresGestao.map(ss => `<option value="${esc(ss)}" ${this._ui.subSetorFilter === ss ? 'selected' : ''}>${esc(ss)}</option>`).join('')}
+                                </select>
+                            </div>
+                        ` : ''}
                         <div class="lg:col-span-2">
                             <select onchange="app.laudosAtendimento.setGestaoFilter({monitorFilter: this.value})" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
                                 <option value="TODOS">Todos Monitores</option>
@@ -90107,7 +90369,7 @@ app.laudosAtendimento = {
                         </div>
                         <div class="flex items-center gap-2">
                             <input type="month" value="${esc(this._ui.monthFilter)}" onchange="app.laudosAtendimento.setGestaoFilter({monthFilter: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums" title="Filtrar por mês da avaliação" />
-                            <button type="button" onclick="app.laudosAtendimento.setGestaoFilter({searchGestao:'', opFilter:'TODAS', monitorFilter:'TODOS', procFilter:'TODAS', escalaFilter:'TODAS', statusFilter:'TODOS', monthFilter:''})" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">Limpar</button>
+                            <button type="button" onclick="app.laudosAtendimento.setGestaoFilter({searchGestao:'', opFilter:'TODAS', subSetorFilter:'TODOS', monitorFilter:'TODOS', procFilter:'TODAS', escalaFilter:'TODAS', statusFilter:'TODOS', monthFilter:''})" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">Limpar</button>
                         </div>
                     </div>
                 </div>
