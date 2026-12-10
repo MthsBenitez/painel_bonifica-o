@@ -222,6 +222,78 @@ const app = {
                 return '20261123_v120';
             },
 
+            // Retorna os sub-setores originais dentro de uma operação unificada/agrupada (se houver)
+            getSubSetoresOperacao(opNome) {
+                const raw = String(opNome || '').trim().toUpperCase();
+                if (!raw) return [];
+                const normKey = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+                const ignorados = Array.isArray(this.config?.ignoredSetoresRH) ? this.config.ignoredSetoresRH : [];
+                const ignoradosNorm = new Set(ignorados.map(normKey).filter(Boolean));
+                const isIgnored = (val) => {
+                    const up = String(val || '').trim().toUpperCase();
+                    return !up || ignorados.includes(val) || ignorados.includes(up) || ignoradosNorm.has(normKey(up));
+                };
+
+                const alvoNorm = normKey(raw);
+                const alvoResolvido = normKey(typeof this.resolverNomeOperacao === 'function' ? this.resolverNomeOperacao(raw) : raw);
+                const headcounts = this.config?.headcountRH || {};
+                const qualidadeRaw = this.visaoGeralData || {};
+                const dePara = this.config?.deParaSetoresVG || {};
+                const grupos = Array.isArray(this.config?.operacoesAgrupadas) ? this.config.operacoesAgrupadas : [];
+
+                const rawBaseKeys = new Set();
+                Object.keys(headcounts).forEach(s => { if (!isIgnored(s)) rawBaseKeys.add(normKey(s)); });
+                Object.keys(qualidadeRaw).forEach(s => { if (!isIgnored(s)) rawBaseKeys.add(normKey(s)); });
+                const nomesGruposVirtuais = new Set(
+                    grupos.map(g => normKey(g?.nome)).filter(n => n && !rawBaseKeys.has(n))
+                );
+
+                const subMap = new Map();
+                const addSub = (val) => {
+                    const clean = (this.utils && typeof this.utils.fixEncoding === 'function'
+                        ? this.utils.fixEncoding(String(val || '').trim())
+                        : String(val || '').trim()).toUpperCase();
+                    if (!clean || isIgnored(clean)) return;
+                    const nk = normKey(clean);
+                    if (!nk || nomesGruposVirtuais.has(nk)) return;
+                    if (!subMap.has(nk)) subMap.set(nk, clean);
+                };
+
+                // 1. Sub-setores de grupos unificados (operacoesAgrupadas)
+                grupos.forEach(g => {
+                    if (!g || !g.nome || !Array.isArray(g.origens)) return;
+                    if (normKey(g.nome) === alvoNorm || normKey(g.nome) === alvoResolvido) {
+                        g.origens.forEach(addSub);
+                    }
+                });
+
+                // 2. Origens individuais vindas da base RH, Qualidade e DE/PARA mapeadas para esta operação
+                Object.keys(headcounts).forEach(s => {
+                    if (isIgnored(s)) return;
+                    const res = normKey(typeof this.resolverNomeOperacao === 'function' ? this.resolverNomeOperacao(s) : s);
+                    if (res === alvoNorm || res === alvoResolvido) addSub(s);
+                });
+                Object.keys(qualidadeRaw).forEach(sQual => {
+                    const dest = dePara[sQual] || sQual;
+                    if (isIgnored(dest)) return;
+                    const res = normKey(typeof this.resolverNomeOperacao === 'function' ? this.resolverNomeOperacao(dest) : dest);
+                    if (res === alvoNorm || res === alvoResolvido) addSub(sQual);
+                });
+                Object.entries(dePara).forEach(([origQual, destRH]) => {
+                    if (isIgnored(origQual) && isIgnored(destRH)) return;
+                    const res = normKey(typeof this.resolverNomeOperacao === 'function' ? this.resolverNomeOperacao(destRH) : destRH);
+                    if (res === alvoNorm || res === alvoResolvido || normKey(destRH) === alvoNorm) {
+                        if (!isIgnored(origQual)) addSub(origQual);
+                        if (!isIgnored(destRH)) addSub(destRH);
+                    }
+                });
+
+                const list = Array.from(subMap.values()).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+                if (list.length >= 2) return list;
+                if (list.length === 1 && normKey(list[0]) !== alvoNorm) return list;
+                return [];
+            },
+
             // Resolve nome unificado caso 2, 3 ou mais operações tenham sido agrupadas em uma só
             resolverNomeOperacao(opNome) {
                 const raw = String(opNome || '').trim().toUpperCase();
@@ -9358,6 +9430,7 @@ storage: {
                     colabsResumo.push({
                         nome: c.nome || 'Colaborador',
                         matricula: c.matricula || '-',
+                        subSetor: String(c.subSetor || '').trim().toUpperCase(),
                         isTO,
                         statusLabel: isTO ? (c.statusGeral === 'Declínio' ? 'Declínio' : 'T.O') : (isIntegracao ? (c.presenca || 'Presente') : 'Ativo'),
                         dataTO,
@@ -10285,7 +10358,22 @@ storage: {
                     if (c.matricula) c.matricula = String(c.matricula).trim().toUpperCase();
                     if (c.nome) c.nome = String(c.nome).trim().toUpperCase();
                     if (c.cpf) c.cpf = String(c.cpf).trim();
+                    c.subSetor = String(c.subSetor || '').trim().toUpperCase();
                 });
+
+                const subSetoresOp = (app && typeof app.getSubSetoresOperacao === 'function')
+                    ? app.getSubSetoresOperacao(t.operacao)
+                    : [];
+                if (subSetoresOp.length > 0) {
+                    const semSub = t.colaboradores.filter(c => c.statusGeral !== 'T.O' && c.statusGeral !== 'Declínio' && !c.subSetor);
+                    if (semSub.length > 0) {
+                        return app.ui.showAlert(
+                            "Sub-setor Obrigatório",
+                            `A operação <strong>"${t.operacao}"</strong> reúne múltiplos sub-setores (${subSetoresOp.join(', ')}).<br><br>Informe o sub-setor ao lado de cada colaborador antes de salvar (ex: <strong>${semSub[0].nome || semSub[0].matricula}</strong>).`,
+                            "warning"
+                        );
+                    }
+                }
 
                 if (t.travada && !this.canManageAll()) {
                     return app.ui.showAlert("Turma Travada", "Esta turma já foi salva e travada contra alterações manuais.", "warning");
@@ -10539,10 +10627,15 @@ storage: {
                             }
                             if (rawCpf && !u.cpf) { u.cpf = rawCpf; touched = true; }
                             if (!Array.isArray(u.operacoes)) u.operacoes = [];
-                            if (t.operacao && !u.operacoes.includes(t.operacao)) { u.operacoes.push(t.operacao); touched = true; }
+                            const subColab = String(colab.subSetor || '').trim().toUpperCase();
+                            const opDestino = subColab || t.operacao;
+                            if (subColab && u.subSetor !== subColab) { u.subSetor = subColab; touched = true; }
+                            if (opDestino && !u.operacoes.includes(opDestino)) { u.operacoes.push(opDestino); touched = true; }
                             if (touched) modifiedExisting.push(u);
                         }
                     } else if (persistirNaNuvem) {
+                        const subColab = String(colab.subSetor || '').trim().toUpperCase();
+                        const opDestino = subColab || t.operacao;
                         app.users.push({
                             matricula: mat,
                             nome: nome || ('OPERADOR ' + mat),
@@ -10551,7 +10644,8 @@ storage: {
                             tipoAcesso: 'Operador',
                             cargo: 'Operador em Treinamento',
                             subclasse: null,
-                            operacoes: t.operacao ? [t.operacao] : [],
+                            subSetor: subColab || null,
+                            operacoes: opDestino ? [opDestino] : [],
                             abasLiberadas: ['pesquisa_treinamento'],
                             turmaId: t.id,
                             turmaNumero: t.numeroTurma || '',
@@ -10586,6 +10680,7 @@ storage: {
                                 turmaTreinadorNome: u.turmaTreinadorNome || '',
                                 abasLiberadas: u.abasLiberadas,
                                 operacoes: u.operacoes,
+                                ...(u.subSetor ? { subSetor: u.subSetor } : {}),
                                 ...(u.cpf ? { cpf: u.cpf } : {})
                             }).catch(() => {});
                         });
@@ -12149,11 +12244,16 @@ storage: {
                 const nomeEl = document.getElementById('turma-add-colab-nome');
                 const cpfEl = document.getElementById('turma-add-colab-cpf');
                 const admEl = document.getElementById('turma-add-colab-adm');
+                const subEl = document.getElementById('turma-add-colab-subsetor');
+                const subWrapEl = document.getElementById('turma-add-colab-subsetor-wrap');
 
                 const mat = (matEl?.value || '').trim().toUpperCase();
                 let nome = (nomeEl?.value || '').trim().toUpperCase();
                 let cpf = (cpfEl?.value || '').trim();
                 let adm = (admEl?.value || '').trim();
+                const subSetor = (subEl && (!subWrapEl || !subWrapEl.classList.contains('hidden')))
+                    ? String(subEl.value || '').trim().toUpperCase()
+                    : '';
                 if (adm) {
                     const iso = this.formatarParaISODate(adm);
                     if (iso) adm = iso;
@@ -12185,6 +12285,7 @@ storage: {
                     nome: nome || 'COLABORADOR',
                     cpf: cpf || '',
                     dataAdmissao: adm || t.dataInicio || '',
+                    subSetor: subSetor,
                     statusGeral: 'Ativo'
                 });
 
@@ -12192,10 +12293,56 @@ storage: {
                 if (nomeEl) nomeEl.value = '';
                 if (cpfEl) cpfEl.value = '';
                 if (admEl) admEl.value = adm || t.dataInicio || '';
+                if (subEl) subEl.value = '';
                 const fbEl = document.getElementById('turma-colab-feedback-auto');
                 if (fbEl) fbEl.innerHTML = '';
 
                 this.renderTabelaColaboradoresTurma();
+            },
+
+            onTurmaOperacaoChange(novaOp) {
+                const t = this.turmaEmEdicao;
+                if (!t) return;
+                t.operacao = String(novaOp || '').trim().toUpperCase();
+                const opEl = document.getElementById('turma-input-op');
+                if (opEl && opEl.value !== t.operacao) opEl.value = t.operacao;
+                const validSubs = (app && typeof app.getSubSetoresOperacao === 'function')
+                    ? app.getSubSetoresOperacao(t.operacao)
+                    : [];
+                if (Array.isArray(t.colaboradores)) {
+                    t.colaboradores.forEach(c => {
+                        if (c && c.subSetor && !validSubs.includes(String(c.subSetor).trim().toUpperCase())) {
+                            c.subSetor = '';
+                        }
+                    });
+                }
+                this.atualizarSelectSubSetorAddTurma();
+                this.renderTabelaColaboradoresTurma();
+            },
+
+            atualizarSelectSubSetorAddTurma() {
+                const t = this.turmaEmEdicao;
+                const wrap = document.getElementById('turma-add-colab-subsetor-wrap');
+                const sel = document.getElementById('turma-add-colab-subsetor');
+                if (!t || !wrap || !sel) return;
+                const subSetores = (app && typeof app.getSubSetoresOperacao === 'function')
+                    ? app.getSubSetoresOperacao(t.operacao)
+                    : [];
+                if (subSetores.length === 0) {
+                    wrap.classList.add('hidden');
+                    sel.innerHTML = '<option value="">Sub-setor...</option>';
+                    return;
+                }
+                const prev = String(sel.value || '').trim().toUpperCase();
+                sel.innerHTML = '<option value="">Selecionar sub-setor...</option>' +
+                    subSetores.map(ss => `<option value="${this._escapeDbHtml(ss)}" ${prev === ss ? 'selected' : ''}>${this._escapeDbHtml(ss)}</option>`).join('');
+                wrap.classList.remove('hidden');
+            },
+
+            atualizarSubSetorColaboradorTurma(idx, val) {
+                const t = this.turmaEmEdicao;
+                if (!t || !Array.isArray(t.colaboradores) || !t.colaboradores[idx]) return;
+                t.colaboradores[idx].subSetor = String(val || '').trim().toUpperCase();
             },
 
 
@@ -12217,16 +12364,38 @@ storage: {
             renderTabelaColaboradoresTurma() {
                 const t = this.turmaEmEdicao;
                 const tbody = document.getElementById('turma-tbody-colaboradores');
+                const thead = document.getElementById('turma-thead-colaboradores');
                 const badgeTotal = document.getElementById('turma-badge-total-colabs');
                 if (!t || !tbody) return;
 
+                const opEl = document.getElementById('turma-input-op');
+                const opAtual = String(t.operacao || (opEl && opEl.value) || '').trim().toUpperCase();
+                const subSetoresOp = (app && typeof app.getSubSetoresOperacao === 'function')
+                    ? app.getSubSetoresOperacao(opAtual)
+                    : [];
+
                 const lista = Array.isArray(t.colaboradores) ? t.colaboradores : [];
+                const showSubSetor = subSetoresOp.length > 0 || lista.some(c => Boolean(String(c?.subSetor || '').trim()));
                 if (badgeTotal) badgeTotal.textContent = `${lista.length} aluno${lista.length !== 1 ? 's' : ''}`;
+
+                if (thead) {
+                    thead.innerHTML = `
+                        <tr class="bg-slate-50 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 text-[10px] font-black uppercase tracking-wider border-b border-slate-200 dark:border-slate-700">
+                            <th class="p-2.5 w-12 text-center">#</th>
+                            <th class="p-2.5 w-32">Matrícula</th>
+                            <th class="p-2.5">Nome do Aluno</th>
+                            ${showSubSetor ? `<th class="p-2.5 w-56 text-indigo-600 dark:text-indigo-400">Sub-setor (${this._escapeDbHtml(opAtual)})</th>` : ''}
+                            <th class="p-2.5 w-36">CPF</th>
+                            <th class="p-2.5 w-32">Data Admissão</th>
+                            <th class="p-2.5 w-24 text-right">Ação</th>
+                        </tr>
+                    `;
+                }
 
                 if (lista.length === 0) {
                     tbody.innerHTML = `
                         <tr>
-                            <td colspan="6" class="p-6 text-center text-xs text-slate-400 italic">
+                            <td colspan="${showSubSetor ? 7 : 6}" class="p-6 text-center text-xs text-slate-400 italic">
                                 Nenhum colaborador adicionado ainda. Preencha os campos acima para matricular alunos nesta turma.
                             </td>
                         </tr>
@@ -12236,6 +12405,10 @@ storage: {
 
                 tbody.innerHTML = lista.map((c, idx) => {
                     const isTO = (c.statusGeral === 'T.O' || c.statusGeral === 'Declínio');
+                    const subVal = String(c.subSetor || '').trim().toUpperCase();
+                    const rowOpts = [...subSetoresOp];
+                    if (subVal && !rowOpts.includes(subVal)) rowOpts.unshift(subVal);
+                    const subMissing = showSubSetor && !isTO && !subVal;
                     return `
                         <tr class="border-b border-slate-100 dark:border-slate-800 transition ${isTO ? 'bg-rose-50/70 dark:bg-rose-950/20 opacity-70' : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'}">
                             <td class="p-2.5 text-center text-xs font-bold text-slate-400 w-12">${idx + 1}</td>
@@ -12244,6 +12417,15 @@ storage: {
                                 ${c.nome}
                                 ${c.remanejado ? '<span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300 ml-1.5">Remanejado</span>' : ''}
                             </td>
+                            ${showSubSetor ? `
+                                <td class="p-2 w-56">
+                                    <select onchange="app.diarioBordo.atualizarSubSetorColaboradorTurma(${idx}, this.value); this.classList.toggle('border-amber-400', !this.value);"
+                                        class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border ${subMissing ? 'border-amber-400 dark:border-amber-600' : 'border-slate-200 dark:border-slate-700'} text-[11px] font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer">
+                                        <option value="">Selecionar sub-setor...</option>
+                                        ${rowOpts.map(ss => `<option value="${this._escapeDbHtml(ss)}" ${subVal === ss ? 'selected' : ''}>${this._escapeDbHtml(ss)}</option>`).join('')}
+                                    </select>
+                                </td>
+                            ` : ''}
                             <td class="p-2.5 text-xs text-slate-500 dark:text-slate-400">${c.cpf || '-'}</td>
                             <td class="p-2.5 text-xs text-slate-500 dark:text-slate-400">${c.dataAdmissao ? c.dataAdmissao.split('-').reverse().join('/') : '-'}</td>
                             <td class="p-2.5 text-right w-24">
@@ -31326,9 +31508,9 @@ storage: {
                         }
 
                         const operacoes = app.diarioBordo.getOperacoesDisponiveis();
-                        const isEdicao = app.turmasTreinamentoList && app.turmasTreinamentoList[t.id];
                         const isIntegracao = t.tipoTurma === 'integracao';
                         const isReciclagem = t.tipoTurma === 'reciclagem';
+                        const isEdicao = app.turmasTreinamentoList && app.turmasTreinamentoList[t.id];
 
                         if (isIntegracao) {
                             // ==========================================
@@ -31843,7 +32025,7 @@ storage: {
                                         <!-- Operação Certa -->
                                         <div>
                                             <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Operação (Lista Suspensa):</label>
-                                            <select id="turma-input-op" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                                            <select id="turma-input-op" onchange="app.diarioBordo.onTurmaOperacaoChange(this.value)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500">
                                                 ${operacoes.map(op => `<option value="${op}" ${t.operacao === op ? 'selected' : ''}>${op}</option>`).join('')}
                                             </select>
                                         </div>
@@ -31940,7 +32122,7 @@ storage: {
                                     </div>
 
                                     <!-- Linha Rápida de Adição de Colaborador com Auto-preenchimento pela Matrícula -->
-                                    <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700">
+                                    <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700 space-y-3">
                                         <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                                             <div class="sm:col-span-2">
                                                 <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -31967,6 +32149,15 @@ storage: {
                                                 </button>
                                             </div>
                                         </div>
+                                        <div id="turma-add-colab-subsetor-wrap" class="hidden flex flex-wrap items-center gap-2 pt-1">
+                                            <label class="text-[10px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-wider shrink-0">
+                                                <i class="fa-solid fa-sitemap mr-1"></i>Sub-setor do Aluno:
+                                            </label>
+                                            <select id="turma-add-colab-subsetor" class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer min-w-[220px]">
+                                                <option value="">Selecionar sub-setor...</option>
+                                            </select>
+                                            <span class="text-[10px] text-slate-400">Também pode ser ajustado diretamente na tabela abaixo.</span>
+                                        </div>
                                         <!-- Feedback de Auto-Preenchimento -->
                                         <div id="turma-colab-feedback-auto" class="min-h-[22px] px-1 mt-1.5"></div>
                                     </div>
@@ -31974,7 +32165,7 @@ storage: {
                                     <!-- Tabela de Alunos Adicionados -->
                                     <div class="overflow-x-auto rounded-2xl border border-slate-100 dark:border-slate-700/80">
                                         <table class="w-full text-left border-collapse">
-                                            <thead>
+                                            <thead id="turma-thead-colaboradores">
                                                 <tr class="bg-slate-50 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 text-[10px] font-black uppercase tracking-wider border-b border-slate-200 dark:border-slate-700">
                                                     <th class="p-2.5 w-12 text-center">#</th>
                                                     <th class="p-2.5 w-32">Matrícula</th>
@@ -32011,6 +32202,7 @@ storage: {
                         `;
 
                         setTimeout(() => {
+                            app.diarioBordo.atualizarSelectSubSetorAddTurma();
                             app.diarioBordo.renderTabelaColaboradoresTurma();
                         }, 50);
                     } else if (mode === 'turma_detalhes') {
@@ -32284,7 +32476,10 @@ storage: {
                                                             ${resumo.colabsResumo.map(col => `
                                                                 <tr>
                                                                     <td class="p-2.5 font-bold text-slate-500 dark:text-slate-400">${esc(col.matricula)}</td>
-                                                                    <td class="p-2.5 font-bold ${col.isTO ? 'line-through text-rose-500' : 'text-slate-800 dark:text-slate-200'}">${esc(col.nome)}</td>
+                                                                    <td class="p-2.5 font-bold ${col.isTO ? 'line-through text-rose-500' : 'text-slate-800 dark:text-slate-200'}">
+                                                                        ${esc(col.nome)}
+                                                                        ${col.subSetor ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 text-[10px] font-bold">${esc(col.subSetor)}</span>` : ''}
+                                                                    </td>
                                                                     <td class="p-2.5 text-center text-slate-600 dark:text-slate-300 font-semibold">
                                                                         ${resumo.totalDiarios > 0 ? `${col.presCount}P / ${col.absCount}F (${col.taxaAluno}%)` : '-'}
                                                                     </td>
@@ -33658,6 +33853,9 @@ storage: {
                     const rankingUsuariosConsumo = Object.values(consumoPorUsuarioMap).sort((a, b) => b.qtdTotal - a.qtdTotal);
 
                     const LIMITE_ACABANDO = 15;
+                    const esc = (app.utils && typeof app.utils.escapeHtml === 'function')
+                        ? app.utils.escapeHtml
+                        : (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
                     const totalUnidades = itens.reduce((acc, i) => acc + (parseInt(i.qtd) || 0), 0);
                     const itensZerados = itens.filter(i => (parseInt(i.qtd) || 0) === 0);
                     const itensAcabando = itens.filter(i => {
@@ -33665,26 +33863,35 @@ storage: {
                         return q > 0 && q <= LIMITE_ACABANDO;
                     });
                     const totalCriticos = itensZerados.length + itensAcabando.length;
+                    const searchEstoque = String(this._estoqueSearch || '').trim().toLowerCase();
+                    const statusFiltroEstoque = this._estoqueStatusFilter || 'todos'; // 'todos' | 'criticos' | 'esgotados'
 
                     let alertaEstoqueHtml = '';
                     if (totalCriticos > 0) {
                         const tagsCriticas = [...itensZerados, ...itensAcabando].map(i => {
                             const isZero = (parseInt(i.qtd) || 0) === 0;
-                            return `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black ${isZero ? 'bg-red-600 text-white shadow-sm' : 'bg-amber-500 text-white shadow-sm'}">
-                                <i class="fa-solid ${isZero ? 'fa-circle-xmark' : 'fa-triangle-exclamation'}"></i> ${i.nome}: ${i.qtd} unid. (${isZero ? 'ESGOTADO' : 'ACABANDO'})
+                            const badgeCls = isZero
+                                ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800';
+                            return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${badgeCls}">
+                                <span class="w-1.5 h-1.5 rounded-full ${isZero ? 'bg-rose-500' : 'bg-amber-500'}"></span>
+                                ${esc(i.nome)}: <span class="tabular-nums font-extrabold">${parseInt(i.qtd) || 0} unid.</span>
+                                <span class="text-[10px] opacity-80">(${isZero ? 'Esgotado' : 'Baixo'})</span>
                             </span>`;
                         }).join('');
 
                         alertaEstoqueHtml = `
-                            <div class="mb-8 p-5 rounded-3xl bg-gradient-to-r from-red-500/10 via-amber-500/10 to-orange-500/10 border-2 border-amber-400/60 dark:border-amber-500/50 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                                <div class="flex items-start gap-4">
-                                    <div class="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center text-xl shrink-0 shadow-md animate-pulse">
-                                        <i class="fa-solid fa-bell"></i>
+                            <div class="bg-white dark:bg-slate-800/95 rounded-2xl border border-slate-200/80 dark:border-slate-700 border-l-4 border-l-amber-500 p-4 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                                <div class="flex items-start gap-3.5 min-w-0">
+                                    <div class="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200/80 dark:border-amber-800 flex items-center justify-center text-sm shrink-0 mt-0.5">
+                                        <i class="fa-solid fa-triangle-exclamation"></i>
                                     </div>
-                                    <div>
-                                        <h4 class="text-sm font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">Atenção: Insumos Acabando ou Esgotados (${totalCriticos})</h4>
-                                        <p class="text-xs text-slate-600 dark:text-slate-300 mt-0.5 mb-2.5">Os itens abaixo atingiram o nível crítico de estoque (≤ ${LIMITE_ACABANDO} unids.) e precisam de reposição:</p>
-                                        <div class="flex flex-wrap gap-2">${tagsCriticas}</div>
+                                    <div class="min-w-0">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <h4 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">Itens com necessidade de reposição (${totalCriticos})</h4>
+                                            <span class="text-[11px] text-slate-500 dark:text-slate-400">Estoque atual ≤ ${LIMITE_ACABANDO} unidades</span>
+                                        </div>
+                                        <div class="flex flex-wrap gap-1.5 mt-2">${tagsCriticas}</div>
                                     </div>
                                 </div>
                             </div>
@@ -33693,153 +33900,223 @@ storage: {
 
                     const mesFmt = app.ui.formatMonthLabel ? app.ui.formatMonthLabel(mesAtivo) : mesAtivo;
 
+                    const itensOrdenados = [...itens].sort((a, b) => {
+                        const qa = parseInt(a.qtd) || 0;
+                        const qb = parseInt(b.qtd) || 0;
+                        const critA = qa <= LIMITE_ACABANDO ? 0 : 1;
+                        const critB = qb <= LIMITE_ACABANDO ? 0 : 1;
+                        if (critA !== critB) return critA - critB;
+                        if (qa !== qb && critA === 0) return qa - qb;
+                        return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR');
+                    }).filter(i => {
+                        const q = parseInt(i.qtd) || 0;
+                        if (statusFiltroEstoque === 'esgotados' && q !== 0) return false;
+                        if (statusFiltroEstoque === 'criticos' && q > LIMITE_ACABANDO) return false;
+                        if (searchEstoque && !String(i.nome || '').toLowerCase().includes(searchEstoque)) return false;
+                        return true;
+                    });
+
+                    const pillEstCls = (active) => active
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800';
+
                     let html = `
-                        <div class="mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                            <div>
-                                <h2 class="text-3xl font-extrabold text-slate-800 dark:text-white tracking-tight">Almoxarifado & Insumos</h2>
-                                <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">Controle de doces, brindes, alertas de reposição e ranking de consumo por colaborador.</p>
-                            </div>
-
-                            <!-- Seletor de Período Vinculado ao Mês Superior -->
-                            <div class="flex items-center gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-                                <button type="button" onclick="app.ui._estoqueFiltroModo = 'mes_atual'; app.ui.renderTab('controle_estoque', true)" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${filtroModo === 'mes_atual' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:text-indigo-600'}">
-                                    <i class="fa-regular fa-calendar-days"></i>
-                                    <span>Mês Selecionado (${mesFmt})</span>
-                                </button>
-                                <button type="button" onclick="app.ui._estoqueFiltroModo = 'todos'; app.ui.renderTab('controle_estoque', true)" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${filtroModo === 'todos' ? 'bg-slate-900 text-white dark:bg-slate-700 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'}">
-                                    <i class="fa-solid fa-layer-group"></i>
-                                    <span>Todo o Histórico</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        ${alertaEstoqueHtml}
-
-                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
-                            <div class="glass-card p-5 rounded-3xl flex items-center gap-4 border-l-4 border-l-blue-500 shadow-sm">
-                                <div class="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-900/20 text-blue-600 flex items-center justify-center text-xl shrink-0"><i class="fa-solid fa-boxes-stacked"></i></div>
-                                <div><div class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-0.5">Volume em Estoque</div><div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums">${totalUnidades} <span class="text-xs font-medium text-slate-400">unids.</span></div></div>
-                            </div>
-                            <div class="glass-card p-5 rounded-3xl flex items-center gap-4 border-l-4 ${itensAcabando.length > 0 ? 'border-l-amber-500' : 'border-l-emerald-500'} shadow-sm">
-                                <div class="w-12 h-12 rounded-2xl ${itensAcabando.length > 0 ? 'bg-amber-50 text-amber-600 dark:bg-amber-900/20' : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-900/20'} flex items-center justify-center text-xl shrink-0"><i class="fa-solid fa-battery-quarter"></i></div>
-                                <div><div class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-0.5">Acabando (≤ ${LIMITE_ACABANDO})</div><div class="text-2xl font-black tabular-nums ${itensAcabando.length > 0 ? 'text-amber-500' : 'text-emerald-500'}">${itensAcabando.length}</div></div>
-                            </div>
-                            <div class="glass-card p-5 rounded-3xl flex items-center gap-4 border-l-4 ${itensZerados.length > 0 ? 'border-l-red-500' : 'border-l-emerald-500'} shadow-sm">
-                                <div class="w-12 h-12 rounded-2xl ${itensZerados.length > 0 ? 'bg-red-50 text-red-600 dark:bg-red-900/20' : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-900/20'} flex items-center justify-center text-xl shrink-0"><i class="fa-solid ${itensZerados.length > 0 ? 'fa-triangle-exclamation' : 'fa-check'}"></i></div>
-                                <div><div class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-0.5">Itens Esgotados</div><div class="text-2xl font-black tabular-nums ${itensZerados.length > 0 ? 'text-red-500' : 'text-emerald-500'}">${itensZerados.length}</div></div>
-                            </div>
-                            <div class="glass-card p-5 rounded-3xl flex items-center gap-4 border-l-4 border-l-orange-500 shadow-sm">
-                                <div class="w-12 h-12 rounded-2xl bg-orange-50 dark:bg-orange-900/20 text-orange-600 flex items-center justify-center text-xl shrink-0"><i class="fa-solid fa-cookie-bite"></i></div>
+                        <div class="w-full max-w-[1680px] mx-auto px-2 sm:px-4 space-y-5 animate-fade-in">
+                            <!-- Cabeçalho Executivo -->
+                            <div class="bg-white dark:bg-slate-800/95 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-xs p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                                 <div>
-                                    <div class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-0.5">${filtroModo === 'mes_atual' ? `Consumo de ${mesFmt}` : 'Consumo Acumulado'}</div>
-                                    <div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums">${totalConsumidoMes} <span class="text-xs font-medium text-slate-400">unids.</span></div>
-                                    ${filtroModo === 'mes_atual' ? `<div class="text-[10px] text-slate-400 tabular-nums">(${totalConsumidoGeral} no total histórico)</div>` : ''}
+                                    <div class="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Gestão de Materiais &amp; Suprimentos</div>
+                                    <h2 class="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">Almoxarifado &amp; Insumos</h2>
+                                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Controle de inventário operacional, nível mínimo de reposição e consumo por colaborador.</p>
+                                </div>
+
+                                <div class="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-700 self-start lg:self-auto">
+                                    <button type="button" onclick="app.ui._estoqueFiltroModo = 'mes_atual'; app.ui.renderTab('controle_estoque', true)" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${filtroModo === 'mes_atual' ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-2xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'}">
+                                        <i class="fa-regular fa-calendar-days"></i>
+                                        <span>Mês Selecionado (${esc(mesFmt)})</span>
+                                    </button>
+                                    <button type="button" onclick="app.ui._estoqueFiltroModo = 'todos'; app.ui.renderTab('controle_estoque', true)" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${filtroModo === 'todos' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'}">
+                                        <i class="fa-solid fa-layer-group"></i>
+                                        <span>Todo o Histórico</span>
+                                    </button>
                                 </div>
                             </div>
-                        </div>
 
-                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                            <!-- Prateleira (Cadastro e Destaque de Estoque Crítico) -->
-                            <div class="lg:col-span-5 glass-card p-6 rounded-[2rem]">
-                                <h3 class="font-bold text-lg text-slate-800 dark:text-white mb-6 border-b border-slate-100 dark:border-slate-700 pb-3 flex items-center justify-between">
-                                    <span class="flex items-center gap-2"><i class="fa-solid fa-candy-cane text-blue-500"></i> Prateleira Principal</span>
-                                    <span class="text-[10px] uppercase font-black text-slate-400 tabular-nums">${itens.length} itens</span>
-                                </h3>
-                                <div class="flex gap-2 mb-6 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-200 dark:border-slate-700">
-                                    <input type="text" id="est-novo-nome" placeholder="Nome do Insumo (Ex: Paçoca)" class="flex-1 p-3 rounded-xl border border-slate-200 dark:border-slate-600 outline-none text-sm dark:bg-slate-900 dark:text-white">
-                                    <input type="number" id="est-novo-qtd" placeholder="Qtd" value="0" class="w-20 p-3 rounded-xl border border-slate-200 dark:border-slate-600 outline-none text-sm text-center font-bold dark:bg-slate-900 dark:text-white">
-                                    <button onclick="app.ui.addEstoqueItem()" class="bg-blue-600 hover:bg-blue-700 text-white w-12 rounded-xl font-bold shadow-sm transition"><i class="fa-solid fa-plus"></i></button>
+                            ${alertaEstoqueHtml}
+
+                            <!-- KPIs Executivos -->
+                            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                                <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs flex items-start justify-between gap-3">
+                                    <div>
+                                        <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Volume em estoque</div>
+                                        <div class="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white mt-1.5 tabular-nums">${totalUnidades}</div>
+                                        <div class="text-[11px] text-slate-400 mt-1">${itens.length} ${itens.length === 1 ? 'item cadastrado' : 'itens cadastrados'}</div>
+                                    </div>
+                                    <div class="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                                        <i class="fa-solid fa-boxes-stacked text-sm"></i>
+                                    </div>
                                 </div>
-                                
-                                <div class="space-y-3 max-h-[520px] overflow-y-auto custom-scrollbar pr-2">
+
+                                <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs flex items-start justify-between gap-3">
+                                    <div>
+                                        <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Estoque baixo (&le; ${LIMITE_ACABANDO})</div>
+                                        <div class="text-2xl sm:text-3xl font-black mt-1.5 tabular-nums ${itensAcabando.length > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white'}">${itensAcabando.length}</div>
+                                        <div class="text-[11px] text-slate-400 mt-1">${itensAcabando.length > 0 ? 'Requer reposição preventiva' : 'Nível operacional regular'}</div>
+                                    </div>
+                                    <div class="w-9 h-9 rounded-xl ${itensAcabando.length > 0 ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400' : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'} flex items-center justify-center shrink-0">
+                                        <i class="fa-solid ${itensAcabando.length > 0 ? 'fa-battery-quarter' : 'fa-circle-check'} text-sm"></i>
+                                    </div>
+                                </div>
+
+                                <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs flex items-start justify-between gap-3">
+                                    <div>
+                                        <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Itens esgotados</div>
+                                        <div class="text-2xl sm:text-3xl font-black mt-1.5 tabular-nums ${itensZerados.length > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">${itensZerados.length}</div>
+                                        <div class="text-[11px] text-slate-400 mt-1">${itensZerados.length > 0 ? 'Sem saldo disponível' : 'Nenhum item zerado'}</div>
+                                    </div>
+                                    <div class="w-9 h-9 rounded-xl ${itensZerados.length > 0 ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400' : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'} flex items-center justify-center shrink-0">
+                                        <i class="fa-solid ${itensZerados.length > 0 ? 'fa-circle-xmark' : 'fa-check'} text-sm"></i>
+                                    </div>
+                                </div>
+
+                                <div class="bg-white dark:bg-slate-800/95 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs flex items-start justify-between gap-3">
+                                    <div>
+                                        <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">${filtroModo === 'mes_atual' ? `Consumo (${esc(mesFmt)})` : 'Consumo acumulado'}</div>
+                                        <div class="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white mt-1.5 tabular-nums">${totalConsumidoMes}</div>
+                                        <div class="text-[11px] text-slate-400 mt-1 tabular-nums">${filtroModo === 'mes_atual' ? `${totalConsumidoGeral} unid. no histórico total` : `${logsExibidos.length} movimentações`}</div>
+                                    </div>
+                                    <div class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                                        <i class="fa-solid fa-arrow-trend-down text-sm"></i>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Grid Principal -->
+                            <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                                <!-- Coluna Esquerda: Inventário & Movimentação -->
+                                <div class="xl:col-span-6 bg-white dark:bg-slate-800/95 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-xs overflow-hidden">
+                                    <div class="p-5 border-b border-slate-100 dark:border-slate-700 space-y-3">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <h3 class="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">Inventário de Materiais</h3>
+                                                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Cadastre itens e registre entradas ou baixas de estoque.</p>
+                                            </div>
+                                            <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">${itensOrdenados.length} de ${itens.length} itens</span>
+                                        </div>
+
+                                        <!-- Inclusão rápida -->
+                                        <div class="flex flex-wrap sm:flex-nowrap gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700">
+                                            <input type="text" id="est-novo-nome" placeholder="Nome do item ou insumo..." class="flex-1 min-w-[160px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500">
+                                            <input type="number" id="est-novo-qtd" placeholder="Qtd" value="0" min="0" class="w-20 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-center font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums" title="Quantidade inicial">
+                                            <button type="button" onclick="app.ui.addEstoqueItem()" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-2xs transition cursor-pointer inline-flex items-center gap-1.5 shrink-0">
+                                                <i class="fa-solid fa-plus text-[10px]"></i> Cadastrar
+                                            </button>
+                                        </div>
+
+                                        <!-- Filtros e Busca -->
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div class="flex flex-wrap items-center gap-1 text-[11px]">
+                                                <button type="button" onclick="app.ui._estoqueStatusFilter = 'todos'; app.ui.renderTab('controle_estoque', true)" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition ${pillEstCls(statusFiltroEstoque === 'todos')}">Todos (${itens.length})</button>
+                                                <button type="button" onclick="app.ui._estoqueStatusFilter = 'criticos'; app.ui.renderTab('controle_estoque', true)" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition ${pillEstCls(statusFiltroEstoque === 'criticos')}">Atenção (${totalCriticos})</button>
+                                                <button type="button" onclick="app.ui._estoqueStatusFilter = 'esgotados'; app.ui.renderTab('controle_estoque', true)" class="px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition ${pillEstCls(statusFiltroEstoque === 'esgotados')}">Esgotados (${itensZerados.length})</button>
+                                            </div>
+                                            <div class="relative w-full sm:w-52">
+                                                <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[11px]"></i>
+                                                <input type="text" id="est-search-input" value="${esc(this._estoqueSearch || '')}" oninput="app.ui.filterEstoqueList(this.value)" placeholder="Filtrar item..." class="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500">
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="overflow-x-auto max-h-[540px] overflow-y-auto custom-scrollbar">
                     `;
-                    
-                    if(itens.length === 0) {
-                        html += `<div class="text-center text-slate-400 italic p-6">Nenhum item cadastrado no estoque.</div>`;
+
+                    if (itensOrdenados.length === 0) {
+                        html += `<div class="p-10 text-center text-xs text-slate-400 italic">${itens.length === 0 ? 'Nenhum item cadastrado no almoxarifado.' : 'Nenhum item encontrado com os filtros atuais.'}</div>`;
                     } else {
-                        // Ordena destacando primeiro os que estão acabando ou zerados
-                        itens.sort((a, b) => {
-                            const qa = parseInt(a.qtd) || 0;
-                            const qb = parseInt(b.qtd) || 0;
-                            const critA = qa <= LIMITE_ACABANDO ? 0 : 1;
-                            const critB = qb <= LIMITE_ACABANDO ? 0 : 1;
-                            if (critA !== critB) return critA - critB;
-                            if (qa !== qb && critA === 0) return qa - qb;
-                            return a.nome.localeCompare(b.nome);
-                        }).forEach(i => {
+                        html += `
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead class="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900/95 border-b border-slate-200/80 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                    <tr>
+                                        <th class="py-2.5 px-4">Item / Material</th>
+                                        <th class="py-2.5 px-3 w-28 text-center">Situação</th>
+                                        <th class="py-2.5 px-3 w-24 text-right">Saldo</th>
+                                        <th class="py-2.5 px-4 w-44 text-right">Movimentar</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="est-inventory-tbody" class="divide-y divide-slate-100 dark:divide-slate-700/60">
+                        `;
+                        itensOrdenados.forEach(i => {
                             const q = parseInt(i.qtd) || 0;
                             const isZero = q === 0;
                             const isLow = q > 0 && q <= LIMITE_ACABANDO;
-                            const colorQtd = isZero ? 'text-red-600 dark:text-red-400' : (isLow ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400');
-                            const cardBorder = isZero
-                                ? 'border-2 border-red-400 bg-red-50/40 dark:bg-red-950/20 dark:border-red-700'
-                                : (isLow ? 'border-2 border-amber-400 bg-amber-50/40 dark:bg-amber-950/20 dark:border-amber-600' : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800');
+                            const saldoCls = isZero ? 'text-rose-600 dark:text-rose-400' : (isLow ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white');
                             const statusBadge = isZero
-                                ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-red-600 text-white">Esgotado</span>`
-                                : (isLow ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-500 text-white animate-pulse">Acabando</span>` : '');
+                                ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[10px] font-bold">Esgotado</span>`
+                                : (isLow
+                                    ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-[10px] font-bold">Baixo</span>`
+                                    : `<span class="inline-flex items-center px-2 py-0.5 rounded-md border border-emerald-200/80 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">Regular</span>`);
 
                             html += `
-                                <div class="${cardBorder} p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-center gap-3 shadow-sm hover:shadow-md transition">
-                                    <div class="flex-1 min-w-0 w-full text-center sm:text-left">
-                                        <div class="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
-                                            <span class="font-bold text-slate-800 dark:text-white text-base truncate">${i.nome}</span>
-                                            ${statusBadge}
+                                <tr data-est-search="${esc(String(i.nome || '').toLowerCase())}" class="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition-colors">
+                                    <td class="py-3 px-4 font-bold text-slate-800 dark:text-slate-100">${esc(i.nome)}</td>
+                                    <td class="py-3 px-3 text-center">${statusBadge}</td>
+                                    <td class="py-3 px-3 text-right font-black tabular-nums ${saldoCls}">${q} <span class="text-[10px] font-semibold text-slate-400">un.</span></td>
+                                    <td class="py-2.5 px-4 text-right">
+                                        <div class="inline-flex items-center gap-1 bg-slate-50 dark:bg-slate-900 p-1 rounded-lg border border-slate-200/80 dark:border-slate-700">
+                                            <input type="number" id="est-upd-${i.id}" value="1" min="1" class="w-11 py-1 text-center text-[11px] font-bold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white outline-none tabular-nums">
+                                            <button type="button" onclick="app.ui.updateEstoqueItem('${i.id}', '+')" class="w-7 h-7 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 hover:bg-emerald-600 hover:text-white transition font-black text-xs cursor-pointer" title="Registrar entrada">+</button>
+                                            <button type="button" onclick="app.ui.updateEstoqueItem('${i.id}', '-')" class="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-rose-600 hover:text-white hover:border-rose-600 transition font-black text-xs cursor-pointer" title="Registrar saída">-</button>
+                                            <button type="button" onclick="app.ui.delEstoqueItem('${i.id}')" class="w-7 h-7 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer" title="Excluir item"><i class="fa-solid fa-trash-can text-[11px]"></i></button>
                                         </div>
-                                        <div class="text-[10px] uppercase font-bold text-slate-400 tracking-widest mt-0.5">Em Estoque: <span class="${colorQtd} text-sm font-black tabular-nums">${q} unids.</span></div>
-                                    </div>
-                                    <div class="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shrink-0">
-                                        <input type="number" id="est-upd-${i.id}" value="1" min="1" class="w-12 p-1.5 text-center text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 dark:bg-slate-800 dark:text-white outline-none">
-                                        <button onclick="app.ui.updateEstoqueItem('${i.id}', '+')" class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 hover:bg-emerald-500 hover:text-white transition font-black text-sm" title="Adicionar ao estoque">+</button>
-                                        <button onclick="app.ui.updateEstoqueItem('${i.id}', '-')" class="w-8 h-8 rounded-lg bg-orange-100 text-orange-700 hover:bg-orange-500 hover:text-white transition font-black text-sm" title="Baixar do estoque">-</button>
-                                        <div class="w-px h-6 bg-slate-300 dark:bg-slate-700 mx-0.5"></div>
-                                        <button onclick="app.ui.delEstoqueItem('${i.id}')" class="w-8 h-8 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition" title="Excluir item"><i class="fa-solid fa-trash"></i></button>
-                                    </div>
-                                </div>
+                                    </td>
+                                </tr>
                             `;
                         });
+                        html += `</tbody></table>`;
                     }
 
                     html += `
-                                </div>
-                            </div>
-
-                            <!-- Coluna Direita: Ranking por Usuário (no período) + Histórico de Consumo (no período) -->
-                            <div class="lg:col-span-7 flex flex-col gap-6">
-                                <!-- Ranking de Consumo por Usuário -->
-                                <div class="glass-card p-6 rounded-[2rem] border border-slate-200/80 dark:border-slate-800">
-                                    <div class="flex items-center justify-between mb-4 border-b border-slate-100 dark:border-slate-700 pb-3">
-                                        <h3 class="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2">
-                                            <i class="fa-solid fa-users text-slate-400"></i> Consumo por Usuário
-                                        </h3>
-                                        <span class="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 tabular-nums">${rankingUsuariosConsumo.length} colaboradores (${filtroModo === 'mes_atual' ? mesFmt : 'Geral'})</span>
                                     </div>
-                                    <div class="max-h-[260px] overflow-y-auto custom-scrollbar divide-y divide-slate-100 dark:divide-slate-800">
+                                </div>
+
+                                <!-- Coluna Direita: Consumo por Colaborador + Histórico de Saídas -->
+                                <div class="xl:col-span-6 flex flex-col gap-5">
+                                    <!-- Consumo por Colaborador -->
+                                    <div class="bg-white dark:bg-slate-800/95 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-xs p-5">
+                                        <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-700">
+                                            <div>
+                                                <h3 class="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">Consumo por Colaborador</h3>
+                                                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Distribuição de retiradas no período selecionado.</p>
+                                            </div>
+                                            <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">${rankingUsuariosConsumo.length} ${rankingUsuariosConsumo.length === 1 ? 'colaborador' : 'colaboradores'}</span>
+                                        </div>
+                                        <div class="max-h-[250px] overflow-y-auto custom-scrollbar divide-y divide-slate-100 dark:divide-slate-700/60 pr-1">
                     `;
 
                     if (rankingUsuariosConsumo.length === 0) {
-                        html += `<div class="text-center text-slate-400 italic p-6 text-sm">Nenhum consumo registrado neste período (${mesFmt}).</div>`;
+                        html += `<div class="text-center text-slate-400 italic py-8 text-xs">Nenhum consumo registrado neste período (${esc(mesFmt)}).</div>`;
                     } else {
                         const maxQtdUser = rankingUsuariosConsumo[0].qtdTotal || 1;
                         rankingUsuariosConsumo.forEach((usr, idx) => {
                             const pctBar = Math.min(100, Math.round((usr.qtdTotal / maxQtdUser) * 100));
                             const resumoItens = Object.entries(usr.itensMap).map(([nome, q]) => `${q}x ${nome}`).join(', ');
                             html += `
-                                <div class="py-2.5 px-1">
+                                <div class="py-2.5">
                                     <div class="flex items-center justify-between gap-3 mb-1.5">
-                                        <div class="flex items-center gap-3 min-w-0">
-                                            <span class="w-6 text-xs font-semibold text-slate-400 tabular-nums">${String(idx + 1).padStart(2, '0')}</span>
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                            <span class="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-900 text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center justify-center shrink-0 tabular-nums">${String(idx + 1).padStart(2, '0')}</span>
                                             <div class="min-w-0">
-                                                <div class="font-semibold text-sm text-slate-700 dark:text-slate-200 truncate">${usr.nome}</div>
-                                                <div class="text-[11px] text-slate-400 truncate" title="${resumoItens}">${resumoItens}</div>
+                                                <div class="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">${esc(usr.nome)}</div>
+                                                <div class="text-[11px] text-slate-400 truncate" title="${esc(resumoItens)}">${esc(resumoItens)}</div>
                                             </div>
                                         </div>
                                         <div class="text-right shrink-0">
-                                            <span class="text-sm font-semibold text-slate-700 dark:text-slate-200 tabular-nums">${usr.qtdTotal} unid.</span>
-                                            <div class="text-[11px] text-slate-400">${usr.retiradas} ${usr.retiradas === 1 ? 'ação' : 'ações'}</div>
+                                            <span class="text-xs font-black text-slate-800 dark:text-white tabular-nums">${usr.qtdTotal} unid.</span>
+                                            <div class="text-[10px] text-slate-400">${usr.retiradas} ${usr.retiradas === 1 ? 'retirada' : 'retiradas'}</div>
                                         </div>
                                     </div>
-                                    <div class="w-full h-1 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden ml-9" style="width: calc(100% - 2.25rem)">
-                                        <div class="h-full bg-slate-400 dark:bg-slate-500 rounded-full" style="width: ${pctBar}%"></div>
+                                    <div class="w-full h-1.5 bg-slate-100 dark:bg-slate-900 rounded-full overflow-hidden">
+                                        <div class="h-full bg-indigo-500/80 dark:bg-indigo-400 rounded-full" style="width: ${pctBar}%"></div>
                                     </div>
                                 </div>
                             `;
@@ -33847,46 +34124,69 @@ storage: {
                     }
 
                     html += `
+                                        </div>
                                     </div>
-                                </div>
 
-                                <!-- Histórico Cronológico de Saídas do Período -->
-                                <div class="glass-card p-6 rounded-[2rem] bg-slate-50/50 dark:bg-slate-900">
-                                    <h3 class="font-bold text-lg text-slate-800 dark:text-white mb-4 border-b border-slate-200 dark:border-slate-700 pb-3 flex items-center justify-between">
-                                        <span class="flex items-center gap-2"><i class="fa-solid fa-clock-rotate-left text-orange-500"></i> Histórico Detalhado (${filtroModo === 'mes_atual' ? mesFmt : 'Geral'})</span>
-                                        <span class="text-[10px] font-black uppercase text-slate-400 tabular-nums">${logsExibidos.length} registros</span>
-                                    </h3>
-                                    <div class="space-y-3 max-h-[320px] overflow-y-auto custom-scrollbar pr-2">
+                                    <!-- Histórico Detalhado de Saídas -->
+                                    <div class="bg-white dark:bg-slate-800/95 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-xs overflow-hidden">
+                                        <div class="p-5 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between gap-2">
+                                            <div>
+                                                <h3 class="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">Histórico de Movimentações (${filtroModo === 'mes_atual' ? esc(mesFmt) : 'Geral'})</h3>
+                                                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Registro cronológico de saídas vinculadas às ações.</p>
+                                            </div>
+                                            <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">${logsExibidos.length} registros</span>
+                                        </div>
+                                        <div class="overflow-x-auto max-h-[300px] overflow-y-auto custom-scrollbar">
                     `;
-                    
+
                     if (logsExibidos.length === 0) {
-                        html += `<div class="text-center text-slate-400 italic p-6">Nenhum registro de saída encontrado no mês selecionado (${mesFmt}). Conforme os colaboradores aplicarem ações presenciais com insumos, elas aparecerão aqui.</div>`;
+                        html += `<div class="text-center text-slate-400 italic py-8 px-4 text-xs">Nenhum registro de saída encontrado no período (${esc(mesFmt)}).</div>`;
                     } else {
+                        html += `
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead class="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900/95 border-b border-slate-200/80 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                    <tr>
+                                        <th class="py-2.5 px-4">Item</th>
+                                        <th class="py-2.5 px-3">Colaborador / Operação</th>
+                                        <th class="py-2.5 px-3 w-28">Data</th>
+                                        <th class="py-2.5 px-4 w-20 text-right">Qtd</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+                        `;
                         logsExibidos.forEach(log => {
                             html += `
-                                <div class="bg-white dark:bg-slate-800 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center gap-4">
-                                    <div class="w-11 h-11 rounded-2xl bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400 flex items-center justify-center font-black text-sm shrink-0 border border-orange-200 dark:border-orange-800 tabular-nums">-${log.qtd}</div>
-                                    <div class="flex-1 min-w-0">
-                                        <div class="flex justify-between items-start mb-0.5">
-                                            <strong class="text-sm text-slate-800 dark:text-white truncate pr-2">${log.nomeItem}</strong>
-                                            <span class="text-[10px] text-slate-400 tabular-nums shrink-0">${log.data || '-'} ${log.hora || ''}</span>
-                                        </div>
-                                        <div class="text-[11px] text-slate-500 dark:text-slate-400 font-bold leading-tight">
-                                            Colaborador: <span class="text-indigo-600 dark:text-indigo-400 font-extrabold">${log.autor}</span> • Operação: <span class="text-slate-700 dark:text-slate-200">${log.op || 'Geral'}</span>
-                                        </div>
-                                    </div>
-                                </div>
+                                <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition-colors">
+                                    <td class="py-2.5 px-4 font-bold text-slate-800 dark:text-slate-100">${esc(log.nomeItem)}</td>
+                                    <td class="py-2.5 px-3">
+                                        <div class="font-semibold text-slate-700 dark:text-slate-200 truncate max-w-[200px]">${esc(log.autor)}</div>
+                                        <div class="text-[10px] text-slate-400 truncate max-w-[200px]">${esc(log.op || 'Geral')}</div>
+                                    </td>
+                                    <td class="py-2.5 px-3 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">${esc(log.data || '-')} ${esc(log.hora || '')}</td>
+                                    <td class="py-2.5 px-4 text-right font-black text-rose-600 dark:text-rose-400 tabular-nums">-${parseInt(log.qtd) || 0}</td>
+                                </tr>
                             `;
                         });
+                        html += `</tbody></table>`;
                     }
 
                     html += `
+                                        </div>
                                     </div>
                                 </div>
                             </div>
                         </div>
                     `;
                     container.innerHTML = html;
+                },
+
+                filterEstoqueList(query) {
+                    this._estoqueSearch = String(query || '');
+                    const term = this._estoqueSearch.trim().toLowerCase();
+                    document.querySelectorAll('#est-inventory-tbody tr[data-est-search]').forEach(tr => {
+                        const hay = tr.getAttribute('data-est-search') || '';
+                        tr.style.display = (!term || hay.includes(term)) ? '' : 'none';
+                    });
                 },
                 
                 
@@ -40789,10 +41089,25 @@ storage: {
                 },
 
                 setOrgFilter(patch = {}) {
+                    const onlySearch = Object.prototype.hasOwnProperty.call(patch, 'search')
+                        && !Object.prototype.hasOwnProperty.call(patch, 'gestor')
+                        && !Object.prototype.hasOwnProperty.call(patch, 'role');
                     if (Object.prototype.hasOwnProperty.call(patch, 'gestor')) this._orgGestorFilter = patch.gestor || 'todos';
                     if (Object.prototype.hasOwnProperty.call(patch, 'role')) this._orgRoleFilter = patch.role || 'todos';
                     if (Object.prototype.hasOwnProperty.call(patch, 'search')) this._orgSearch = String(patch.search || '');
+                    if (onlySearch && this._updateOrgTreeOnly()) return;
                     this._refreshSpanOrHierarquiaInPlace();
+                },
+
+                onOrgSearchInput(val = '') {
+                    this._orgSearch = String(val || '');
+                    if (this._orgSearchTimer) clearTimeout(this._orgSearchTimer);
+                    this._orgSearchTimer = setTimeout(() => {
+                        this._orgSearchTimer = null;
+                        if (!this._updateOrgTreeOnly()) {
+                            this._refreshSpanOrHierarquiaInPlace();
+                        }
+                    }, 150);
                 },
 
                 toggleOrgCollapse(key) {
@@ -40800,7 +41115,24 @@ storage: {
                     if (!this._orgCollapsed || typeof this._orgCollapsed !== 'object') this._orgCollapsed = {};
                     if (this._orgCollapsed[key]) delete this._orgCollapsed[key];
                     else this._orgCollapsed[key] = true;
+                    if (this._updateOrgTreeOnly()) return;
                     this._refreshSpanOrHierarquiaInPlace();
+                },
+
+                _updateOrgTreeOnly() {
+                    const treeBody = document.getElementById('org-tree-body');
+                    if (!treeBody || !this._orgRenderCtx) return false;
+                    treeBody.innerHTML = this._buildOrganogramaTreeContent(this._orgRenderCtx);
+                    if (this._orgConnRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._orgConnRaf);
+                    if (typeof requestAnimationFrame === 'function') {
+                        this._orgConnRaf = requestAnimationFrame(() => {
+                            this._orgConnRaf = null;
+                            this._drawOrgConnectors();
+                        });
+                    } else {
+                        this._drawOrgConnectors();
+                    }
+                    return true;
                 },
 
                 stepOrgZoom(delta) {
@@ -41372,21 +41704,22 @@ storage: {
                         const gerRowH = showGer ? Math.max(174, staffBoxHActual + 16) : 0;
 
                         const totalBranches = tree.leaderBranches.length;
-                        const branchLayouts = tree.leaderBranches.map(br => {
+                        const singleGestorMode = totalBranches === 1 && !showGer;
+
+                        // Helper para montar layout de um ramo com exatamente `colsCap` colunas por linha
+                        const buildSingleBranchLayout = (br, colsCap) => {
                             if (br.opCols.length === 0) {
                                 return { br, boxW: 236, boxH: branchHeadH + 44 + branchPad, opRows: [], rowHeights: [], maxColsRow: 1 };
                             }
-                            const maxColsRow = totalBranches <= 1
-                                ? Math.min(5, br.opCols.length)
-                                : (totalBranches <= 3
-                                    ? (br.opCols.length <= 3 ? br.opCols.length : Math.min(3, Math.ceil(br.opCols.length / 2)))
-                                    : Math.min(2, br.opCols.length));
-                            const innerW = Math.max(cardW + 14, maxColsRow * colW + (maxColsRow - 1) * colGap);
-                            const boxW = innerW + branchPad * 2;
+                            const rowsCount = Math.ceil(br.opCols.length / Math.max(1, colsCap));
+                            const balancedCols = Math.ceil(br.opCols.length / rowsCount);
                             const opRows = [];
-                            for (let i = 0; i < br.opCols.length; i += maxColsRow) {
-                                opRows.push(br.opCols.slice(i, i + maxColsRow));
+                            for (let i = 0; i < br.opCols.length; i += balancedCols) {
+                                opRows.push(br.opCols.slice(i, i + balancedCols));
                             }
+                            const maxActualCols = Math.max(...opRows.map(r => r.length));
+                            const innerW = Math.max(cardW + 14, maxActualCols * colW + (maxActualCols - 1) * colGap);
+                            const boxW = innerW + branchPad * 2;
                             let opsTotalH = 0;
                             const rowHeights = opRows.map(r => {
                                 const maxMembers = Math.max(1, ...r.map(c => c.members.length));
@@ -41395,8 +41728,44 @@ storage: {
                                 return rh;
                             });
                             const boxH = branchHeadH + opsTotalH + branchPad;
-                            return { br, boxW, boxH, opRows, rowHeights, maxColsRow };
-                        });
+                            return { br, boxW, boxH, opRows, rowHeights, maxColsRow: maxActualCols };
+                        };
+
+                        let branchLayouts;
+                        if (singleGestorMode && tree.leaderBranches[0] && tree.leaderBranches[0].opCols.length > 0) {
+                            // Para 1 gestor selecionado: escolhe a distribuição horizontal que melhor preenche 1 página A4 Paisagem
+                            const br0 = tree.leaderBranches[0];
+                            const nOps = br0.opCols.length;
+                            const a4Margin = 12;
+                            const a4LandW = 841.89 - a4Margin * 2;
+                            const a4LandH = 595.28 - a4Margin * 2;
+
+                            let bestLayout = null;
+                            let bestScore = -1;
+                            for (let c = 1; c <= nOps; c++) {
+                                const cand = buildSingleBranchLayout(br0, c);
+                                const candW = Math.max(640, cand.boxW + padX * 2);
+                                const candH = Math.max(400, headerH + cand.boxH + 28);
+                                const sLand = Math.min(a4LandW / candW, a4LandH / candH);
+                                // Prefere 1 linha horizontal única quando possível
+                                const singleRowBonus = (cand.opRows.length === 1 && nOps <= 7) ? 1.12 : 1.0;
+                                const score = sLand * singleRowBonus;
+                                if (score > bestScore) {
+                                    bestScore = score;
+                                    bestLayout = cand;
+                                }
+                            }
+                            branchLayouts = [bestLayout || buildSingleBranchLayout(br0, nOps)];
+                        } else {
+                            branchLayouts = tree.leaderBranches.map(br => {
+                                const maxColsRow = totalBranches <= 1
+                                    ? Math.min(6, Math.max(1, br.opCols.length))
+                                    : (totalBranches <= 3
+                                        ? (br.opCols.length <= 3 ? br.opCols.length : Math.min(3, Math.ceil(br.opCols.length / 2)))
+                                        : Math.min(2, br.opCols.length));
+                                return buildSingleBranchLayout(br, maxColsRow);
+                            });
+                        }
 
                         // Empacota ramos em paisagem (até ~2150px por linha) para eliminar espaços vazios verticais no PDF
                         const maxRowTargetW = 2150;
@@ -41420,14 +41789,15 @@ storage: {
                         const maxBranchesW = rowWidths.length ? Math.max(...rowWidths) : 0;
                         const staffBoxW = staffList.length > 0 ? (staffCols * (cardW + 10) + 18) : 0;
                         const gSpanAll = tree.gerentes.length * cardW + Math.max(0, tree.gerentes.length - 1) * 20;
-                        const maxLeft = Math.max(maxBranchesW / 2, gSpanAll / 2, 320);
-                        const maxRight = Math.max(maxBranchesW / 2, gSpanAll / 2 + (staffBoxW > 0 ? (44 + staffBoxW) : 0), 320);
+                        const minHalfW = singleGestorMode ? 240 : 320;
+                        const maxLeft = Math.max(maxBranchesW / 2, gSpanAll / 2, minHalfW);
+                        const maxRight = Math.max(maxBranchesW / 2, gSpanAll / 2 + (staffBoxW > 0 ? (44 + staffBoxW) : 0), minHalfW);
                         const canvasW = Math.ceil(padX * 2 + maxLeft + maxRight);
                         const gerCenterX = Math.round(padX + maxLeft);
                         const branchesH = branchGridRows.reduce((s, r, idx) => s + Math.max(...r.map(b => b.boxH)) + (idx < branchGridRows.length - 1 ? branchGapY : 0), 0);
                         const canvasH = Math.max(400, headerH + gerRowH + branchesH + 28);
 
-                        const scale = 2;
+                        const scale = singleGestorMode ? 2.5 : 2;
                         const canvas = document.createElement('canvas');
                         canvas.width = canvasW * scale;
                         canvas.height = canvasH * scale;
@@ -41581,7 +41951,7 @@ storage: {
                         ctx.fillStyle = '#64748b';
                         ctx.font = '600 11px Poppins, Arial, sans-serif';
                         const filtroInfo = tree.gFilter === 'todos' ? 'Toda a Estrutura' : `Gestão: ${tree.leaderBranches[0]?.label || tree.gFilter}`;
-                        ctx.fillText(`${filtroInfo} • Gerado em ${new Date().toLocaleDateString('pt-BR')}`, gerCenterX, 50);
+                        ctx.fillText(filtroInfo, gerCenterX, 50);
 
                         let cursorY = headerH;
                         const centerX = gerCenterX;
@@ -41758,21 +42128,33 @@ storage: {
                         });
 
                         const dateTag = new Date().toISOString().slice(0, 10);
+                        const safeScopeTag = singleGestorMode && tree.leaderBranches[0]?.label
+                            ? '_' + String(tree.leaderBranches[0].label).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 28)
+                            : '';
                         if (formato === 'pdf') {
                             if (!window.jspdf || !window.jspdf.jsPDF) {
                                 alert('Biblioteca PDF indisponível no momento. Tente baixar em PNG.');
                                 return;
                             }
                             const imgData = canvas.toDataURL('image/png');
-                            const orient = canvasW >= canvasH ? 'l' : 'p';
-                            const doc = new window.jspdf.jsPDF({ orientation: orient, unit: 'px', format: [canvasW, canvasH] });
-                            doc.addImage(imgData, 'PNG', 0, 0, canvasW, canvasH);
-                            doc.save(`Organograma_Qualidade_${dateTag}.pdf`);
+                            // Sempre gera folha A4 horizontal (Paisagem) em 1 única página, encaixando todo o organograma
+                            const marginPt = 12;
+                            const pageW = 841.89;
+                            const pageH = 595.28;
+                            const fitScale = Math.min((pageW - marginPt * 2) / canvasW, (pageH - marginPt * 2) / canvasH);
+                            const drawW = canvasW * fitScale;
+                            const drawH = canvasH * fitScale;
+                            const offsetX = (pageW - drawW) / 2;
+                            const offsetY = (pageH - drawH) / 2;
+
+                            const doc = new window.jspdf.jsPDF({ orientation: 'l', unit: 'pt', format: 'a4', compress: true });
+                            doc.addImage(imgData, 'PNG', offsetX, offsetY, drawW, drawH);
+                            doc.save(`Organograma_Qualidade${safeScopeTag}_${dateTag}.pdf`);
                         } else {
                             const url = canvas.toDataURL('image/png');
                             const link = document.createElement('a');
                             link.href = url;
-                            link.download = `Organograma_Qualidade_${dateTag}.png`;
+                            link.download = `Organograma_Qualidade${safeScopeTag}_${dateTag}.png`;
                             document.body.appendChild(link);
                             link.click();
                             link.remove();
@@ -41788,11 +42170,10 @@ storage: {
                     }
                 },
 
-                _buildOrganogramaHtml({ gerentes, gestores, operacionais, opsSetoriais, cargoDe, avatarDe, podeEditarHierarquia }) {
+                _buildOrganogramaTreeContent({ gerentes, gestores, operacionais, opsSetoriais, cargoDe, avatarDe }) {
                     const esc = app.utils.escapeHtml;
                     const tree = this._buildOrgTreeData({ gerentes, gestores, operacionais, opsSetoriais, cargoDe });
                     const collapsed = this._orgCollapsed || {};
-                    const zoom = this._orgZoom || 1;
 
                     const renderAvatarCard = (u, nodeId, parentId = '', extraBadge = '', extraChipsHtml = '') => {
                         const role = cargoDe(u);
@@ -41814,7 +42195,7 @@ storage: {
                                 class="group flex flex-col items-center cursor-pointer select-none transition-transform duration-150 hover:-translate-y-0.5 w-[192px] shrink-0"
                                 title="Clique para ver detalhes e ações de ${esc(nomeFull)}">
                                 <div class="relative z-10 mb-2">
-                                    <img src="${avatarDe(u)}" alt="${esc(nomeFull)}" loading="eager" decoding="sync" class="${avSizeCls} rounded-full object-cover object-[50%_20%] ring-[3px] ${pal.ring} bg-white dark:bg-slate-800 shadow-md group-hover:scale-105 transition-transform">
+                                    <img src="${avatarDe(u)}" alt="${esc(nomeFull)}" loading="lazy" decoding="async" class="${avSizeCls} rounded-full object-cover object-[50%_20%] ring-[3px] ${pal.ring} bg-white dark:bg-slate-800 shadow-md group-hover:scale-105 transition-transform">
                                     ${extraBadge || sharedBadge}
                                 </div>
                                 <div class="flex flex-col items-center w-full gap-0.5">
@@ -41873,7 +42254,7 @@ storage: {
                     const branchesCount = tree.leaderBranches.length;
                     const singleBranchMode = branchesCount === 1;
 
-                    const treeContentHtml = (branchesCount === 0 && staffDiretoGerencia.length === 0)
+                    return (branchesCount === 0 && staffDiretoGerencia.length === 0)
                         ? `<div class="py-16 text-center text-sm text-slate-400 italic">Nenhum integrante encontrado neste filtro no organograma.</div>`
                         : `
                             <div class="flex flex-col items-center gap-10 w-full">
@@ -41943,6 +42324,15 @@ storage: {
                                 </div>
                             </div>
                         `;
+                },
+
+                _buildOrganogramaHtml(ctxData) {
+                    const { gerentes, gestores, operacionais, opsSetoriais, cargoDe, avatarDe, podeEditarHierarquia } = ctxData;
+                    this._orgRenderCtx = ctxData;
+                    const esc = app.utils.escapeHtml;
+                    const tree = this._buildOrgTreeData({ gerentes, gestores, operacionais, opsSetoriais, cargoDe });
+                    const zoom = this._orgZoom || 1;
+                    const treeContentHtml = this._buildOrganogramaTreeContent(ctxData);
 
                     return `
                         <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
@@ -41964,7 +42354,7 @@ storage: {
                                     <div class="flex flex-wrap items-center gap-2">
                                         <div class="relative w-48 sm:w-52">
                                             <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                            <input type="text" id="org-search-input" value="${esc(this._orgSearch || '')}" oninput="app.ui.setOrgFilter({search: this.value})" placeholder="Filtrar no organograma..." class="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none focus:ring-2 focus:ring-indigo-500 dark:text-white">
+                                            <input type="text" id="org-search-input" value="${esc(this._orgSearch || '')}" oninput="app.ui.onOrgSearchInput(this.value)" placeholder="Filtrar no organograma..." class="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none focus:ring-2 focus:ring-indigo-500 dark:text-white">
                                         </div>
                                         <div class="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700">
                                             <button type="button" onclick="app.ui.stepOrgZoom(-0.15)" class="w-7 h-7 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold cursor-pointer" title="Diminuir zoom"><i class="fa-solid fa-minus"></i></button>
@@ -42009,7 +42399,7 @@ storage: {
                                 <div class="w-full flex justify-center">
                                     <div id="org-canvas" class="relative w-full max-w-[1400px] origin-top transition-transform duration-150" style="transform: scale(${zoom});">
                                         <svg id="org-connectors-svg" class="absolute inset-0 pointer-events-none z-0 overflow-visible"></svg>
-                                        <div class="relative z-10 w-full">${treeContentHtml}</div>
+                                        <div id="org-tree-body" class="relative z-10 w-full">${treeContentHtml}</div>
                                     </div>
                                 </div>
                             </div>
@@ -42192,58 +42582,59 @@ storage: {
                         return (gm && (gerenciaMatSet.has(gm) || gestoresMatSetLista.has(gm))) || isStaffDiretoGer(u);
                     }).length;
 
-                    // Gerência e staff direto (ex.: Dev e Jovem Aprendiz)
-                    const staffGerencia = operacionais.filter(isStaffDiretoGer);
-                    const gerenciaHtml = gerentes.length === 0
-                        ? `<div class="text-xs text-slate-400 italic p-3">Defina um colaborador com o cargo <strong>Gerente</strong> para ocupar o topo.</div>`
-                        : gerentes.map(renderPessoa).join('') + (staffGerencia.length > 0
-                            ? `<div class="mx-3 my-1.5 border-t border-dashed border-slate-200 dark:border-slate-700"></div><div class="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400">Staff Direto da Gerência</div>` + staffGerencia.map(renderPessoa).join('')
-                            : '');
-                    const btnAlocarGer = (gerentes.length > 0 && podeEditarHierarquia)
-                        ? `<button type="button" onclick="app.ui.abrirModalAlocarEquipeGestor('${gerentes[0].matricula}')" class="shrink-0 text-[11px] font-bold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-600 hover:text-white text-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-rose-600 transition"><i class="fa-solid fa-user-plus mr-1"></i>Alocar Equipe</button>`
-                        : '';
-                    const gerenciaPanel = painel('Gerência Geral', `${gerentes.length} gerente(s) · ${staffGerencia.length} direto(s) · ${totalOperadoresGlobal} operadores no setorial`, gerenciaHtml, 'bg-rose-500', btnAlocarGer);
-
-                    // Gestores e suas equipes com span exato baseado nos liderados
-                    const gestoresPanels = gestores.map(gestor => {
-                        const liderados = operacionais.filter(u => app.storage._normalizeMat(u.gestorMatricula) === app.storage._normalizeMat(gestor.matricula));
-                        const spanEquipe = liderados.reduce((acc, m) => acc + (app.getSpanUsuario(m).span || 0), 0);
-                        const corpo = renderPessoa(gestor) +
-                            `<div class="mx-3 my-1.5 border-t border-dashed border-slate-200 dark:border-slate-700"></div>` +
-                            (liderados.length > 0
-                                ? liderados.map(renderPessoa).join('')
-                                : `<div class="text-xs text-slate-400 italic px-3 py-3">Nenhum liderado vinculado.</div>`);
-                        const btn = `<button type="button" onclick="app.ui.abrirModalAlocarEquipeGestor('${gestor.matricula}')" class="shrink-0 text-[11px] font-bold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-600 hover:text-white text-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-600 transition"><i class="fa-solid fa-user-plus mr-1"></i>Alocar Equipe</button>`;
-                        return painel(`Equipe de ${app.utils.fixEncoding(gestor.nome).split(' ')[0]}`, `${liderados.length} liderado(s) · span ${spanEquipe} op.`, corpo, 'bg-amber-500', btn);
-                    }).join('');
-
-                    // Sem gestor
-                    const semGestor = operacionais.filter(u => {
-                        if (isStaffDiretoGer(u)) return false;
-                        const gm = app.storage._normalizeMat(u.gestorMatricula);
-                        return !gm || (!gerenciaMatSet.has(gm) && !gestoresMatSetLista.has(gm));
-                    });
-                    const semGestorPanel = semGestor.length > 0
-                        ? painel('Sem Gestor Vinculado', `${semGestor.length} integrante(s) aguardando vínculo`, semGestor.map(renderPessoa).join(''), 'bg-slate-400')
-                        : '';
-
-                    const activeRole = this._hierarquiaCargo || 'todos';
-                    const rolePills = [
-                        { id: 'todos', label: 'Todos', count: app.users.length },
-                        { id: 'Gerente', label: 'Gerentes', count: gerentes.length },
-                        { id: 'Gestor', label: 'Gestores', count: gestores.length },
-                        { id: 'Qualidade', label: 'Qualidade', count: app.users.filter(u => cargoDe(u) === 'Qualidade').length },
-                        { id: 'Treinamento', label: 'Treinamento', count: app.users.filter(u => cargoDe(u) === 'Treinamento').length },
-                        { id: 'Jovem Aprendiz', label: 'Jovem Aprendiz', count: app.users.filter(u => cargoDe(u) === 'Jovem Aprendiz').length },
-                        { id: 'R&S', label: 'R&S', count: app.users.filter(u => cargoDe(u) === 'R&S').length },
-                        { id: 'Operador', label: 'Operadores (Turmas)', count: app.users.filter(u => cargoDe(u) === 'Operador').length },
-                        { id: 'Dev', label: 'Dev', count: app.users.filter(u => cargoDe(u) === 'Dev').length }
-                    ].map(r => `<button type="button" data-role="${r.id}" onclick="app.ui.filterHierarquiaView(undefined, '${r.id}')" class="hierarquia-role-pill px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${activeRole === r.id ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">${r.label} <span class="opacity-60 ml-0.5 tabular-nums">${r.count}</span></button>`).join('');
-
                     const viewMode = this._hierarquiaViewMode === 'lista' ? 'lista' : 'organograma';
                     const organogramaHtml = viewMode === 'organograma'
                         ? this._buildOrganogramaHtml({ gerentes, gestores, operacionais, opsSetoriais, cargoDe, avatarDe, podeEditarHierarquia })
                         : '';
+
+                    // Só monta os painéis da lista completa quando o modo 'lista' estiver ativo (evita cálculo pesado no modo Organograma)
+                    let gerenciaPanel = '', gestoresPanels = '', semGestorPanel = '', rolePills = '';
+                    if (viewMode === 'lista') {
+                        const staffGerencia = operacionais.filter(isStaffDiretoGer);
+                        const gerenciaHtml = gerentes.length === 0
+                            ? `<div class="text-xs text-slate-400 italic p-3">Defina um colaborador com o cargo <strong>Gerente</strong> para ocupar o topo.</div>`
+                            : gerentes.map(renderPessoa).join('') + (staffGerencia.length > 0
+                                ? `<div class="mx-3 my-1.5 border-t border-dashed border-slate-200 dark:border-slate-700"></div><div class="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400">Staff Direto da Gerência</div>` + staffGerencia.map(renderPessoa).join('')
+                                : '');
+                        const btnAlocarGer = (gerentes.length > 0 && podeEditarHierarquia)
+                            ? `<button type="button" onclick="app.ui.abrirModalAlocarEquipeGestor('${gerentes[0].matricula}')" class="shrink-0 text-[11px] font-bold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-600 hover:text-white text-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-rose-600 transition"><i class="fa-solid fa-user-plus mr-1"></i>Alocar Equipe</button>`
+                            : '';
+                        gerenciaPanel = painel('Gerência Geral', `${gerentes.length} gerente(s) · ${staffGerencia.length} direto(s) · ${totalOperadoresGlobal} operadores no setorial`, gerenciaHtml, 'bg-rose-500', btnAlocarGer);
+
+                        gestoresPanels = gestores.map(gestor => {
+                            const liderados = operacionais.filter(u => app.storage._normalizeMat(u.gestorMatricula) === app.storage._normalizeMat(gestor.matricula));
+                            const spanEquipe = liderados.reduce((acc, m) => acc + (app.getSpanUsuario(m).span || 0), 0);
+                            const corpo = renderPessoa(gestor) +
+                                `<div class="mx-3 my-1.5 border-t border-dashed border-slate-200 dark:border-slate-700"></div>` +
+                                (liderados.length > 0
+                                    ? liderados.map(renderPessoa).join('')
+                                    : `<div class="text-xs text-slate-400 italic px-3 py-3">Nenhum liderado vinculado.</div>`);
+                            const btn = `<button type="button" onclick="app.ui.abrirModalAlocarEquipeGestor('${gestor.matricula}')" class="shrink-0 text-[11px] font-bold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-600 hover:text-white text-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-600 transition"><i class="fa-solid fa-user-plus mr-1"></i>Alocar Equipe</button>`;
+                            return painel(`Equipe de ${app.utils.fixEncoding(gestor.nome).split(' ')[0]}`, `${liderados.length} liderado(s) · span ${spanEquipe} op.`, corpo, 'bg-amber-500', btn);
+                        }).join('');
+
+                        const semGestor = operacionais.filter(u => {
+                            if (isStaffDiretoGer(u)) return false;
+                            const gm = app.storage._normalizeMat(u.gestorMatricula);
+                            return !gm || (!gerenciaMatSet.has(gm) && !gestoresMatSetLista.has(gm));
+                        });
+                        semGestorPanel = semGestor.length > 0
+                            ? painel('Sem Gestor Vinculado', `${semGestor.length} integrante(s) aguardando vínculo`, semGestor.map(renderPessoa).join(''), 'bg-slate-400')
+                            : '';
+
+                        const activeRole = this._hierarquiaCargo || 'todos';
+                        rolePills = [
+                            { id: 'todos', label: 'Todos', count: app.users.length },
+                            { id: 'Gerente', label: 'Gerentes', count: gerentes.length },
+                            { id: 'Gestor', label: 'Gestores', count: gestores.length },
+                            { id: 'Qualidade', label: 'Qualidade', count: app.users.filter(u => cargoDe(u) === 'Qualidade').length },
+                            { id: 'Treinamento', label: 'Treinamento', count: app.users.filter(u => cargoDe(u) === 'Treinamento').length },
+                            { id: 'Jovem Aprendiz', label: 'Jovem Aprendiz', count: app.users.filter(u => cargoDe(u) === 'Jovem Aprendiz').length },
+                            { id: 'R&S', label: 'R&S', count: app.users.filter(u => cargoDe(u) === 'R&S').length },
+                            { id: 'Operador', label: 'Operadores (Turmas)', count: app.users.filter(u => cargoDe(u) === 'Operador').length },
+                            { id: 'Dev', label: 'Dev', count: app.users.filter(u => cargoDe(u) === 'Dev').length }
+                        ].map(r => `<button type="button" data-role="${r.id}" onclick="app.ui.filterHierarquiaView(undefined, '${r.id}')" class="hierarquia-role-pill px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${activeRole === r.id ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">${r.label} <span class="opacity-60 ml-0.5 tabular-nums">${r.count}</span></button>`).join('');
+                    }
 
                     container.innerHTML = `
                         <div class="space-y-4 animate-fade-in w-full max-w-none">
@@ -70155,6 +70546,7 @@ Object.assign(app.ui, {
                     },
 
                     renderView_ProdutividadeGTD(container) {
+                        this._ensureGtdAutoCollapseListener();
                         const st = this._initGtdUiState();
                         const canDemandasLideranca = !!(app.demandasGestao && app.demandasGestao.canAccess());
                         if (!canDemandasLideranca && st.viewTab === 'lideranca') {
@@ -70726,7 +71118,7 @@ Object.assign(app.ui, {
                                         <button type="button" onclick="app.ui.gtdStartFocus('${n.id}', ${n.twoMin ? 2 : 25})" class="w-6 h-6 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 flex items-center justify-center transition cursor-pointer" title="Iniciar Foco (${n.twoMin ? '2' : '25'} min)">
                                             <i class="fa-solid fa-play text-[10px]"></i>
                                         </button>
-                                        <button type="button" onclick="app.ui.gtdToggleCardExpand('${n.id}')" class="w-6 h-6 rounded-md flex items-center justify-center transition cursor-pointer ${isExpanded ? 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60' : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}" title="Editar prazo, etapa, esfera ou objetivo">
+                                        <button type="button" data-gtd-expand-btn="${n.id}" onclick="app.ui.gtdToggleCardExpand('${n.id}')" class="w-6 h-6 rounded-md flex items-center justify-center transition cursor-pointer ${isExpanded ? 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60' : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}" title="Editar prazo, etapa, esfera ou objetivo">
                                             <i class="fa-solid fa-sliders text-[10px]"></i>
                                         </button>
                                         <button type="button" onclick="app.ui.gtdDeleteNote('${n.id}')" class="w-6 h-6 rounded-md text-slate-300 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center transition cursor-pointer" title="Excluir card">
@@ -70760,7 +71152,7 @@ Object.assign(app.ui, {
                                 ` : ''}
 
                                 ${isExpanded ? `
-                                    <div class="mt-2 pt-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 -mx-3 -mb-3 px-3 pb-3 space-y-2">
+                                    <div data-gtd-expand-panel="${n.id}" class="mt-2 pt-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 -mx-3 -mb-3 px-3 pb-3 space-y-2">
                                         <div class="flex flex-wrap items-center justify-between gap-1.5">
                                             <div class="flex flex-wrap items-center gap-1">
                                                 ${['importante', 'urgente', 'circunstancial'].map(spKey => {
@@ -70785,10 +71177,12 @@ Object.assign(app.ui, {
 
                                         ${n.gtdStatus === 'aguardando' ? `
                                             <input type="text" value="${safeDeleg}" onfocus="const c=this.closest('.gtd-drag-card');if(c)c.draggable=false;" onblur="const c=this.closest('.gtd-drag-card');if(c)c.draggable=true;"
+                                                onkeydown="if(event.key==='Enter'){event.preventDefault();app.ui._gtdCollapseExpandedCards(false);}"
                                                 oninput="app.ui.gtdUpdateFieldLive('${n.id}', 'delegatedTo', this.value)"
                                                 placeholder="Cobrar retorno de quem?" class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 outline-none focus:border-indigo-400" />
                                         ` : (n.gtdStatus === 'projeto' ? `
                                             <input type="text" value="${safeNext}" onfocus="const c=this.closest('.gtd-drag-card');if(c)c.draggable=false;" onblur="const c=this.closest('.gtd-drag-card');if(c)c.draggable=true;"
+                                                onkeydown="if(event.key==='Enter'){event.preventDefault();app.ui._gtdCollapseExpandedCards(false);}"
                                                 oninput="app.ui.gtdUpdateFieldLive('${n.id}', 'nextAction', this.value)"
                                                 placeholder="Próximo passo físico..." class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 outline-none focus:border-indigo-400" />
                                         ` : '')}
@@ -71007,6 +71401,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdSetViewTab(tab) {
+                        if (this._gtdExpandedCards) this._gtdExpandedCards.clear();
                         const st = this._initGtdUiState();
                         st.viewTab = tab;
                         if (tab === 'calendario') {
@@ -71520,10 +71915,41 @@ Object.assign(app.ui, {
                         this.gtdRefresh(false);
                     },
 
+                    _ensureGtdAutoCollapseListener() {
+                        if (this._gtdAutoCollapseBound) return;
+                        this._gtdAutoCollapseBound = true;
+                        const handleOutside = (e) => {
+                            if (!this._gtdExpandedCards || this._gtdExpandedCards.size === 0) return;
+                            const target = e.target;
+                            if (!target || !target.isConnected) return;
+                            const openId = Array.from(this._gtdExpandedCards)[0];
+                            if (openId && typeof target.closest === 'function' && target.closest(`.gtd-drag-card[data-note-id="${openId}"]`)) return;
+                            if (typeof target.closest === 'function' && target.closest('.fixed')) return;
+                            this._gtdCollapseExpandedCards(true);
+                        };
+                        document.addEventListener('click', handleOutside);
+                        document.addEventListener('focusin', handleOutside);
+                    },
+
+                    _gtdCollapseExpandedCards(preserveFocusInDom = false) {
+                        if (!this._gtdExpandedCards || this._gtdExpandedCards.size === 0) return;
+                        this._gtdExpandedCards.clear();
+                        if (preserveFocusInDom) {
+                            document.querySelectorAll('[data-gtd-expand-panel]').forEach(el => el.remove());
+                            document.querySelectorAll('[data-gtd-expand-btn]').forEach(btn => {
+                                btn.classList.remove('text-indigo-600', 'bg-indigo-50', 'dark:bg-indigo-950/60');
+                                btn.classList.add('text-slate-400', 'hover:text-slate-700', 'dark:hover:text-slate-200', 'hover:bg-slate-100', 'dark:hover:bg-slate-800');
+                            });
+                        } else {
+                            this.gtdRefresh(false);
+                        }
+                    },
+
                     gtdToggleCardExpand(id) {
                         if (!this._gtdExpandedCards) this._gtdExpandedCards = new Set();
-                        if (this._gtdExpandedCards.has(id)) this._gtdExpandedCards.delete(id);
-                        else this._gtdExpandedCards.add(id);
+                        const wasOpen = this._gtdExpandedCards.has(id);
+                        this._gtdExpandedCards.clear();
+                        if (!wasOpen) this._gtdExpandedCards.add(id);
                         this.gtdRefresh(false);
                     },
 
@@ -71646,6 +72072,7 @@ Object.assign(app.ui, {
                         if (!this._gtdCompletingIds) this._gtdCompletingIds = new Set();
                         if (nextStatus === 'concluida' && this._gtdCompletingIds.has(id)) return;
 
+                        if (this._gtdExpandedCards) this._gtdExpandedCards.delete(id);
                         app.gtd.updateNote(id, { gtdStatus: nextStatus });
                         if (cur.linkedDemandId && app.demandasGestao && app.demandasGestao.canAccess() && typeof app.demandasGestao.syncFromGtdToggle === 'function') {
                             app.demandasGestao.syncFromGtdToggle(cur.linkedDemandId, nextStatus === 'concluida');
@@ -71719,18 +72146,21 @@ Object.assign(app.ui, {
                         }
                         const fState = this.getGtdFocusState();
                         if (fState.noteId === id) this.gtdClearFocus();
+                        if (this._gtdExpandedCards) this._gtdExpandedCards.delete(id);
                         app.gtd.deleteNote(id);
                         this.showNotification('Bloco excluído.', 'info', 1500);
                         this.gtdRefresh(false);
                     },
 
                     gtdSetFilter(field, val, boardOnly = false) {
+                        if (this._gtdExpandedCards) this._gtdExpandedCards.clear();
                         const st = this._initGtdUiState();
                         st[field] = field === 'filterTwoMin' ? !st.filterTwoMin : val;
                         this.gtdRefresh(boardOnly);
                     },
 
                     gtdOnDragStart(e, id) {
+                        this._gtdCollapseExpandedCards(true);
                         this._gtdDragNoteId = id;
                         if (e.dataTransfer) {
                             e.dataTransfer.effectAllowed = 'move';
@@ -92570,9 +93000,11 @@ app.ataDiariaDev = {
             const st = String(u.status || 'Ativo').trim().toLowerCase();
             if (['desligado', 'inativo', 'afastado_definitivo'].includes(st)) return;
             if (typeof app.isUserOperador === 'function' && app.isUserOperador(u)) return;
-            const isQual = typeof app.isUserQualidade === 'function' && app.isUserQualidade(u);
+            if (typeof app.isUserJovemAprendiz === 'function' && app.isUserJovemAprendiz(u)) return;
             const tipoLower = String(u.tipoAcesso || '').trim().toLowerCase();
-            const isTrein = (typeof app.isUserTreinamento === 'function' && app.isUserTreinamento(u)) || tipoLower === 'treinamento';
+            if (tipoLower === 'jovem aprendiz') return;
+            const isQual = typeof app.isUserQualidade === 'function' && app.isUserQualidade(u);
+            const isTrein = tipoLower === 'treinamento';
             if (!isQual && !isTrein) return;
 
             const mNorm = this._normMat(u.matricula);
@@ -92609,6 +93041,7 @@ app.ataDiariaDev = {
             if (isHidden && !includeHidden) return;
 
             const pRaw = String(ex.perfil || 'Treinamento').trim();
+            if (pRaw.toLowerCase() === 'jovem aprendiz') return;
             const isTrein = pRaw.toLowerCase() === 'treinamento';
             const isQual = pRaw.toLowerCase() === 'qualidade';
             members.push({
@@ -92629,10 +93062,62 @@ app.ataDiariaDev = {
         return members.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }));
     },
 
+    _sanitizeTimeStr(val) {
+        const s = String(val || '').trim();
+        return /^\d{2}:\d{2}$/.test(s) ? s : '';
+    },
+
+    _normalizePeriodoSlots(rawSlots, fallbackText = '') {
+        if (Array.isArray(rawSlots) && rawSlots.length > 0) {
+            return rawSlots.map(s => ({
+                inicio: this._sanitizeTimeStr(s?.inicio),
+                fim: this._sanitizeTimeStr(s?.fim),
+                atividade: String(s?.atividade ?? s?.texto ?? '')
+            }));
+        }
+        const txt = String(fallbackText || '');
+        if (!txt.trim()) return [{ inicio: '', fim: '', atividade: '' }];
+        const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const slotRx = /^(\d{2}:\d{2})\s*(?:às|as|até|ate|-|–)\s*(\d{2}:\d{2})\s*(?:[—\-–:]\s*)?(.*)$/i;
+        if (lines.length >= 1 && lines.every(l => slotRx.test(l))) {
+            return lines.map(l => {
+                const m = l.match(slotRx);
+                return {
+                    inicio: this._sanitizeTimeStr(m?.[1]),
+                    fim: this._sanitizeTimeStr(m?.[2]),
+                    atividade: String(m?.[3] || '').trim()
+                };
+            });
+        }
+        return [{ inicio: '', fim: '', atividade: txt }];
+    },
+
+    _formatPeriodoSlotsToText(slots) {
+        if (!Array.isArray(slots)) return '';
+        return slots
+            .map(s => {
+                const ini = this._sanitizeTimeStr(s?.inicio);
+                const fim = this._sanitizeTimeStr(s?.fim);
+                const atv = String(s?.atividade || '').trim();
+                const timePart = (ini && fim)
+                    ? `${ini} às ${fim}`
+                    : (ini ? `A partir de ${ini}` : (fim ? `Até ${fim}` : ''));
+                if (timePart && atv) return `${timePart} — ${atv}`;
+                if (timePart) return timePart;
+                return atv;
+            })
+            .filter(Boolean)
+            .join('\n');
+    },
+
     _getEntry(dateIso, member) {
         const store = this._ensureStore();
         const dayMap = store.registros[dateIso] || {};
         const raw = dayMap[member.memberKey] || {};
+        const manhaText = String(raw.manha || '');
+        const tardeText = String(raw.tarde || '');
+        const manhaSlots = this._normalizePeriodoSlots(raw.manhaSlots, manhaText);
+        const tardeSlots = this._normalizePeriodoSlots(raw.tardeSlots, tardeText);
         return {
             memberKey: member.memberKey,
             nome: member.nome,
@@ -92640,8 +93125,10 @@ app.ataDiariaDev = {
             perfil: member.perfil,
             operacao: member.operacao || '',
             status: String(raw.status || ''),
-            manha: String(raw.manha || ''),
-            tarde: String(raw.tarde || ''),
+            manha: manhaText || this._formatPeriodoSlotsToText(manhaSlots),
+            tarde: tardeText || this._formatPeriodoSlotsToText(tardeSlots),
+            manhaSlots,
+            tardeSlots,
             apoio: String(raw.apoio || ''),
             observacoes: String(raw.observacoes || ''),
             apoioAtendido: Boolean(raw.apoioAtendido),
@@ -92934,6 +93421,183 @@ app.ataDiariaDev = {
 
         this._updateKpisDom(dateIso);
         this._persistEntry(dateIso, memberKey, current, immediate ? 0 : 450);
+    },
+
+    _renderPeriodoCellHtml(dateIso, memberKey, entry, period, canEdit) {
+        const e = this._esc;
+        const mkEsc = e(memberKey);
+        const slotsField = period === 'tarde' ? 'tardeSlots' : 'manhaSlots';
+        const slots = this._normalizePeriodoSlots(entry?.[slotsField], entry?.[period]);
+        const isTarde = period === 'tarde';
+
+        if (!canEdit) {
+            const filledSlots = slots.filter(s => s.inicio || s.fim || String(s.atividade || '').trim());
+            if (filledSlots.length === 0) {
+                return `<div data-ata-ro-${period}="${mkEsc}" class="text-xs leading-relaxed text-slate-400 italic">Sem registro</div>`;
+            }
+            const pillCls = isTarde
+                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200/80 dark:border-indigo-800'
+                : 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200/80 dark:border-amber-800';
+            return `
+                <div data-ata-ro-${period}="${mkEsc}" class="space-y-1.5">
+                    ${filledSlots.map(s => {
+                        const timeLabel = (s.inicio && s.fim)
+                            ? `${s.inicio} às ${s.fim}`
+                            : (s.inicio ? `A partir de ${s.inicio}` : (s.fim ? `Até ${s.fim}` : ''));
+                        return `
+                            <div class="text-xs leading-relaxed ${filledSlots.length > 1 ? 'pb-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0 last:pb-0' : ''}">
+                                ${timeLabel ? `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 mr-1 mb-0.5 rounded-md border text-[10px] font-bold tabular-nums ${pillCls}"><i class="fa-regular fa-clock text-[9px]"></i>${e(timeLabel)}</span>` : ''}
+                                ${s.atividade ? `<span class="text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words">${e(s.atividade)}</span>` : ''}
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            `;
+        }
+
+        return `
+            <div data-ata-periodo-box="${period}-${mkEsc}" class="space-y-1.5">
+                ${slots.map((s, idx) => `
+                    <div class="p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 space-y-1.5">
+                        <div class="flex items-center gap-1 flex-wrap">
+                            <span class="text-[10px] font-bold text-slate-400">De</span>
+                            <input type="time" value="${e(s.inicio)}"
+                                data-ata-slot-inicio="${period}-${mkEsc}-${idx}"
+                                onchange="app.ataDiariaDev.onPeriodoSlotChange('${dateIso}', '${mkEsc}', '${period}', ${idx}, 'inicio', this.value, true)"
+                                class="px-1.5 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 outline-none focus:ring-1 focus:ring-indigo-500 tabular-nums"
+                                title="Horário inicial" />
+                            <span class="text-[10px] font-bold text-slate-400">até</span>
+                            <input type="time" value="${e(s.fim)}"
+                                data-ata-slot-fim="${period}-${mkEsc}-${idx}"
+                                onchange="app.ataDiariaDev.onPeriodoSlotChange('${dateIso}', '${mkEsc}', '${period}', ${idx}, 'fim', this.value, true)"
+                                class="px-1.5 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 outline-none focus:ring-1 focus:ring-indigo-500 tabular-nums"
+                                title="Horário final" />
+                            ${slots.length > 1 ? `
+                                <button type="button" onclick="app.ataDiariaDev.removePeriodoSlot('${dateIso}', '${mkEsc}', '${period}', ${idx})"
+                                    class="ml-auto w-5 h-5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center justify-center transition cursor-pointer"
+                                    title="Remover horário">
+                                    <i class="fa-solid fa-xmark text-[10px]"></i>
+                                </button>
+                            ` : ''}
+                        </div>
+                        <textarea rows="1" data-ata-autoresize="1" data-ata-slot-input="${period}-${mkEsc}-${idx}"
+                            oninput="app.ataDiariaDev._autoResizeTextarea(this); app.ataDiariaDev.onPeriodoSlotChange('${dateIso}', '${mkEsc}', '${period}', ${idx}, 'atividade', this.value, false)"
+                            placeholder="Adicionar atividade..."
+                            class="w-full p-1.5 rounded-lg border border-slate-200/80 dark:border-slate-700 bg-white/85 dark:bg-slate-900/80 focus:bg-white dark:focus:bg-slate-900 text-xs leading-relaxed text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-none overflow-hidden min-h-[44px]">${e(s.atividade)}</textarea>
+                    </div>
+                `).join('')}
+                <button type="button" onclick="app.ataDiariaDev.addPeriodoSlot('${dateIso}', '${mkEsc}', '${period}')"
+                    class="w-full py-1 px-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 hover:border-indigo-400 dark:hover:border-indigo-500 text-[10px] font-bold text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-300 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 transition inline-flex items-center justify-center gap-1 cursor-pointer"
+                    title="Adicionar outro horário">
+                    <i class="fa-solid fa-plus text-[9px]"></i> Adicionar horário
+                </button>
+            </div>
+        `;
+    },
+
+    _rerenderPeriodoBox(dateIso, memberKey, period, focusLastSlot = false) {
+        const box = document.querySelector(`[data-ata-periodo-box="${period}-${memberKey}"]`);
+        if (!box) return;
+        const members = this._getRosterMembers(dateIso, true);
+        const member = members.find(m => m.memberKey === memberKey);
+        if (!member) return;
+        const en = this._getEntry(dateIso, member);
+        const wrapper = document.createElement('div');
+        wrapper.innerHTML = this._renderPeriodoCellHtml(dateIso, memberKey, en, period, true).trim();
+        const nextBox = wrapper.firstElementChild;
+        if (!nextBox) return;
+        box.replaceWith(nextBox);
+        this._autoResizeAll(nextBox);
+        if (focusLastSlot) {
+            const inputs = nextBox.querySelectorAll('input[type="time"][data-ata-slot-inicio]');
+            const lastIni = inputs[inputs.length - 1];
+            if (lastIni && typeof lastIni.focus === 'function') lastIni.focus();
+        }
+    },
+
+    onPeriodoSlotChange(dateIso, memberKey, period, slotIdx, subField, value, immediate = false) {
+        if (period !== 'manha' && period !== 'tarde') return;
+        const members = this._getRosterMembers(dateIso, true);
+        const member = members.find(m => m.memberKey === memberKey);
+        if (!member) return;
+        const effectiveMode = this._effectiveRoleMode();
+        const simulatedMember = effectiveMode !== 'gestao' ? this._getSimulatedMember(dateIso) : null;
+        if (!this._canEditField(member, period, effectiveMode, simulatedMember, dateIso)) return;
+
+        const store = this._ensureStore();
+        if (!store.registros[dateIso]) store.registros[dateIso] = {};
+        const current = this._getEntry(dateIso, member);
+        const slotsField = period === 'tarde' ? 'tardeSlots' : 'manhaSlots';
+        const slots = (current[slotsField] || []).map(s => ({ ...s }));
+        while (slots.length <= slotIdx) slots.push({ inicio: '', fim: '', atividade: '' });
+        slots[slotIdx][subField] = subField === 'atividade' ? String(value ?? '') : this._sanitizeTimeStr(value);
+
+        current[slotsField] = slots;
+        current[period] = this._formatPeriodoSlotsToText(slots);
+        current.updatedAt = Date.now();
+        current.updatedBy = String(app.currentUser?.nome || (app.isAdmin ? 'Administração' : 'Colaborador')).trim();
+        current.updatedByMat = String(app.currentUser?.matricula || (app.isAdmin ? 'ADMIN' : '')).trim();
+        store.registros[dateIso][memberKey] = current;
+
+        this._updateKpisDom(dateIso);
+        this._persistEntry(dateIso, memberKey, current, immediate ? 0 : 450);
+    },
+
+    addPeriodoSlot(dateIso, memberKey, period) {
+        if (period !== 'manha' && period !== 'tarde') return;
+        const members = this._getRosterMembers(dateIso, true);
+        const member = members.find(m => m.memberKey === memberKey);
+        if (!member) return;
+        const effectiveMode = this._effectiveRoleMode();
+        const simulatedMember = effectiveMode !== 'gestao' ? this._getSimulatedMember(dateIso) : null;
+        if (!this._canEditField(member, period, effectiveMode, simulatedMember, dateIso)) return;
+
+        const store = this._ensureStore();
+        if (!store.registros[dateIso]) store.registros[dateIso] = {};
+        const current = this._getEntry(dateIso, member);
+        const slotsField = period === 'tarde' ? 'tardeSlots' : 'manhaSlots';
+        const slots = (current[slotsField] || []).map(s => ({ ...s }));
+        slots.push({ inicio: '', fim: '', atividade: '' });
+
+        current[slotsField] = slots;
+        current[period] = this._formatPeriodoSlotsToText(slots);
+        current.updatedAt = Date.now();
+        current.updatedBy = String(app.currentUser?.nome || (app.isAdmin ? 'Administração' : 'Colaborador')).trim();
+        current.updatedByMat = String(app.currentUser?.matricula || (app.isAdmin ? 'ADMIN' : '')).trim();
+        store.registros[dateIso][memberKey] = current;
+
+        this._rerenderPeriodoBox(dateIso, memberKey, period, true);
+        this._updateKpisDom(dateIso);
+        this._persistEntry(dateIso, memberKey, current, 0);
+    },
+
+    removePeriodoSlot(dateIso, memberKey, period, slotIdx) {
+        if (period !== 'manha' && period !== 'tarde') return;
+        const members = this._getRosterMembers(dateIso, true);
+        const member = members.find(m => m.memberKey === memberKey);
+        if (!member) return;
+        const effectiveMode = this._effectiveRoleMode();
+        const simulatedMember = effectiveMode !== 'gestao' ? this._getSimulatedMember(dateIso) : null;
+        if (!this._canEditField(member, period, effectiveMode, simulatedMember, dateIso)) return;
+
+        const store = this._ensureStore();
+        if (!store.registros[dateIso]) store.registros[dateIso] = {};
+        const current = this._getEntry(dateIso, member);
+        const slotsField = period === 'tarde' ? 'tardeSlots' : 'manhaSlots';
+        const slots = (current[slotsField] || []).map(s => ({ ...s }));
+        if (slots.length > 1) slots.splice(slotIdx, 1);
+        else slots[0] = { inicio: '', fim: '', atividade: '' };
+
+        current[slotsField] = slots;
+        current[period] = this._formatPeriodoSlotsToText(slots);
+        current.updatedAt = Date.now();
+        current.updatedBy = String(app.currentUser?.nome || (app.isAdmin ? 'Administração' : 'Colaborador')).trim();
+        current.updatedByMat = String(app.currentUser?.matricula || (app.isAdmin ? 'ADMIN' : '')).trim();
+        store.registros[dateIso][memberKey] = current;
+
+        this._rerenderPeriodoBox(dateIso, memberKey, period, false);
+        this._updateKpisDom(dateIso);
+        this._persistEntry(dateIso, memberKey, current, 0);
     },
 
     salvarTratativaApoio(dateIso, memberKey, marcarAtendido = true) {
@@ -94233,13 +94897,13 @@ app.ataDiariaDev = {
                         </div>
 
                         <div class="overflow-x-auto">
-                            <table class="w-full text-left border-collapse min-w-[980px]">
+                            <table class="w-full text-left border-collapse min-w-[1140px]">
                                 <thead>
                                     <tr class="bg-slate-50/80 dark:bg-slate-900/50 border-b border-slate-200/80 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400">
                                         <th class="py-3 px-4 w-56">Colaborador(a)</th>
                                         <th class="py-3 px-3 w-40">Status</th>
-                                        <th class="py-3 px-3"><i class="fa-regular fa-sun mr-1 text-amber-500"></i> Manhã</th>
-                                        <th class="py-3 px-3"><i class="fa-regular fa-moon mr-1 text-indigo-500"></i> Tarde</th>
+                                        <th class="py-3 px-3 min-w-[245px]"><i class="fa-regular fa-sun mr-1 text-amber-500"></i> Manhã</th>
+                                        <th class="py-3 px-3 min-w-[245px]"><i class="fa-regular fa-moon mr-1 text-indigo-500"></i> Tarde</th>
                                         <th class="py-3 px-3 w-32">Apoio?</th>
                                         <th class="py-3 px-4">Observações / Apoio</th>
                                     </tr>
@@ -94297,18 +94961,10 @@ app.ataDiariaDev = {
                                                     `}
                                                 </td>
                                                 <td class="py-3 px-3 align-top">
-                                                    ${canEdit ? `
-                                                        <textarea rows="1" data-ata-autoresize="1" oninput="app.ataDiariaDev._autoResizeTextarea(this); app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'manha', this.value, false)" placeholder="Adicionar atividade..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs leading-relaxed text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-none overflow-hidden min-h-[44px]">${e(en.manha)}</textarea>
-                                                    ` : `
-                                                        <div data-ata-ro-manha="${mkEsc}" class="text-xs leading-relaxed whitespace-pre-wrap break-words ${en.manha ? 'text-slate-700 dark:text-slate-200' : 'text-slate-400 italic'}">${en.manha ? e(en.manha) : 'Sem registro'}</div>
-                                                    `}
+                                                    ${this._renderPeriodoCellHtml(dateIso, m.memberKey, en, 'manha', canEdit)}
                                                 </td>
                                                 <td class="py-3 px-3 align-top">
-                                                    ${canEdit ? `
-                                                        <textarea rows="1" data-ata-autoresize="1" oninput="app.ataDiariaDev._autoResizeTextarea(this); app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'tarde', this.value, false)" placeholder="Adicionar atividade..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs leading-relaxed text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-none overflow-hidden min-h-[44px]">${e(en.tarde)}</textarea>
-                                                    ` : `
-                                                        <div data-ata-ro-tarde="${mkEsc}" class="text-xs leading-relaxed whitespace-pre-wrap break-words ${en.tarde ? 'text-slate-700 dark:text-slate-200' : 'text-slate-400 italic'}">${en.tarde ? e(en.tarde) : 'Sem registro'}</div>
-                                                    `}
+                                                    ${this._renderPeriodoCellHtml(dateIso, m.memberKey, en, 'tarde', canEdit)}
                                                 </td>
                                                 <td class="py-3 px-3 align-top">
                                                     ${canEdit ? `
