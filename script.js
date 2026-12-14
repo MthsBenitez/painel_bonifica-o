@@ -17859,6 +17859,99 @@ storage: {
                         solutions
                     };
                 },
+                _drawBwActivityHeader(doc, title, subtitleLine, marginX = 14, pageWidth = 210) {
+                    const innerW = pageWidth - (marginX * 2);
+                    const safeTitle = String(title || 'ATIVIDADE PEDAGÓGICA').trim().toUpperCase();
+                    const safeSub = String(subtitleLine || 'QUALIDADE & TREINAMENTO').trim().toUpperCase();
+
+                    // Fundo neutro muito suave apenas no bloco do título (100% P&B/escala de cinza)
+                    doc.setFillColor(248, 248, 248);
+                    doc.rect(marginX, 10, innerW, 22.5, 'F');
+
+                    // Filete superior espesso + moldura editorial preta
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.9);
+                    doc.line(marginX, 10, pageWidth - marginX, 10);
+
+                    // Selo institucional em preto sólido com texto branco (alto contraste P&B)
+                    doc.setFillColor(0, 0, 0);
+                    doc.rect(marginX, 10, 48, 5.4, 'F');
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(6.6);
+                    doc.setTextColor(255, 255, 255);
+                    doc.text('QUALIDADE & TREINAMENTO', marginX + 24, 13.7, { align: 'center' });
+
+                    // Metadados discretos à direita em cinza escuro
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(6.8);
+                    doc.setTextColor(65, 65, 65);
+                    let subStr = safeSub;
+                    while (subStr.length > 10 && doc.getTextWidth(subStr) > innerW - 52) subStr = subStr.slice(0, -1);
+                    doc.text(subStr, pageWidth - marginX - 1.5, 13.7, { align: 'right' });
+
+                    // Título principal centralizado com ajuste automático de fonte se for longo
+                    doc.setFont('helvetica', 'bold');
+                    doc.setTextColor(0, 0, 0);
+                    let tSize = 15;
+                    doc.setFontSize(tSize);
+                    while (tSize > 9.5 && doc.getTextWidth(safeTitle) > innerW - 8) {
+                        tSize -= 0.5;
+                        doc.setFontSize(tSize);
+                    }
+                    doc.text(safeTitle, pageWidth / 2, 24.5, { align: 'center' });
+
+                    // Linha dupla inferior clássica de folha impressa
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.25);
+                    doc.line(marginX, 31.3, pageWidth - marginX, 31.3);
+                    doc.setLineWidth(0.75);
+                    doc.line(marginX, 32.5, pageWidth - marginX, 32.5);
+
+                    // Bloco de identificação do colaborador em 3 células limpas (P&B)
+                    const idY = 35.5;
+                    const idH = 12.5;
+                    const col1W = Math.round(innerW * 0.51);
+                    const col2W = Math.round(innerW * 0.27);
+                    const col3W = innerW - col1W - col2W;
+
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.35);
+                    doc.rect(marginX, idY, innerW, idH);
+                    doc.setLineWidth(0.25);
+                    doc.line(marginX + col1W, idY, marginX + col1W, idY + idH);
+                    doc.line(marginX + col1W + col2W, idY, marginX + col1W + col2W, idY + idH);
+
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(6.2);
+                    doc.setTextColor(55, 55, 55);
+                    doc.text('COLABORADOR(A):', marginX + 2.5, idY + 4);
+                    doc.text('OPERACAO / TURMA:', marginX + col1W + 2.5, idY + 4);
+                    doc.text('DATA:', marginX + col1W + col2W + 2.5, idY + 4);
+
+                    // Linhas de preenchimento limpas em cinza neutro (100% P&B)
+                    doc.setDrawColor(135, 135, 135);
+                    doc.setLineWidth(0.2);
+                    doc.line(marginX + 2.5, idY + 10.2, marginX + col1W - 3, idY + 10.2);
+                    doc.line(marginX + col1W + 2.5, idY + 10.2, marginX + col1W + col2W - 3, idY + 10.2);
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(8.2);
+                    doc.setTextColor(70, 70, 70);
+                    doc.text('____ / ____ / ________', marginX + col1W + col2W + (col3W / 2), idY + 10, { align: 'center' });
+                },
+                _drawBwSectionBar(doc, labelText, marginX, y, pageWidth = 210) {
+                    const innerW = pageWidth - (marginX * 2);
+                    doc.setFillColor(242, 242, 242);
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.3);
+                    doc.rect(marginX, y, innerW, 6.6, 'FD');
+                    // Barra lateral sólida preta (P&B)
+                    doc.setFillColor(0, 0, 0);
+                    doc.rect(marginX, y, 2.2, 6.6, 'F');
+                    doc.setTextColor(0, 0, 0);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(8.2);
+                    doc.text(String(labelText || '').toUpperCase(), marginX + 4.5, y + 4.5);
+                },
                 exportToPdf(puzzleData, title = 'CAÇA-PALAVRAS DA QUALIDADE', themeLabel = 'Operação & Qualidade', returnDoc = false) {
                     if (typeof window.jspdf === 'undefined' || !window.jspdf.jsPDF) {
                         alert("Biblioteca de PDF em carregamento. Tente novamente em instantes.");
@@ -17875,37 +17968,13 @@ storage: {
                     const N = puzzleData.size;
                     const placed = puzzleData.placedWords;
 
-                    // 1. Cabeçalho Executivo Preto e Branco (100% Otimizado para Impressoras Laser/P&B)
-                    doc.setDrawColor(0, 0, 0);
-                    doc.setLineWidth(0.6);
-                    doc.rect(marginX, 11, pageWidth - (marginX * 2), 20);
-                    doc.setLineWidth(0.2);
-                    doc.rect(marginX + 0.8, 11.8, pageWidth - (marginX * 2) - 1.6, 18.4);
-
-                    doc.setTextColor(0, 0, 0);
-                    doc.setFont('helvetica', 'bold');
-                    doc.setFontSize(14);
-                    doc.text(title.toUpperCase(), pageWidth / 2, 20, { align: 'center' });
-
-                    doc.setFont('helvetica', 'normal');
-                    doc.setFontSize(8);
-                    doc.text(`TEMA: ${themeLabel.toUpperCase()}  |  NÍVEL: ${puzzleData.diffPreset.label.toUpperCase()}  |  GRADE: ${N}x${N}`, pageWidth / 2, 27, { align: 'center' });
-
-                    // 2. Linha de identificação do colaborador (P&B nítido sem fundos escuros)
-                    let currentY = 36;
-                    doc.setDrawColor(0, 0, 0);
-                    doc.setLineWidth(0.35);
-                    doc.rect(marginX, currentY, pageWidth - (marginX * 2), 12);
-
-                    doc.setFontSize(8);
-                    doc.setTextColor(0, 0, 0);
-                    doc.setFont('helvetica', 'bold');
-                    doc.text("Colaborador: _____________________________________", marginX + 3, currentY + 7.5);
-                    doc.text("Operação: ___________________", marginX + 96, currentY + 7.5);
-                    doc.text("Data: ____/____/________", marginX + 146, currentY + 7.5);
+                    // 1 e 2. Cabeçalho Editorial Preto e Branco + Identificação do Colaborador
+                    const resolvedTitle = (title && String(title).trim()) ? String(title).trim() : 'CAÇA-PALAVRAS DA QUALIDADE';
+                    const subMeta = `${themeLabel}  |  NÍVEL: ${puzzleData.diffPreset.label}  |  GRADE: ${N}x${N}`;
+                    this._drawBwActivityHeader(doc, resolvedTitle, subMeta, marginX, pageWidth);
 
                     // 3. Grade de Caça-Palavras (Bordas pretas nítidas e fundo branco puro para máxima legibilidade)
-                    currentY = 53;
+                    let currentY = 53;
                     let cellMm = 8.5;
                     if (N === 12) cellMm = 11.2;
                     else if (N === 16) cellMm = 8.8;
@@ -17933,17 +18002,11 @@ storage: {
                         }
                     }
 
-                    // 4. Seção de Palavras a Encontrar (Limpo com caixinhas pretas para assinalar)
+                    // 4. Seção de Palavras a Encontrar (Limpo em P&B com caixinhas pretas para assinalar)
                     const gridBottomY = currentY + (N * cellMm);
                     let wordsStartY = gridBottomY + 7;
 
-                    doc.setDrawColor(0, 0, 0);
-                    doc.setLineWidth(0.35);
-                    doc.rect(marginX, wordsStartY, pageWidth - (marginX * 2), 6.5);
-                    doc.setTextColor(0, 0, 0);
-                    doc.setFont('helvetica', 'bold');
-                    doc.setFontSize(8.5);
-                    doc.text(`BANCO DE PALAVRAS A ENCONTRAR (${placed.length} PALAVRAS):`, marginX + 3, wordsStartY + 4.5);
+                    this._drawBwSectionBar(doc, `BANCO DE PALAVRAS A ENCONTRAR (${placed.length} PALAVRAS):`, marginX, wordsStartY, pageWidth);
 
                     const numCols = N >= 16 ? 4 : 3;
                     const colWidth = (pageWidth - (marginX * 2)) / numCols;
@@ -18231,37 +18294,13 @@ storage: {
                     const N = puzzleData.size;
                     const cellNumbers = puzzleData.cellNumbers || {};
 
-                    // 1. Cabeçalho Executivo Preto e Branco (Econômico e Elegante)
-                    doc.setDrawColor(0, 0, 0);
-                    doc.setLineWidth(0.6);
-                    doc.rect(marginX, 11, pageWidth - (marginX * 2), 20);
-                    doc.setLineWidth(0.2);
-                    doc.rect(marginX + 0.8, 11.8, pageWidth - (marginX * 2) - 1.6, 18.4);
-
-                    doc.setTextColor(0, 0, 0);
-                    doc.setFont('helvetica', 'bold');
-                    doc.setFontSize(14);
-                    doc.text(title.toUpperCase(), pageWidth / 2, 20, { align: 'center' });
-
-                    doc.setFont('helvetica', 'normal');
-                    doc.setFontSize(8);
-                    doc.text(`TEMA: ${themeLabel.toUpperCase()}  |  GRADE: ${N}x${N}  |  TOTAL: ${puzzleData.placedWords.length} PALAVRAS CRUZADAS`, pageWidth / 2, 27, { align: 'center' });
-
-                    // 2. Linha de identificação do colaborador
-                    let currentY = 36;
-                    doc.setDrawColor(0, 0, 0);
-                    doc.setLineWidth(0.35);
-                    doc.rect(marginX, currentY, pageWidth - (marginX * 2), 12);
-
-                    doc.setFontSize(8);
-                    doc.setTextColor(0, 0, 0);
-                    doc.setFont('helvetica', 'bold');
-                    doc.text("Colaborador: _____________________________________", marginX + 3, currentY + 7.5);
-                    doc.text("Operação: ___________________", marginX + 96, currentY + 7.5);
-                    doc.text("Data: ____/____/________", marginX + 146, currentY + 7.5);
+                    // 1 e 2. Cabeçalho Editorial Preto e Branco + Identificação do Colaborador
+                    const resolvedTitle = (title && String(title).trim()) ? String(title).trim() : 'PALAVRAS CRUZADAS DA QUALIDADE';
+                    const subMeta = `${themeLabel}  |  GRADE: ${N}x${N}  |  ${puzzleData.placedWords.length} PALAVRAS CRUZADAS`;
+                    app.wordSearch._drawBwActivityHeader(doc, resolvedTitle, subMeta, marginX, pageWidth);
 
                     // 3. Grade de Palavras Cruzadas (Bordas pretas e números nos cantos)
-                    currentY = 53;
+                    let currentY = 53;
                     let cellMm = 8.5;
                     if (N === 12) cellMm = 10.5;
                     else if (N === 15) cellMm = 8.8;
@@ -18294,17 +18333,11 @@ storage: {
                         }
                     }
 
-                    // 4. Seção de Dicas: Horizontais e Verticais em 2 colunas
+                    // 4. Seção de Dicas: Horizontais e Verticais em 2 colunas (100% P&B)
                     const gridBottomY = currentY + (N * cellMm);
                     let cluesStartY = gridBottomY + 7;
 
-                    doc.setDrawColor(0, 0, 0);
-                    doc.setLineWidth(0.35);
-                    doc.rect(marginX, cluesStartY, pageWidth - (marginX * 2), 6.5);
-                    doc.setTextColor(0, 0, 0);
-                    doc.setFont('helvetica', 'bold');
-                    doc.setFontSize(8.5);
-                    doc.text("DICAS OPERACIONAIS E PEDAGÓGICAS (HORIZONTAIS & VERTICAIS):", marginX + 3, cluesStartY + 4.5);
+                    app.wordSearch._drawBwSectionBar(doc, 'DICAS OPERACIONAIS E PEDAGÓGICAS (HORIZONTAIS & VERTICAIS):', marginX, cluesStartY, pageWidth);
 
                     const colWidth = (pageWidth - (marginX * 2)) / 2 - 4;
                     const clueCol1X = marginX;
@@ -20698,6 +20731,10 @@ storage: {
                         const cloudTs = Number(cloud.updatedAt || 0);
                         const localTs = Number(localMeta.updatedAt || 0);
                         if (localMeta.dirty && localTs > cloudTs && localHasArray) {
+                            const cloudNotes = this._extractNotesArray(cloud.notes);
+                            if (this._mergeRemoteGerentePriorityIntoLocal(mat, cloudNotes)) {
+                                changedLocalFromCloud = true;
+                            }
                             const payload = this._buildPayloadFromLocal(mat, localTs);
                             this._setMemoryGtdForMat(mat, payload);
                             this._scheduleCloudSync(mat, 80);
@@ -20868,6 +20905,12 @@ storage: {
                     if (typeof n.lastReplyAt !== 'string') n.lastReplyAt = '';
                     n.twoMin = !!n.twoMin;
                     n.estMinutes = (n.estMinutes !== undefined && n.estMinutes !== null && !isNaN(Number(n.estMinutes))) ? Number(n.estMinutes) : null;
+                    const rawPrio = (n.gerentePrioridade !== undefined && n.gerentePrioridade !== null && n.gerentePrioridade !== '')
+                        ? parseInt(n.gerentePrioridade, 10)
+                        : NaN;
+                    n.gerentePrioridade = (Number.isFinite(rawPrio) && rawPrio > 0 && rawPrio <= 999) ? rawPrio : null;
+                    if (typeof n.gerentePrioridadeBy !== 'string') n.gerentePrioridadeBy = '';
+                    n.gerentePrioridadeAt = (typeof n.gerentePrioridadeAt === 'number' && isFinite(n.gerentePrioridadeAt)) ? n.gerentePrioridadeAt : 0;
                     if (!n.updatedAt) n.updatedAt = 'Lembrete';
                     if (!n.createdAt) n.createdAt = Date.now();
                     if (n.doneAt === undefined) n.doneAt = n.gtdStatus === 'concluida' ? Date.now() : null;
@@ -21234,6 +21277,290 @@ storage: {
                         return app.storage.saveUserByMatricula(mat, { gtdData: cleanPayload });
                     }
                     return Promise.resolve();
+                },
+
+                _gerenteTargetCache: {
+                    mat: null,
+                    nome: 'Matheus Benitez',
+                    tipoAcesso: 'Dev',
+                    foto: '',
+                    bundle: null,
+                    loading: false,
+                    savingId: null,
+                    loadedAt: 0,
+                    error: ''
+                },
+
+                isGerenteViewer() {
+                    if (app.isGuest || app.isAdmin || !app.currentUser) return false;
+                    return String(app.currentUser.tipoAcesso || '').trim().toLowerCase() === 'gerente';
+                },
+
+                _mergeRemoteGerentePriorityIntoLocal(mat, cloudNotes) {
+                    if (!Array.isArray(cloudNotes) || cloudNotes.length === 0) return false;
+                    const cloudById = new Map();
+                    cloudNotes.forEach(cn => { if (cn && cn.id) cloudById.set(cn.id, cn); });
+                    const raw = this._readRawLocalBundle(mat);
+                    if (!Array.isArray(raw.notes)) return false;
+                    let changed = false;
+                    const merged = raw.notes.map(ln => {
+                        const normL = this.normalizeNote(ln);
+                        const cn = cloudById.get(normL.id);
+                        if (cn && Number(cn.gerentePrioridadeAt || 0) > Number(normL.gerentePrioridadeAt || 0)) {
+                            normL.gerentePrioridade = cn.gerentePrioridade || null;
+                            normL.gerentePrioridadeBy = cn.gerentePrioridadeBy || '';
+                            normL.gerentePrioridadeAt = Number(cn.gerentePrioridadeAt || 0);
+                            changed = true;
+                        }
+                        return normL;
+                    });
+                    if (changed) {
+                        try {
+                            localStorage.setItem(this.getPostitsKey(mat), JSON.stringify(merged));
+                        } catch (e) {}
+                    }
+                    return changed;
+                },
+
+                sortNotesByGerentePriority(list, tieBreakerFn = null) {
+                    const indexed = (Array.isArray(list) ? list : []).map((n, idx) => ({ n, idx }));
+                    indexed.sort((a, b) => {
+                        const pa = (a.n && Number.isFinite(a.n.gerentePrioridade) && a.n.gerentePrioridade > 0) ? a.n.gerentePrioridade : Infinity;
+                        const pb = (b.n && Number.isFinite(b.n.gerentePrioridade) && b.n.gerentePrioridade > 0) ? b.n.gerentePrioridade : Infinity;
+                        if (pa !== pb) return pa - pb;
+                        if (pa !== Infinity) {
+                            const ta = Number(a.n.gerentePrioridadeAt || 0);
+                            const tb = Number(b.n.gerentePrioridadeAt || 0);
+                            if (ta !== tb) return tb - ta;
+                        }
+                        if (typeof tieBreakerFn === 'function') {
+                            const tRes = tieBreakerFn(a.n, b.n);
+                            if (tRes !== 0) return tRes;
+                        }
+                        return a.idx - b.idx;
+                    });
+                    return indexed.map(item => item.n);
+                },
+
+                resolveMatheusUser() {
+                    const users = Array.isArray(app.users) ? app.users.filter(Boolean) : [];
+                    const normTxt = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+                    const isDev = (u) => String(u.tipoAcesso || '').trim().toLowerCase() === 'dev';
+
+                    let found = users.find(u => isDev(u) && normTxt(u.nome).includes('MATHEUS BENITEZ'));
+                    if (!found) found = users.find(u => normTxt(u.nome).includes('MATHEUS BENITEZ'));
+                    if (!found) found = users.find(u => isDev(u) && normTxt(u.nome).includes('MATHEUS'));
+                    if (!found) found = users.find(u => isDev(u));
+                    if (!found) return null;
+
+                    const rawMat = String(found.matricula || '').trim();
+                    const normMat = (app.storage && typeof app.storage._normalizeMat === 'function')
+                        ? app.storage._normalizeMat(rawMat)
+                        : rawMat.toUpperCase();
+                    if (!normMat) return null;
+
+                    return {
+                        matricula: normMat,
+                        rawMatricula: rawMat,
+                        nome: String(found.nome || 'Matheus Benitez').trim(),
+                        tipoAcesso: String(found.tipoAcesso || 'Dev').trim(),
+                        foto: found.foto || '',
+                        userObj: found
+                    };
+                },
+
+                _pickFreshestGtdBundle(nodeBundle, userBundle) {
+                    const nodeValid = !!(nodeBundle && typeof nodeBundle === 'object' && nodeBundle.initialized && !nodeBundle.isDefaultSeed);
+                    const userValid = !!(userBundle && typeof userBundle === 'object' && userBundle.initialized && !userBundle.isDefaultSeed);
+                    const chosen = (nodeValid && userValid)
+                        ? (Number(nodeBundle.updatedAt || 0) >= Number(userBundle.updatedAt || 0) ? nodeBundle : userBundle)
+                        : (nodeValid ? nodeBundle : (userValid ? userBundle : (nodeBundle || userBundle || null)));
+                    if (!chosen || typeof chosen !== 'object') {
+                        return { notes: [], review: {}, focus: this.defaultFocusState(), updatedAt: 0, initialized: false, isDefaultSeed: false };
+                    }
+                    return {
+                        notes: this._extractNotesArray(chosen.notes),
+                        review: (chosen.review && typeof chosen.review === 'object' && !Array.isArray(chosen.review)) ? { ...chosen.review } : {},
+                        focus: chosen.focus ? this._normalizeFocusObj(chosen.focus) : this.defaultFocusState(),
+                        updatedAt: Number(chosen.updatedAt || 0),
+                        initialized: !!chosen.initialized,
+                        isDefaultSeed: !!chosen.isDefaultSeed
+                    };
+                },
+
+                fetchMatheusBundleForGerente(forceCloud = false) {
+                    if (!this.isGerenteViewer()) {
+                        return Promise.resolve({ ok: false, error: 'Acesso restrito ao perfil Gerente.' });
+                    }
+                    const target = this.resolveMatheusUser();
+                    const cache = this._gerenteTargetCache;
+                    if (!target) {
+                        cache.mat = null;
+                        cache.bundle = null;
+                        cache.loading = false;
+                        cache.error = 'Perfil Dev (Matheus Benitez) não encontrado na lista de colaboradores.';
+                        return Promise.resolve({ ok: false, error: cache.error });
+                    }
+
+                    cache.mat = target.matricula;
+                    cache.nome = target.nome;
+                    cache.tipoAcesso = target.tipoAcesso;
+                    cache.foto = target.foto;
+                    cache.error = '';
+
+                    const nodeCached = (this._gtdNodeCache[target.matricula] && typeof this._gtdNodeCache[target.matricula] === 'object')
+                        ? this._gtdNodeCache[target.matricula]
+                        : null;
+                    const userGtd = (target.userObj && target.userObj.gtdData && typeof target.userObj.gtdData === 'object')
+                        ? target.userObj.gtdData
+                        : null;
+                    cache.bundle = this._pickFreshestGtdBundle(nodeCached, userGtd);
+
+                    const canFetchRemote = Boolean(
+                        app.storage &&
+                        typeof app.storage._fetchFirebaseNodeFast === 'function' &&
+                        (!window.__TEST_MODE__ || window.__ALLOW_TEST_GTD_WRITE__)
+                    );
+                    if (!canFetchRemote) {
+                        cache.loading = false;
+                        cache.loadedAt = Date.now();
+                        return Promise.resolve({ ok: true, target, bundle: cache.bundle });
+                    }
+                    if (!forceCloud && cache.loading) {
+                        return this._gerenteTargetFetchPromise || Promise.resolve({ ok: true, target, bundle: cache.bundle });
+                    }
+
+                    cache.loading = true;
+                    const nodePath = this._getCloudNodePath(target.matricula);
+                    this._gerenteTargetFetchPromise = app.storage._fetchFirebaseNodeFast(nodePath, 350, 12000)
+                        .then(res => {
+                            if (res && res.ok && res.val && typeof res.val === 'object') {
+                                this._gtdNodeCache[target.matricula] = res.val;
+                                cache.bundle = this._pickFreshestGtdBundle(res.val, target.userObj && target.userObj.gtdData);
+                            } else if (res && !res.ok && res.permDenied) {
+                                cache.error = 'Sem permissão para ler as demandas na nuvem.';
+                            }
+                            cache.loadedAt = Date.now();
+                            return { ok: !cache.error, target, bundle: cache.bundle, error: cache.error };
+                        })
+                        .catch(() => {
+                            cache.loadedAt = Date.now();
+                            return { ok: false, target, bundle: cache.bundle, error: 'Falha ao consultar demandas na nuvem.' };
+                        })
+                        .finally(() => {
+                            cache.loading = false;
+                            if (app.currentTab === 'produtividade_gtd' && app.ui && app.ui._gtdUi && app.ui._gtdUi.viewTab === 'matheus_prioridade') {
+                                app.ui.gtdRefresh(false);
+                            }
+                        });
+                    return this._gerenteTargetFetchPromise;
+                },
+
+                setMatheusNotePriorityForGerente(noteId, rawPriority) {
+                    if (!this.isGerenteViewer()) {
+                        return Promise.resolve({ ok: false, error: 'Apenas a Gerência pode definir prioridades nesta visão.' });
+                    }
+                    const target = this.resolveMatheusUser();
+                    const cache = this._gerenteTargetCache;
+                    if (!target) {
+                        return Promise.resolve({ ok: false, error: 'Usuário Matheus não encontrado.' });
+                    }
+
+                    const rawStr = String(rawPriority ?? '').trim();
+                    let nextPrio = null;
+                    if (rawStr !== '' && rawStr !== '0') {
+                        const parsed = parseInt(rawStr, 10);
+                        if (!Number.isFinite(parsed) || parsed < 1) {
+                            return Promise.resolve({ ok: false, error: 'Informe um número inteiro de prioridade a partir de 1.' });
+                        }
+                        nextPrio = Math.min(999, parsed);
+                    }
+
+                    const gerenteNome = String((app.currentUser && (app.currentUser.nome || app.currentUser.matricula)) || 'Gerência').trim();
+                    const nowMs = Date.now();
+                    const nodePath = this._getCloudNodePath(target.matricula);
+
+                    const applyPriorityToBundle = (baseBundle) => {
+                        const b = this._pickFreshestGtdBundle(baseBundle, null);
+                        let foundNote = null;
+                        const nextNotes = b.notes.map(n => {
+                            if (n && n.id === noteId) {
+                                foundNote = this.normalizeNote({
+                                    ...n,
+                                    gerentePrioridade: nextPrio,
+                                    gerentePrioridadeBy: nextPrio ? gerenteNome : '',
+                                    gerentePrioridadeAt: nowMs
+                                });
+                                return foundNote;
+                            }
+                            return n;
+                        });
+                        if (!foundNote) return null;
+                        const payload = {
+                            notes: nextNotes,
+                            review: b.review || {},
+                            focus: b.focus || this.defaultFocusState(),
+                            updatedAt: this._nextTimestamp(b.updatedAt || 0),
+                            initialized: true,
+                            isDefaultSeed: false
+                        };
+                        return { payload, note: foundNote };
+                    };
+
+                    cache.savingId = noteId;
+
+                    const canUseRemote = Boolean(
+                        app.storage &&
+                        typeof app.storage._writeFirebaseNodeFast === 'function' &&
+                        (!window.__TEST_MODE__ || window.__ALLOW_TEST_GTD_WRITE__)
+                    );
+
+                    const loadFreshBase = () => {
+                        if (canUseRemote && typeof app.storage._fetchFirebaseNodeFast === 'function') {
+                            return app.storage._fetchFirebaseNodeFast(nodePath, 250, 10000)
+                                .then(res => {
+                                    const remoteVal = (res && res.ok && res.val && typeof res.val === 'object') ? res.val : null;
+                                    return this._pickFreshestGtdBundle(remoteVal || this._gtdNodeCache[target.matricula], target.userObj && target.userObj.gtdData);
+                                })
+                                .catch(() => cache.bundle || this._pickFreshestGtdBundle(this._gtdNodeCache[target.matricula], target.userObj && target.userObj.gtdData));
+                        }
+                        return Promise.resolve(cache.bundle || this._pickFreshestGtdBundle(this._gtdNodeCache[target.matricula], target.userObj && target.userObj.gtdData));
+                    };
+
+                    return loadFreshBase().then(freshBundle => {
+                        const applied = applyPriorityToBundle(freshBundle);
+                        if (!applied) {
+                            return { ok: false, error: 'Demanda não encontrada na lista atual de Matheus.' };
+                        }
+                        const cleanPayload = (app.storage && typeof app.storage.sanitizeFirebaseObject === 'function')
+                            ? app.storage.sanitizeFirebaseObject(applied.payload)
+                            : applied.payload;
+
+                        cache.bundle = applied.payload;
+                        cache.loadedAt = Date.now();
+                        this._setMemoryGtdForMat(target.matricula, cleanPayload);
+
+                        if (!canUseRemote) {
+                            return { ok: true, priority: nextPrio, note: applied.note };
+                        }
+
+                        const writeNodeP = app.storage._writeFirebaseNodeFast(nodePath, cleanPayload, 'PUT', 15000);
+                        const mirrorUserP = (typeof app.storage.saveUserByMatricula === 'function')
+                            ? app.storage.saveUserByMatricula(target.matricula, { gtdData: cleanPayload }).catch(() => false)
+                            : Promise.resolve(false);
+
+                        return Promise.resolve(writeNodeP)
+                            .then(() => {
+                                mirrorUserP.catch(() => {});
+                                return { ok: true, priority: nextPrio, note: applied.note };
+                            })
+                            .catch(() => mirrorUserP.then(okU => okU ? { ok: true, priority: nextPrio, note: applied.note } : { ok: false, error: 'Falha ao gravar prioridade na nuvem.' }));
+                    }).finally(() => {
+                        cache.savingId = null;
+                        if (app.currentTab === 'produtividade_gtd' && app.ui && app.ui._gtdUi && app.ui._gtdUi.viewTab === 'matheus_prioridade') {
+                            app.ui.gtdRefresh(false);
+                        }
+                    });
                 }
             }
 ,
@@ -45875,7 +46202,7 @@ storage: {
                                     <div class="min-w-0 flex-1">
                                         ${isEditing ? `
                                             <div class="flex items-center gap-2">
-                                                <input type="text" id="rename-base-inp-${rel.id}" value="${esc(rel.nome)}" onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.admin.renomearBaseRelatorio(${rel.id}, this.value); }" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-white dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-white outline-none">
+                                                <input type="text" id="rename-base-inp-${rel.id}" value="${esc(String(rel.nome || '').toUpperCase())}" oninput="this.value = this.value.toUpperCase()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.admin.renomearBaseRelatorio(${rel.id}, this.value); }" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-white dark:bg-slate-800 text-xs font-bold uppercase text-slate-800 dark:text-white outline-none">
                                                 <button type="button" onclick="app.admin.renomearBaseRelatorio(${rel.id}, document.getElementById('rename-base-inp-${rel.id}').value)" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer">Salvar</button>
                                                 <button type="button" onclick="app.ui.openGerenciarBasesModal()" class="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-bold cursor-pointer">Cancelar</button>
                                             </div>
@@ -49117,6 +49444,1637 @@ storage: {
                     return !!(c.capitulosOcultos && c.capitulosOcultos[idKey]);
                 },
 
+                toggleVisaoCoordenadores(active) {
+                    this._analiseCoordMode = Boolean(active);
+                    this.renderTab('analise_csv_dinamico', true);
+                },
+
+                setCoordFilter(patch = {}) {
+                    if (!this._coordUi) {
+                        this._coordUi = { periodo: 'auto', relatorio: 'TODOS', supervisor: 'TODOS', metaPct: 90 };
+                    }
+                    Object.assign(this._coordUi, patch);
+                    this.renderTab('analise_csv_dinamico', true);
+                },
+
+                _computeVisaoCoordenadoresData() {
+                    const ui = this._coordUi || (this._coordUi = { periodo: 'auto', relatorio: 'TODOS', supervisor: 'TODOS', metaPct: 90 });
+                    const metaPct = Math.max(50, Math.min(100, parseFloat(ui.metaPct) || (this.getQuadCfg ? this.getQuadCfg().q1 : 90) || 90));
+                    const mainData = app.analiseCSVDinamicoData || {};
+                    const consolidado = mainData.consolidado || {};
+                    const relatoriosAll = (Array.isArray(mainData.relatorios) ? mainData.relatorios : Object.values(mainData.relatorios || {}))
+                        .filter(r => r && Array.isArray(r.rows) && r.rows.length > 0);
+
+                    const fix = (s) => (app.utils && typeof app.utils.fixEncoding === 'function') ? app.utils.fixEncoding(String(s || '')) : String(s || '');
+                    const normTxt = (s) => fix(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+                    const normMat = (m) => {
+                        const raw = String(m || '').trim().toUpperCase();
+                        return raw.replace(/^0+/, '') || raw;
+                    };
+                    const stripMatPrefix = (s) => String(s || '').replace(/^\s*[A-Za-z0-9]+\s*[-–—]\s*/, '').trim();
+                    const incluirDesligados = (app.ui.analiseIncluirDesligados !== false);
+                    const rhLoaded = Boolean(
+                        (app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0) ||
+                        (consolidado.rhSnapshot && Object.keys(consolidado.rhSnapshot).length > 0)
+                    );
+
+                    const getDiasCasa = (opNome) => {
+                        let d = (app.utils && typeof app.utils.getTempoCasaDoOperador === 'function') ? app.utils.getTempoCasaDoOperador(opNome) : null;
+                        if ((d === null || d === undefined) && consolidado.rhSnapshot) {
+                            const kNorm = fix(opNome).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
+                            const snap = consolidado.rhSnapshot[opNome] !== undefined ? consolidado.rhSnapshot[opNome] : consolidado.rhSnapshot[kNorm];
+                            if (snap !== undefined && snap !== null && !isNaN(Number(snap))) d = Number(snap);
+                        }
+                        return (d !== null && d !== undefined && !isNaN(Number(d))) ? Number(d) : null;
+                    };
+
+                    // Índice de usuários de Qualidade para distinguir Monitor vs Supervisor mesmo sem CARGO_AVALIADOR
+                    const qualidadeUsersIndex = (Array.isArray(app.users) ? app.users : []).filter(u => {
+                        if (!u || typeof u !== 'object') return false;
+                        return typeof app.isUserQualidade === 'function'
+                            ? app.isUserQualidade(u)
+                            : (!(typeof app.isUserOperador === 'function' && app.isUserOperador(u)) && String(u.tipoAcesso || 'Qualidade').trim() === 'Qualidade');
+                    }).map(u => {
+                        const uNomeNorm = normTxt(u.nome || '');
+                        return {
+                            matRaw: String(u.matricula || '').trim().toUpperCase(),
+                            matNorm: normMat(u.matricula),
+                            nomeNorm: uNomeNorm,
+                            tokens: uNomeNorm.split(' ').filter(Boolean)
+                        };
+                    });
+                    const resolveCargoAvaliador = (row, rawMonitorVal) => {
+                        if (row && row['CARGO_AVALIADOR']) return String(row['CARGO_AVALIADOR']).trim();
+                        const rawVal = fix(rawMonitorVal || '').trim();
+                        if (!rawVal) return 'Supervisor';
+                        const m = rawVal.match(/^([A-Za-z0-9]+)\s*[-–—]\s*(.+)$/);
+                        if (m && qualidadeUsersIndex.length > 0) {
+                            const matExtraidaRaw = m[1].trim().toUpperCase();
+                            const matExtraidaNorm = normMat(matExtraidaRaw);
+                            const nomeExtraidoNorm = normTxt(m[2]);
+                            const tokensExtraidos = nomeExtraidoNorm.split(' ').filter(Boolean);
+                            const matched = qualidadeUsersIndex.some(u => {
+                                if (!u.matNorm || !u.nomeNorm) return false;
+                                const matMatch = (u.matRaw === matExtraidaRaw) || (u.matNorm === matExtraidaNorm);
+                                if (!matMatch) return false;
+                                if (u.nomeNorm === nomeExtraidoNorm) return true;
+                                if (u.nomeNorm.startsWith(nomeExtraidoNorm + ' ') || nomeExtraidoNorm.startsWith(u.nomeNorm + ' ')) return true;
+                                if (u.tokens.length >= 2 && tokensExtraidos.length >= 2 && u.tokens[0] === tokensExtraidos[0]) {
+                                    const menor = u.tokens.length <= tokensExtraidos.length ? u.tokens : tokensExtraidos;
+                                    const maior = u.tokens.length <= tokensExtraidos.length ? tokensExtraidos : u.tokens;
+                                    return menor.every(t => maior.includes(t));
+                                }
+                                return false;
+                            });
+                            if (matched) return 'Monitor';
+                        } else if (!m && qualidadeUsersIndex.length > 0) {
+                            const nm = normTxt(rawVal);
+                            if (qualidadeUsersIndex.some(u => u.nomeNorm === nm)) return 'Monitor';
+                        }
+                        return 'Supervisor';
+                    };
+
+                    // Índice Operador -> Supervisor via Gestão de Equipe (app.users)
+                    const usersByNome = new Map();
+                    const usersByMat = new Map();
+                    (Array.isArray(app.users) ? app.users : []).forEach(u => {
+                        if (!u) return;
+                        const m = normMat(u.matricula);
+                        if (m) usersByMat.set(m, u);
+                        if (u.nome) usersByNome.set(normTxt(u.nome), u);
+                    });
+                    const resolveSupFromPortal = (opNome, matOpRaw) => {
+                        let u = null;
+                        if (matOpRaw) u = usersByMat.get(normMat(matOpRaw));
+                        if (!u) {
+                            const cleanName = normTxt(stripMatPrefix(opNome));
+                            u = usersByNome.get(normTxt(opNome)) || usersByNome.get(cleanName);
+                        }
+                        if (u) {
+                            if (u.gestorNome && String(u.gestorNome).trim()) return fix(u.gestorNome).trim();
+                            if (u.gestorMatricula) {
+                                const supU = usersByMat.get(normMat(u.gestorMatricula));
+                                if (supU && supU.nome) return fix(supU.nome).trim();
+                            }
+                        }
+                        return '';
+                    };
+
+                    const parseDateRobust = (dataRaw) => {
+                        if (dataRaw === undefined || dataRaw === null || dataRaw === '') return null;
+                        if (!isNaN(dataRaw) && Number(dataRaw) > 20000) {
+                            const dt = new Date((Math.floor(Number(dataRaw)) - 25569) * 86400 * 1000);
+                            dt.setUTCHours(12, 0, 0, 0);
+                            return dt;
+                        }
+                        if (typeof dataRaw === 'string') {
+                            const clean = dataRaw.split(' ')[0].split('T')[0].trim();
+                            const iso = clean.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+                            if (iso) {
+                                const dt = new Date(parseInt(iso[1], 10), parseInt(iso[2], 10) - 1, parseInt(iso[3], 10));
+                                dt.setHours(12, 0, 0, 0);
+                                return dt;
+                            }
+                            const br = clean.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+                            if (br) {
+                                let p1 = parseInt(br[1], 10), p2 = parseInt(br[2], 10), y = parseInt(br[3], 10);
+                                if (y < 100) y += 2000;
+                                const d = p2 > 12 ? p2 : p1;
+                                const m = p2 > 12 ? p1 : p2;
+                                const dt = new Date(y, m - 1, d);
+                                dt.setHours(12, 0, 0, 0);
+                                return dt;
+                            }
+                        }
+                        return null;
+                    };
+
+                    // Coleta e normaliza todas as monitorias brutas dos relatórios ativos
+                    const rawEvents = [];
+                    const relNomes = [];
+                    const semanasMap = new Map();
+                    const mesesSet = new Set();
+
+                    relatoriosAll.forEach(rel => {
+                        relNomes.push(rel.nome);
+                        if (ui.relatorio !== 'TODOS' && rel.nome !== ui.relatorio) return;
+                        const rows = rel.rows || [];
+                        if (rows.length === 0) return;
+                        const chaves = Object.keys(rows[0]);
+                        const findCol = (exactArr, includesArr, excludesArr = []) => chaves.find(k => {
+                            const ku = normTxt(k);
+                            if (excludesArr.some(e => ku.includes(e))) return false;
+                            return exactArr.includes(ku);
+                        }) || chaves.find(k => {
+                            const ku = normTxt(k);
+                            if (excludesArr.some(e => ku.includes(e))) return false;
+                            return includesArr.some(i => ku.includes(i));
+                        });
+
+                        const colNome = findCol(['NOME', 'COLABORADOR', 'OPERADOR', 'ATENDENTE', 'FUNCIONARIO', 'AGENTE'], ['NOME', 'OPERADOR'], ['CLIENTE', 'SUPERVISOR', 'MONITOR', 'AVALIADOR']) || chaves[0];
+                        const colMatOp = findCol(['MATRICULA', 'MATRICULA OPERADOR', 'RE', 'CHAPA'], ['MATRICULA'], ['MONITOR', 'SUPERVISOR', 'AVALIADOR']);
+                        const colMonitor = findCol(['MONITOR', 'AVALIADOR', 'AUDITOR', 'NOMEAVALIADOR', 'CRIADOR'], ['MONITOR', 'AVALIADOR'], ['NOTA', 'DATA', 'STATUS', 'ID', 'CODIGO']);
+                        const colSup = findCol(['SUPERVISOR', 'GESTOR', 'COORDENADOR', 'LIDER'], ['SUPERVISOR', 'COORDENADOR', 'GESTOR'], ['NOTA', 'DATA', 'PESO']);
+                        const colOp = findCol(['OPERACAO', 'CAMPANHA', 'ILHA', 'SETOR', 'SEGMENTO'], ['OPERACAO', 'SEGMENTO', 'ILHA'], ['PESO', 'NOTA']);
+                        const colForm = findCol(['FORMULARIO', 'AVALIACAO'], ['FORMULARIO'], ['PESO', 'NOTA']);
+                        const colData = findCol(['DATA DA MONITORIA', 'DATA AVALIACAO', 'DATA', 'DT_MONITORIA'], ['DATA'], ['PESO']);
+                        const colNota = findCol(['NOTA', 'PONTUACAO', 'RESULTADO', 'NOTA FINAL'], ['NOTA'], ['CLIENTE', 'MAX', 'PESO']);
+                        const colStatus = findCol(['STATUS', 'SITUACAO'], ['STATUS', 'SITUACAO'], ['PESO']);
+                        let colAssunto = findCol(['ASSUNTO', 'TEMA', 'MOTIVO', 'SERVICO'], ['ASSUNTO', 'TEMA', 'MOTIVO'], ['PESO', 'NOTA', 'PONTUACAO', 'PERGUNTA', 'RESPOSTA', 'CHECK', 'SESSAO']);
+                        const isBoolLikeAssunto = (v) => /^(SIM|NAO|NÃO|S|N|YES|NO|Y|N\/A|NA|-|\d+)$/i.test(normTxt(v));
+                        if (colAssunto) {
+                            const sampleVals = rows.slice(0, 40).map(r => String(r[colAssunto] ?? '').trim()).filter(Boolean);
+                            if (sampleVals.length > 0 && sampleVals.every(isBoolLikeAssunto)) {
+                                colAssunto = null;
+                            }
+                        }
+                        const colIdMon = findCol(['ID MONITORIA', 'ID_MONITORIA', 'ID'], ['ID MONITORIA']);
+                        const colsAval = chaves.filter(k => k.toUpperCase().includes('PESO')).map(col => {
+                            const m = col.match(/=\s*PESO:\s*([0-9.,]+)/i);
+                            const p = m ? parseFloat(m[1].replace(',', '.')) : -1;
+                            return { col, pesoRaw: p, cleanName: fix(col.split('=')[0].trim()) };
+                        });
+
+                        rows.forEach(row => {
+                            const opNome = fix(row[colNome] || 'Não Identificado').trim();
+                            if (!opNome || opNome === 'Não Identificado' || opNome.toUpperCase().includes('TOTAL')) return;
+                            const diasCasa = getDiasCasa(opNome);
+                            if (!incluirDesligados && rhLoaded && diasCasa === null) return;
+
+                            const rawMonitorVal = colMonitor ? (row[colMonitor] || '') : '';
+                            const cargoAval = resolveCargoAvaliador(row, rawMonitorVal);
+                            let monitor = fix(rawMonitorVal || 'Desconhecido').trim();
+                            if (monitor.includes(' - ')) monitor = monitor.split(' - ').slice(1).join(' - ').trim();
+
+                            let supCSV = colSup ? fix(row[colSup] || '').trim() : '';
+                            if (supCSV.includes(' - ')) supCSV = supCSV.split(' - ').slice(1).join(' - ').trim();
+                            const matOpRaw = colMatOp ? row[colMatOp] : (opNome.match(/^\s*([A-Za-z0-9]+)\s*[-–—]/)?.[1] || '');
+                            const supEquipe = supCSV || resolveSupFromPortal(opNome, matOpRaw);
+                            // Supervisor efetivo para calibração: se avaliação foi feita por Supervisor, é ele próprio; senão, supervisor da equipe
+                            const supAvaliador = (cargoAval === 'Supervisor' && monitor && monitor !== 'Desconhecido') ? monitor : '';
+                            const supEffective = supEquipe || supAvaliador;
+
+                            const formStr = String((colForm ? row[colForm] : '') || rel.nome || '').trim();
+                            const rawNotaStr = colNota ? String(row[colNota] ?? '').trim() : '';
+                            const notaNum = rawNotaStr !== '' ? parseFloat(rawNotaStr.replace(',', '.').replace('%', '')) : NaN;
+                            const isNeutro = /neutr|calibr|acomp/i.test(formStr) || /neutr|n\/a/i.test(rawNotaStr) || rawNotaStr === '-';
+
+                            const dtObj = colData ? parseDateRobust(row[colData]) : null;
+                            let mesRef = '';
+                            let weekNum = 0;
+                            let weekKey = '';
+                            if (dtObj && !isNaN(dtObj)) {
+                                const yr = dtObj.getFullYear();
+                                if (yr >= 2020 && yr <= 2030) {
+                                    mesRef = `${yr}-${String(dtObj.getMonth() + 1).padStart(2, '0')}`;
+                                    mesesSet.add(mesRef);
+                                    weekNum = (app.utils && typeof app.utils.getWeekNumber === 'function') ? app.utils.getWeekNumber(dtObj) : 1;
+                                    weekKey = `${yr}-S${String(weekNum).padStart(2, '0')}`;
+                                    const entryW = semanasMap.get(weekKey) || { key: weekKey, weekNum, yr, minTs: dtObj.getTime(), maxTs: dtObj.getTime(), count: 0 };
+                                    if (dtObj.getTime() < entryW.minTs) entryW.minTs = dtObj.getTime();
+                                    if (dtObj.getTime() > entryW.maxTs) entryW.maxTs = dtObj.getTime();
+                                    entryW.count++;
+                                    semanasMap.set(weekKey, entryW);
+                                }
+                            }
+
+                            const segmento = fix(rel.nome || formStr || 'GERAL').trim().toUpperCase();
+                            const rawAssunto = colAssunto ? row[colAssunto] : (row['ASSUNTO'] || '');
+                            const assuntoBrutoClean = fix(rawAssunto).trim();
+                            const assuntoNorm = (!assuntoBrutoClean || isBoolLikeAssunto(assuntoBrutoClean))
+                                ? ''
+                                : ((app.utils && typeof app.utils.normalizarAssuntoContato === 'function')
+                                    ? app.utils.normalizarAssuntoContato(assuntoBrutoClean, true).canonicalLabel
+                                    : assuntoBrutoClean);
+                            const stFb = String(colStatus ? row[colStatus] : '').toLowerCase().trim();
+                            const fbKind = (stFb === 'feedback_aplicado' || stFb === 'feedback aplicado') ? 'aplicado'
+                                : ((stFb === 'feedback_nao_aplicado' || stFb === 'feedback nao aplicado') ? 'nao_aplicado' : 'monitorado');
+
+                            const falhas = [];
+                            colsAval.forEach(cm => {
+                                const v = String(row[cm.col] || '').trim().toUpperCase();
+                                const isCrit = cm.pesoRaw === 100 || cm.pesoRaw === 0;
+                                const isCom = cm.pesoRaw !== 100 && cm.pesoRaw !== 0 && cm.pesoRaw !== -1;
+                                if (isCrit && (v === 'SIM' || v === 'S')) falhas.push({ item: cm.cleanName, critico: true });
+                                else if (isCom && (v === 'NÃO' || v === 'NAO' || v === 'N')) falhas.push({ item: cm.cleanName, critico: false });
+                            });
+                            const monId = colIdMon ? String(row[colIdMon] || '').trim() : '';
+                            const detalheTxt = (monId && consolidado.comments && consolidado.comments['detalhe_' + monId]) ? String(consolidado.comments['detalhe_' + monId]) : '';
+
+                            rawEvents.push({
+                                opNome,
+                                diasCasa,
+                                monitor,
+                                cargoAval,
+                                supAvaliador,
+                                supEquipe,
+                                supervisor: supEffective,
+                                segmento,
+                                formStr,
+                                isNeutro,
+                                nota: (!isNaN(notaNum) && isFinite(notaNum)) ? notaNum : null,
+                                mesRef,
+                                weekKey,
+                                dtTs: dtObj ? dtObj.getTime() : 0,
+                                assunto: assuntoNorm,
+                                fbKind,
+                                falhas,
+                                detalheTxt
+                            });
+                        });
+                    });
+
+                    // Ordena semanas e meses disponíveis
+                    const semanasOrd = Array.from(semanasMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+                    const mesesOrd = Array.from(mesesSet).sort();
+
+                    // Resolve período ativo e período anterior para comparativo (+p.p.)
+                    let activeKey = ui.periodo || 'auto';
+                    let curEvents = rawEvents;
+                    let prevEvents = [];
+                    let periodoLabel = 'Todos os períodos';
+                    let prevPeriodoLabel = 'período anterior';
+
+                    if (activeKey === 'auto') {
+                        if (semanasOrd.length >= 2) {
+                            const lastW = semanasOrd[semanasOrd.length - 1];
+                            const prevW = semanasOrd[semanasOrd.length - 2];
+                            activeKey = `week:${lastW.key}`;
+                            curEvents = rawEvents.filter(ev => ev.weekKey === lastW.key);
+                            prevEvents = rawEvents.filter(ev => ev.weekKey === prevW.key);
+                            const fmtD = (ts) => new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                            periodoLabel = `${fmtD(lastW.minTs)} a ${fmtD(lastW.maxTs)} (S${lastW.weekNum})`;
+                            prevPeriodoLabel = `S${prevW.weekNum}`;
+                        } else if (mesesOrd.length >= 2) {
+                            const lastM = mesesOrd[mesesOrd.length - 1];
+                            const prevM = mesesOrd[mesesOrd.length - 2];
+                            curEvents = rawEvents.filter(ev => ev.mesRef === lastM);
+                            prevEvents = rawEvents.filter(ev => ev.mesRef === prevM);
+                            periodoLabel = this.formatMonthLabel ? this.formatMonthLabel(lastM) : lastM;
+                            prevPeriodoLabel = this.formatMonthLabel ? this.formatMonthLabel(prevM) : prevM;
+                        } else if (semanasOrd.length === 1) {
+                            const fmtD = (ts) => new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                            periodoLabel = `${fmtD(semanasOrd[0].minTs)} a ${fmtD(semanasOrd[0].maxTs)} (S${semanasOrd[0].weekNum})`;
+                        } else if (mesesOrd.length === 1) {
+                            periodoLabel = this.formatMonthLabel ? this.formatMonthLabel(mesesOrd[0]) : mesesOrd[0];
+                        }
+                    } else if (activeKey.startsWith('week:')) {
+                        const wk = activeKey.slice(5);
+                        const idx = semanasOrd.findIndex(w => w.key === wk);
+                        const wObj = idx >= 0 ? semanasOrd[idx] : null;
+                        curEvents = rawEvents.filter(ev => ev.weekKey === wk);
+                        if (idx > 0) {
+                            const prevW = semanasOrd[idx - 1];
+                            prevEvents = rawEvents.filter(ev => ev.weekKey === prevW.key);
+                            prevPeriodoLabel = `S${prevW.weekNum}`;
+                        }
+                        if (wObj) {
+                            const fmtD = (ts) => new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                            periodoLabel = `${fmtD(wObj.minTs)} a ${fmtD(wObj.maxTs)} (S${wObj.weekNum})`;
+                        }
+                    } else if (activeKey.startsWith('month:')) {
+                        const ms = activeKey.slice(6);
+                        const idx = mesesOrd.indexOf(ms);
+                        curEvents = rawEvents.filter(ev => ev.mesRef === ms);
+                        if (idx > 0) {
+                            const prevM = mesesOrd[idx - 1];
+                            prevEvents = rawEvents.filter(ev => ev.mesRef === prevM);
+                            prevPeriodoLabel = this.formatMonthLabel ? this.formatMonthLabel(prevM) : prevM;
+                        }
+                        periodoLabel = this.formatMonthLabel ? this.formatMonthLabel(ms) : ms;
+                    }
+
+                    // Lista de supervisores/avaliadores presentes antes do filtro específico
+                    const supListAll = Array.from(new Set(curEvents.flatMap(ev => [ev.supervisor, ev.monitor]).filter(v => v && v !== 'Desconhecido'))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+                    if (ui.supervisor !== 'TODOS' && !supListAll.includes(ui.supervisor)) ui.supervisor = 'TODOS';
+
+                    const filteredCur = ui.supervisor === 'TODOS' ? curEvents : curEvents.filter(ev => ev.supervisor === ui.supervisor || ev.monitor === ui.supervisor);
+                    const filteredPrev = ui.supervisor === 'TODOS' ? prevEvents : prevEvents.filter(ev => ev.supervisor === ui.supervisor || ev.monitor === ui.supervisor);
+
+                    const avalCur = filteredCur.filter(ev => !ev.isNeutro && ev.nota !== null);
+                    const avalPrev = filteredPrev.filter(ev => !ev.isNeutro && ev.nota !== null);
+                    const neutrosCur = filteredCur.filter(ev => ev.isNeutro);
+
+                    const calcMedia = (arr) => arr.length > 0 ? (arr.reduce((s, e) => s + e.nota, 0) / arr.length) : 0;
+                    const mediaAtual = calcMedia(avalCur);
+                    const mediaPrev = avalPrev.length > 0 ? calcMedia(avalPrev) : null;
+                    const deltaPeriodoPp = mediaPrev !== null ? (mediaAtual - mediaPrev) : null;
+                    const deltaMetaPp = mediaAtual - metaPct;
+
+                    // Cobertura correta: operadores avaliados no recorte vs total de operadores dessa mesma operação/recorte na base (não toda a empresa)
+                    const rawScopedOps = ui.supervisor === 'TODOS'
+                        ? rawEvents
+                        : rawEvents.filter(e => e.supervisor === ui.supervisor);
+                    const uniqueOpsCur = new Set(filteredCur.map(e => e.opNome));
+                    const totalOpsBase = Math.max(new Set(rawScopedOps.map(e => e.opNome)).size, uniqueOpsCur.size, 1);
+                    const coberturaPct = Math.min(100, Math.round((uniqueOpsCur.size / totalOpsBase) * 100));
+                    const mediaMonPorOp = uniqueOpsCur.size > 0 ? (avalCur.length / uniqueOpsCur.size) : 0;
+
+                    const fbAplicados = avalCur.filter(e => e.fbKind === 'aplicado').length;
+                    const supCalibCount = avalCur.filter(e => e.cargoAval === 'Supervisor').length;
+
+                    // Ofensores (Críticos priorizados; fallback para Processuais)
+                    const itemMap = new Map();
+                    let totalErrosCur = 0;
+                    avalCur.forEach(ev => {
+                        ev.falhas.forEach(f => {
+                            totalErrosCur++;
+                            const cur = itemMap.get(f.item) || { item: f.item, critico: f.critico, count: 0, motifs: new Map() };
+                            cur.count++;
+                            if (f.critico) cur.critico = true;
+                            if (ev.detalheTxt) {
+                                ev.detalheTxt.split('\n').forEach(line => {
+                                    const cleanL = line.replace(/^-\s*/, '').trim();
+                                    if (cleanL) cur.motifs.set(cleanL, (cur.motifs.get(cleanL) || 0) + 1);
+                                });
+                            }
+                            itemMap.set(f.item, cur);
+                        });
+                    });
+                    const itensRanked = Array.from(itemMap.values()).sort((a, b) => {
+                        if (a.critico !== b.critico) return a.critico ? -1 : 1;
+                        return b.count - a.count;
+                    });
+                    const topItem = itensRanked[0] || null;
+                    const topItemPct = (topItem && avalCur.length > 0) ? Math.round((topItem.count / avalCur.length) * 100) : 0;
+
+                    let diagMotivos = [];
+                    if (topItem && topItem.motifs && topItem.motifs.size > 0) {
+                        const totM = Array.from(topItem.motifs.values()).reduce((s, n) => s + n, 0) || 1;
+                        diagMotivos = Array.from(topItem.motifs.entries())
+                            .sort((a, b) => b[1] - a[1])
+                            .slice(0, 4)
+                            .map(([lbl, cnt]) => ({ label: lbl, count: cnt, pct: Math.round((cnt / totM) * 100) }));
+                    } else if (itensRanked.length > 0) {
+                        const topSub = itensRanked.slice(0, 4);
+                        const totSub = topSub.reduce((s, x) => s + x.count, 0) || 1;
+                        diagMotivos = topSub.map(x => ({ label: x.item, count: x.count, pct: Math.round((x.count / totSub) * 100) }));
+                    }
+
+                    // Calibragem entre Supervisores e Monitores (todos os avaliadores juntos, sem filtro de cargo)
+                    // Calibragem = proximidade/consistência entre as notas de todos os avaliadores (independente da Meta).
+                    const supEvalCur = avalCur.filter(ev => ev.cargoAval === 'Supervisor');
+                    const monEvalCur = avalCur.filter(ev => ev.cargoAval === 'Monitor');
+
+                    const avalGroups = new Map();
+                    const prevAvalGroups = new Map();
+                    avalCur.forEach(ev => {
+                        const rawName = (ev.monitor && ev.monitor !== 'Desconhecido') ? ev.monitor : (ev.supEquipe || 'Não Identificado');
+                        const cargo = ev.cargoAval === 'Supervisor' ? 'Supervisor' : 'Monitor';
+                        const key = `${cargo}::${rawName}`;
+                        const g = avalGroups.get(key) || { key, nome: rawName, cargo, soma: 0, count: 0, ops: new Set() };
+                        g.soma += ev.nota;
+                        g.count++;
+                        g.ops.add(ev.opNome);
+                        avalGroups.set(key, g);
+                    });
+                    avalPrev.forEach(ev => {
+                        const rawName = (ev.monitor && ev.monitor !== 'Desconhecido') ? ev.monitor : (ev.supEquipe || 'Não Identificado');
+                        const cargo = ev.cargoAval === 'Supervisor' ? 'Supervisor' : 'Monitor';
+                        const key = `${cargo}::${rawName}`;
+                        const g = prevAvalGroups.get(key) || { soma: 0, count: 0 };
+                        g.soma += ev.nota;
+                        g.count++;
+                        prevAvalGroups.set(key, g);
+                    });
+
+                    // Consenso geral entre todos os avaliadores (média simples das médias individuais)
+                    const rawMeansAll = Array.from(avalGroups.values()).map(g => g.count > 0 ? g.soma / g.count : 0);
+                    const calibRefMedia = rawMeansAll.length > 0
+                        ? (rawMeansAll.reduce((a, b) => a + b, 0) / rawMeansAll.length)
+                        : mediaAtual;
+                    const calibRefLabel = rawMeansAll.length > 1 ? 'Consenso Geral' : 'Média Geral';
+                    const calibRefCount = avalCur.length;
+
+                    const supGroupInfo = supEvalCur.length > 0
+                        ? { media: calcMedia(supEvalCur), count: supEvalCur.length, pessoas: Array.from(avalGroups.values()).filter(g => g.cargo === 'Supervisor').length }
+                        : null;
+                    const monGroupInfo = monEvalCur.length > 0
+                        ? { media: calcMedia(monEvalCur), count: monEvalCur.length, pessoas: Array.from(avalGroups.values()).filter(g => g.cargo === 'Monitor').length }
+                        : null;
+                    const gapSupMon = (supGroupInfo && monGroupInfo) ? (supGroupInfo.media - monGroupInfo.media) : null;
+
+                    const supAllRanked = Array.from(avalGroups.values()).map(g => {
+                        const media = g.count > 0 ? g.soma / g.count : 0;
+                        const prevG = prevAvalGroups.get(g.key);
+                        const prevM = (prevG && prevG.count > 0) ? (prevG.soma / prevG.count) : null;
+                        const deltaPrev = prevM !== null ? (media - prevM) : null;
+                        const deltaRef = media - calibRefMedia;
+                        const absRef = Math.abs(deltaRef);
+                        const calibKey = absRef <= 3.0 ? 'calibrado' : (absRef <= 6.0 ? 'atencao' : 'descalibrado');
+                        const calibLabel = calibKey === 'calibrado'
+                            ? 'Calibrado'
+                            : (calibKey === 'atencao' ? (deltaRef > 0 ? 'Atenção (+)' : 'Atenção (-)') : (deltaRef > 0 ? 'Descalibrado (+)' : 'Descalibrado (-)'));
+                        return { nome: g.nome, cargo: g.cargo, media, prevMedia: prevM, count: g.count, opsCount: g.ops.size, deltaPrev, deltaRef, calibKey, calibLabel };
+                    }).sort((a, b) => b.media - a.media || b.count - a.count);
+                    const supervisoresRank = supAllRanked;
+
+                    let calibDiag = {
+                        mode: (supGroupInfo && monGroupInfo) ? 'sup_x_mon' : (supGroupInfo ? 'sup' : 'mon'),
+                        refMedia: calibRefMedia,
+                        refLabel: calibRefLabel,
+                        refCount: calibRefCount,
+                        supGroupInfo,
+                        monGroupInfo,
+                        gapSupMon,
+                        spread: 0,
+                        minMedia: 0,
+                        maxMedia: 0,
+                        statusKey: 'neutral',
+                        statusLabel: 'Sem Avaliações',
+                        detail: 'Nenhuma avaliação registrada neste recorte.'
+                    };
+                    if (supAllRanked.length === 1) {
+                        const unico = supAllRanked[0];
+                        calibDiag = {
+                            ...calibDiag,
+                            minMedia: unico.media,
+                            maxMedia: unico.media,
+                            statusKey: 'neutral',
+                            statusLabel: 'Avaliador Único',
+                            detail: `Apenas 1 avaliador (${unico.cargo}: ${unico.nome}, média ${unico.media.toFixed(1).replace('.', ',')}, ${unico.count} aval.) — sem pares para comparar.`
+                        };
+                    } else if (supAllRanked.length >= 2) {
+                        const mediasAll = supAllRanked.map(s => s.media);
+                        const minM = Math.min(...mediasAll);
+                        const maxM = Math.max(...mediasAll);
+                        const spread = maxM - minM;
+                        const desviosAbs = supAllRanked.map(s => Math.abs(s.deltaRef));
+                        const desvioMedio = desviosAbs.reduce((a, b) => a + b, 0) / desviosAbs.length;
+                        const qtCalib = supAllRanked.filter(s => s.calibKey === 'calibrado').length;
+                        const fmt1 = (v) => v.toFixed(1).replace('.', ',');
+                        const gapTxt = gapSupMon !== null ? ` · Gap Sup x Mon: ${gapSupMon >= 0 ? '+' : ''}${fmt1(gapSupMon)} pts` : '';
+
+                        if (spread <= 5.0 && desvioMedio <= 3.0 && (gapSupMon === null || Math.abs(gapSupMon) <= 3.5)) {
+                            calibDiag = {
+                                ...calibDiag,
+                                spread, minMedia: minM, maxMedia: maxM,
+                                statusKey: 'calibrado',
+                                statusLabel: 'Calibrado',
+                                detail: `Notas próximas entre todos (${supAllRanked.length} pessoas): amplitude ${fmt1(spread)} pts (mín ${fmt1(minM)} · máx ${fmt1(maxM)})${gapTxt}.`
+                            };
+                        } else if (spread <= 9.0 && desvioMedio <= 5.0 && (gapSupMon === null || Math.abs(gapSupMon) <= 6.0)) {
+                            calibDiag = {
+                                ...calibDiag,
+                                spread, minMedia: minM, maxMedia: maxM,
+                                statusKey: 'atencao',
+                                statusLabel: 'Atenção na Calibragem',
+                                detail: `${qtCalib}/${supAllRanked.length} próximos ao consenso · Amplitude ${fmt1(spread)} pts (mín ${fmt1(minM)} · máx ${fmt1(maxM)})${gapTxt}.`
+                            };
+                        } else {
+                            calibDiag = {
+                                ...calibDiag,
+                                spread, minMedia: minM, maxMedia: maxM,
+                                statusKey: 'descalibrado',
+                                statusLabel: 'Descalibrado',
+                                detail: `Notas distantes entre avaliadores (${supAllRanked.length} pessoas): amplitude ${fmt1(spread)} pts (mín ${fmt1(minM)} · máx ${fmt1(maxM)})${gapTxt} — alinhar régua.`
+                            };
+                        }
+                    }
+
+                    // Nota por Segmento (Formulários / Setores)
+                    const segMap = new Map();
+                    avalCur.forEach(ev => {
+                        const seg = (ev.segmento || ev.formStr || 'GERAL').toUpperCase();
+                        const g = segMap.get(seg) || { nome: seg, soma: 0, count: 0 };
+                        g.soma += ev.nota;
+                        g.count++;
+                        segMap.set(seg, g);
+                    });
+                    const segmentosFull = Array.from(segMap.values()).map(g => ({
+                        nome: g.nome,
+                        media: g.count > 0 ? g.soma / g.count : 0,
+                        count: g.count
+                    })).sort((a, b) => b.count - a.count);
+                    const segmentosRank = segmentosFull.slice(0, 6);
+
+                    // Curva de Aprendizado (Tempo de Casa: 0-30d, 31-90d, +90d)
+                    const matBuckets = [
+                        { id: '0_30', label: '0 a 30 dias', min: 0, max: 30, ops: new Set(), soma: 0, count: 0 },
+                        { id: '31_90', label: '31 a 90 dias', min: 31, max: 90, ops: new Set(), soma: 0, count: 0 },
+                        { id: '90_mais', label: '+90 dias', min: 91, max: 999999, ops: new Set(), soma: 0, count: 0 }
+                    ];
+                    avalCur.forEach(ev => {
+                        if (ev.diasCasa === null) return;
+                        const b = matBuckets.find(bk => ev.diasCasa >= bk.min && ev.diasCasa <= bk.max);
+                        if (b) {
+                            b.ops.add(ev.opNome);
+                            b.soma += ev.nota;
+                            b.count++;
+                        }
+                    });
+                    const curvaMaturidade = matBuckets.filter(b => b.count > 0).map(b => {
+                        const media = b.soma / b.count;
+                        const statusKey = media >= metaPct ? 'meta' : (media >= (metaPct - 8) ? 'atencao' : 'critico');
+                        return { label: b.label, opsCount: b.ops.size, count: b.count, media, statusKey };
+                    });
+
+                    // Top 3 Assuntos Críticos da Operação (prioriza criticidade: falhas NCG, taxa abaixo da meta e menor média)
+                    const assuntoErrMap = new Map();
+                    avalCur.forEach(ev => {
+                        if (!ev.assunto || ev.assunto === 'Sem Assunto' || ev.assunto === 'Sem Assunto Mapeado') return;
+                        const cur = assuntoErrMap.get(ev.assunto) || {
+                            label: ev.assunto,
+                            total: 0,
+                            somaNota: 0,
+                            critCasos: 0,
+                            abaixoMeta: 0,
+                            comFalha: 0,
+                            erros: 0,
+                            itensMap: new Map()
+                        };
+                        cur.total++;
+                        cur.somaNota += ev.nota;
+                        const hasCrit = ev.falhas.some(f => f.critico);
+                        if (hasCrit) cur.critCasos++;
+                        if (ev.nota < metaPct) cur.abaixoMeta++;
+                        if (ev.falhas.length > 0) cur.comFalha++;
+                        if (ev.falhas.length > 0 || ev.nota < metaPct) cur.erros += Math.max(1, ev.falhas.length);
+                        ev.falhas.forEach(f => cur.itensMap.set(f.item, (cur.itensMap.get(f.item) || 0) + 1));
+                        assuntoErrMap.set(ev.assunto, cur);
+                    });
+                    let top3Assuntos = [];
+                    let top3IsAssunto = false;
+                    const assEntries = Array.from(assuntoErrMap.values())
+                        .map(x => {
+                            const media = x.total > 0 ? (x.somaNota / x.total) : 0;
+                            const casosCriticos = Math.max(x.abaixoMeta, x.critCasos, x.comFalha);
+                            const pctCritico = x.total > 0 ? Math.round((casosCriticos / x.total) * 100) : 0;
+                            const topDesvio = Array.from(x.itensMap.entries()).sort((a, b) => b[1] - a[1])[0];
+                            // Score de criticidade operacional: peso maior p/ NCG crítica, volume abaixo da meta e gap p/ meta
+                            const critScore = (x.critCasos * 4) + (x.abaixoMeta * 2.5) + (media < metaPct ? (metaPct - media) * 0.6 : 0) + (pctCritico * 0.15);
+                            return {
+                                ...x,
+                                media,
+                                casosCriticos,
+                                pctCritico,
+                                principalDesvio: topDesvio ? topDesvio[0] : (media < metaPct ? 'Nota abaixo da meta' : ''),
+                                critScore
+                            };
+                        })
+                        .filter(x => x.casosCriticos > 0 || x.media < metaPct || x.erros > 0)
+                        .sort((a, b) => b.critScore - a.critScore || a.media - b.media || b.casosCriticos - a.casosCriticos);
+                    if (assEntries.length > 0) {
+                        top3IsAssunto = true;
+                        top3Assuntos = assEntries.slice(0, 3).map(x => ({
+                            label: x.label,
+                            media: x.media,
+                            total: x.total,
+                            casosCriticos: x.casosCriticos,
+                            critCasos: x.critCasos,
+                            count: x.casosCriticos,
+                            pct: Math.max(1, x.pctCritico),
+                            principalDesvio: x.principalDesvio
+                        }));
+                    } else if (itensRanked.length > 0) {
+                        const totIt = avalCur.length || 1;
+                        top3Assuntos = itensRanked.slice(0, 3).map(x => ({
+                            label: x.item,
+                            media: null,
+                            total: avalCur.length,
+                            casosCriticos: x.count,
+                            critCasos: x.critico ? x.count : 0,
+                            count: x.count,
+                            pct: Math.min(100, Math.round((x.count / totIt) * 100)),
+                            principalDesvio: x.critico ? 'Falha Crítica (NCG)' : 'Desvio Processual'
+                        }));
+                    }
+
+                    // Acompanhamento de Operadores (Destaques & Alertas + Lista Completa para Excel)
+                    const opMapCur = new Map();
+                    const opMapPrev = new Map();
+                    avalCur.forEach(ev => {
+                        const o = opMapCur.get(ev.opNome) || {
+                            nome: ev.opNome,
+                            sup: ev.supEquipe || ev.supAvaliador || '-',
+                            diasCasa: ev.diasCasa,
+                            soma: 0,
+                            count: 0,
+                            fbAplicados: 0,
+                            falhasTotal: 0,
+                            ofensorCounts: new Map()
+                        };
+                        o.soma += ev.nota;
+                        o.count++;
+                        if (o.diasCasa === null && ev.diasCasa !== null) o.diasCasa = ev.diasCasa;
+                        if (ev.fbKind === 'aplicado') o.fbAplicados++;
+                        ev.falhas.forEach(f => {
+                            o.falhasTotal++;
+                            o.ofensorCounts.set(f.item, (o.ofensorCounts.get(f.item) || 0) + 1);
+                        });
+                        opMapCur.set(ev.opNome, o);
+                    });
+                    avalPrev.forEach(ev => {
+                        const o = opMapPrev.get(ev.opNome) || { soma: 0, count: 0 };
+                        o.soma += ev.nota;
+                        o.count++;
+                        opMapPrev.set(ev.opNome, o);
+                    });
+                    const allOpsList = Array.from(opMapCur.values()).map(o => {
+                        const nota = o.count > 0 ? o.soma / o.count : 0;
+                        const p = opMapPrev.get(o.nome);
+                        const prevNota = (p && p.count > 0) ? (p.soma / p.count) : null;
+                        const varSem = prevNota !== null ? (nota - prevNota) : null;
+                        const isAlerta = nota < metaPct;
+                        const statusKind = nota < (metaPct - 15) ? 'critico' : (nota < metaPct ? 'atencao' : 'destaque');
+                        const topOpErr = Array.from(o.ofensorCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+                        return {
+                            nome: o.nome,
+                            supervisor: o.sup,
+                            diasCasa: o.diasCasa,
+                            monitorias: o.count,
+                            nota,
+                            prevNota,
+                            varSem,
+                            statusKind,
+                            isAlerta,
+                            fbAplicados: o.fbAplicados,
+                            falhasTotal: o.falhasTotal,
+                            principalOfensor: topOpErr ? `${topOpErr[0]} (${topOpErr[1]}x)` : '-'
+                        };
+                    });
+                    const alertasOps = [...allOpsList].filter(o => o.isAlerta).sort((a, b) => a.nota - b.nota).slice(0, 5);
+                    const destaquesOps = [...allOpsList].filter(o => !o.isAlerta).sort((a, b) => {
+                        if (b.varSem !== null && a.varSem !== null && Math.abs(b.varSem - a.varSem) > 0.5) return b.varSem - a.varSem;
+                        return b.nota - a.nota;
+                    }).slice(0, 3);
+                    const opsAcompanhamento = [...alertasOps, ...destaquesOps].slice(0, 8);
+
+                    return {
+                        metaPct,
+                        relatorios: relNomes,
+                        semanas: semanasOrd,
+                        meses: mesesOrd,
+                        supervisoresList: supListAll,
+                        activePeriodoKey: activeKey,
+                        periodoLabel,
+                        prevPeriodoLabel,
+                        operacaoLabel: ui.relatorio === 'TODOS' ? (relNomes.length === 1 ? relNomes[0] : 'Consolidado Geral') : ui.relatorio,
+                        totalMonitorias: avalCur.length,
+                        totalOpsAvaliados: uniqueOpsCur.size,
+                        totalOpsBase,
+                        coberturaPct,
+                        mediaMonPorOp,
+                        mediaAtual,
+                        deltaPeriodoPp,
+                        deltaMetaPp,
+                        neutrosCount: neutrosCur.length,
+                        neutrosPct: filteredCur.length > 0 ? ((neutrosCur.length / filteredCur.length) * 100) : 0,
+                        supCalibCount,
+                        fbAplicados,
+                        fbAplicadosPct: avalCur.length > 0 ? ((fbAplicados / avalCur.length) * 100) : 0,
+                        topItem,
+                        topItemPct,
+                        diagMotivos,
+                        supervisoresRank,
+                        supAllRanked,
+                        calibDiag,
+                        segmentosRank,
+                        segmentosFull,
+                        curvaMaturidade,
+                        top3Assuntos,
+                        top3IsAssunto,
+                        itensRankedFull: itensRanked,
+                        assEntriesFull: assEntries,
+                        opsAcompanhamento,
+                        allOpsFull: [...allOpsList].sort((a, b) => a.nota - b.nota),
+                        eventsFull: filteredCur
+                    };
+                },
+
+                _renderVisaoCoordenadoresView(container) {
+                    const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                    const fmtNum = (n, dec = 1) => Number(n || 0).toFixed(dec).replace('.', ',');
+                    const fmtDeltaPts = (d) => (d >= 0 ? `+${fmtNum(d)}` : `${fmtNum(d)}`);
+                    const shortName = (n) => {
+                        const parts = String(n || '').trim().split(/\s+/).filter(Boolean);
+                        if (parts.length <= 2) return parts.join(' ');
+                        return `${parts[0]} ${parts[parts.length - 1]}`;
+                    };
+
+                    const d = this._computeVisaoCoordenadoresData();
+                    const ui = this._coordUi;
+                    const meta = d.metaPct;
+                    const statusHeaderBadge = d.mediaAtual >= meta
+                        ? { lbl: `Dentro da Meta (${fmtNum(d.mediaAtual)})`, cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' }
+                        : (d.mediaAtual >= meta - 8
+                            ? { lbl: `Atenção (${fmtNum(d.mediaAtual)})`, cls: 'bg-amber-400 text-slate-950 border-amber-300 shadow-md' }
+                            : { lbl: `Crítico (${fmtNum(d.mediaAtual)})`, cls: 'bg-rose-500 text-white border-rose-400 shadow-md' });
+
+                    const calibPosPct = Math.max(40, Math.min(96, d.calibDiag.refMedia || meta));
+                    const deltaBarCls = d.mediaAtual >= meta ? 'bg-emerald-500' : (d.mediaAtual >= meta - 8 ? 'bg-amber-500' : 'bg-rose-500');
+                    const calibHdrBadge = d.calibDiag.statusKey === 'calibrado'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                        : (d.calibDiag.statusKey === 'atencao'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                            : (d.calibDiag.statusKey === 'descalibrado'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                                : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'));
+
+                    container.innerHTML = `
+                        <div id="visao-coordenadores-root" class="max-w-[1440px] mx-auto pb-16 space-y-5 animate-fade-in">
+                            <!-- Barra de Controle do Coordenador -->
+                            <div class="bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <button type="button" onclick="app.ui.toggleVisaoCoordenadores(false)" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-extrabold transition inline-flex items-center gap-1.5 cursor-pointer">
+                                        <i class="fa-solid fa-arrow-left"></i> Voltar à Apresentação
+                                    </button>
+                                    <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 text-[11px] font-black uppercase">
+                                        <i class="fa-solid fa-crown text-amber-500"></i> Visão Especial Coordenadores
+                                    </span>
+                                </div>
+
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <select id="coord-filter-op" onchange="app.ui.setCoordFilter({relatorio: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Filtrar Operação / Base">
+                                        <option value="TODOS" ${ui.relatorio === 'TODOS' ? 'selected' : ''}>Todas Operações (${d.relatorios.length})</option>
+                                        ${d.relatorios.map(r => `<option value="${esc(r)}" ${ui.relatorio === r ? 'selected' : ''}>${esc(String(r).toUpperCase())}</option>`).join('')}
+                                    </select>
+
+                                    <select id="coord-filter-periodo" onchange="app.ui.setCoordFilter({periodo: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Selecionar Período">
+                                        <option value="auto" ${ui.periodo === 'auto' ? 'selected' : ''}>Período Atual (Auto)</option>
+                                        <option value="all" ${ui.periodo === 'all' ? 'selected' : ''}>Todo o Histórico</option>
+                                        ${d.semanas.slice().reverse().map(w => `<option value="week:${esc(w.key)}" ${ui.periodo === ('week:' + w.key) ? 'selected' : ''}>Semana ${w.weekNum} (${new Date(w.minTs).toLocaleDateString('pt-BR', {day:'2-digit',month:'2-digit'})} - ${new Date(w.maxTs).toLocaleDateString('pt-BR', {day:'2-digit',month:'2-digit'})})</option>`).join('')}
+                                        ${d.meses.slice().reverse().map(m => `<option value="month:${esc(m)}" ${ui.periodo === ('month:' + m) ? 'selected' : ''}>Mês ${esc(this.formatMonthLabel ? this.formatMonthLabel(m) : m)}</option>`).join('')}
+                                    </select>
+
+                                    <select id="coord-filter-sup" onchange="app.ui.setCoordFilter({supervisor: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Filtrar Supervisor ou Monitor">
+                                        <option value="TODOS">Todos Avaliadores / Sup.</option>
+                                        ${d.supervisoresList.map(s => `<option value="${esc(s)}" ${ui.supervisor === s ? 'selected' : ''}>${esc(shortName(s))}</option>`).join('')}
+                                    </select>
+
+                                    <div class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300">
+                                        <span class="text-[10px] uppercase">Meta:</span>
+                                        <input id="coord-meta-input" type="number" min="50" max="100" step="0.5" value="${meta}" onchange="app.ui.setCoordFilter({metaPct: this.value})" class="w-14 bg-transparent text-center font-black text-indigo-600 dark:text-indigo-400 outline-none tabular-nums" />
+                                    </div>
+
+                                    <button type="button" onclick="app.ui.exportarPdfVisaoCoordenadores()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-xs font-black shadow-sm transition inline-flex items-center gap-1.5 cursor-pointer" title="Baixa o PDF Executivo de 1 página junto com o Excel Analítico completo em múltiplas abas">
+                                        <i class="fa-solid fa-file-pdf text-rose-400 dark:text-rose-200"></i>
+                                        <i class="fa-solid fa-file-excel text-emerald-400 dark:text-emerald-200"></i>
+                                        <span>Baixar PDF + Excel</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Folha Executiva Estilo Relatório Semanal -->
+                            <div class="rounded-3xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200/90 dark:border-slate-800 shadow-xl overflow-hidden">
+                                <!-- Hero Executivo -->
+                                <div class="bg-gradient-to-r from-[#0b132b] via-[#121e3d] to-[#172554] text-white px-6 sm:px-8 py-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                    <div>
+                                        <div class="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-sky-300/90 mb-1">
+                                            <i class="fa-solid fa-award"></i>
+                                            <span>Qualidade &amp; Treinamento</span>
+                                        </div>
+                                        <h2 class="text-2xl sm:text-3xl font-black tracking-tight">Relatório Executivo de Qualidade</h2>
+                                        <p class="text-xs sm:text-sm text-slate-300 font-medium mt-1">
+                                            Operação: <strong class="text-white">${esc(d.operacaoLabel)}</strong>
+                                            &nbsp;&bull;&nbsp; Período: <strong class="text-white">${esc(d.periodoLabel)}</strong>
+                                            &nbsp;&bull;&nbsp; Meta Operacional: <strong class="text-white">${fmtNum(meta)}</strong>
+                                        </p>
+                                    </div>
+                                    <div class="flex flex-col items-start md:items-end shrink-0">
+                                        <span class="px-4 py-1.5 rounded-full border text-xs sm:text-sm font-black tabular-nums ${statusHeaderBadge.cls}">
+                                            ${esc(statusHeaderBadge.lbl)}
+                                        </span>
+                                        <span class="text-[11px] text-slate-300/90 font-semibold mt-1.5 tabular-nums">
+                                            Meta: ${fmtNum(meta)} | ${esc(d.activePeriodoKey === 'all' ? 'Histórico Geral' : 'Recorte Ativo')}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div class="p-5 sm:p-7 space-y-5">
+                                    <!-- Linha 1: 3 KPIs Executivos Redimensionados -->
+                                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        <!-- KPI 1: Nota Operação -->
+                                        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col justify-between">
+                                            <div>
+                                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Nota Operação</div>
+                                                <div class="text-4xl font-black text-slate-900 dark:text-white tracking-tight mt-2 tabular-nums">${fmtNum(d.mediaAtual)}</div>
+                                                ${d.deltaPeriodoPp !== null ? `
+                                                    <div class="flex items-center gap-2 mt-2">
+                                                        <span class="px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums ${d.deltaPeriodoPp >= 0 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'}">
+                                                            ${d.deltaPeriodoPp >= 0 ? '▲' : '▼'} ${fmtDeltaPts(d.deltaPeriodoPp)}
+                                                        </span>
+                                                        <span class="text-[11px] text-slate-400 font-medium">vs. ${esc(d.prevPeriodoLabel)}</span>
+                                                    </div>
+                                                ` : `<div class="text-[11px] text-slate-400 font-medium mt-2">Recorte único avaliado</div>`}
+                                            </div>
+                                            <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                                                <div class="text-[11px] font-bold ${d.deltaMetaPp >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+                                                    Meta: ${fmtNum(meta)} (${fmtDeltaPts(d.deltaMetaPp)} ${d.deltaMetaPp >= 0 ? 'acima' : 'abaixo'})
+                                                </div>
+                                                <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 relative overflow-hidden">
+                                                    <div class="h-full rounded-full ${deltaBarCls}" style="width: ${Math.min(100, Math.max(4, d.mediaAtual))}%"></div>
+                                                </div>
+                                                <div class="flex justify-between text-[10px] font-bold text-slate-400 tabular-nums">
+                                                    <span>${fmtNum(d.mediaAtual)}</span>
+                                                    <span>${fmtNum(meta, 0)}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- KPI 2: Monitorias -->
+                                        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col justify-between">
+                                            <div>
+                                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Monitorias</div>
+                                                <div class="text-4xl font-black text-slate-900 dark:text-white tracking-tight mt-2 tabular-nums">${d.totalMonitorias}</div>
+                                                <div class="text-xs font-semibold text-slate-400 mt-1">
+                                                    Casos avaliados (${d.totalOpsAvaliados} de ${d.totalOpsBase} op.)${d.neutrosCount > 0 ? ` &bull; +${d.neutrosCount} neutros` : ''}
+                                                </div>
+                                            </div>
+                                            <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                                                <span class="inline-flex items-center px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 tabular-nums" title="Percentual dos operadores desta operação avaliados no período ativo">
+                                                    ${d.coberturaPct}% da base avaliada no período
+                                                </span>
+                                                <div class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                                    Média ${fmtNum(d.mediaMonPorOp)} monitorias por operador
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- KPI 3: Item Crítico Principal -->
+                                        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col justify-between">
+                                            <div>
+                                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Item Crítico Principal</div>
+                                                <span class="inline-flex items-center px-2.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black uppercase mt-2">
+                                                    ${d.topItem ? (d.topItem.critico ? 'FALHA CRÍTICA' : 'OFENSOR #01') : 'SEM FALHAS'}
+                                                </span>
+                                                <div class="text-sm font-extrabold text-slate-800 dark:text-white mt-2 line-clamp-2 leading-snug" title="${esc(d.topItem ? d.topItem.item : 'Nenhuma falha registrada')}">
+                                                    ${esc(d.topItem ? d.topItem.item : 'Nenhuma falha crítica registrada')}
+                                                </div>
+                                            </div>
+                                            <div class="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                                <div class="text-2xl font-black text-rose-600 dark:text-rose-400 tabular-nums">${d.topItem ? `${d.topItemPct}% Erro` : '0% Erro'}</div>
+                                                <div class="text-[11px] text-slate-400">${d.topItem ? `${d.topItem.count} ocorrências no período` : 'Operação em conformidade'}</div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Linha 2: Média por Supervisor & Calibragem + Diagnóstico do Item Crítico -->
+                                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                                        <!-- Esquerda: Média por Supervisor (Calibragem) & Nota por Segmento -->
+                                        <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-5">
+                                            <div class="space-y-3">
+                                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                                    <div>
+                                                        <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">Calibragem: Supervisores &amp; Monitores (${d.supervisoresRank.length})</h3>
+                                                        <p class="text-[11px] text-slate-400 font-medium mt-0.5 flex flex-wrap items-center gap-x-2">
+                                                            <span>Consenso: <strong class="text-slate-600 dark:text-slate-200 tabular-nums">${fmtNum(d.calibDiag.refMedia)}</strong></span>
+                                                            ${d.calibDiag.supGroupInfo ? `<span>&bull; Supervisores (${d.calibDiag.supGroupInfo.pessoas}): <strong class="text-indigo-600 dark:text-indigo-300 tabular-nums">${fmtNum(d.calibDiag.supGroupInfo.media)}</strong> (${d.calibDiag.supGroupInfo.count})</span>` : ''}
+                                                            ${d.calibDiag.monGroupInfo ? `<span>&bull; Monitores (${d.calibDiag.monGroupInfo.pessoas}): <strong class="text-sky-600 dark:text-sky-300 tabular-nums">${fmtNum(d.calibDiag.monGroupInfo.media)}</strong> (${d.calibDiag.monGroupInfo.count})</span>` : ''}
+                                                        </p>
+                                                    </div>
+                                                    <span class="px-2.5 py-1 rounded-full border text-[10px] font-black uppercase ${calibHdrBadge}">
+                                                        ${esc(d.calibDiag.statusLabel)}
+                                                    </span>
+                                                </div>
+
+                                                <div class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/80 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                    ${esc(d.calibDiag.detail)}
+                                                </div>
+
+                                                ${d.supervisoresRank.length === 0 ? `<div class="py-6 text-center text-xs text-slate-400 italic">Nenhum avaliador com registros neste recorte.</div>` : `
+                                                    <div class="relative space-y-2.5 pt-1 ${d.supervisoresRank.length > 7 ? 'max-h-[270px] overflow-y-auto custom-scrollbar pr-1.5' : ''}">
+                                                        <!-- Linha vertical pontilhada do Consenso entre todos -->
+                                                        <div class="hidden sm:block pointer-events-none absolute top-0 bottom-0 border-l-2 border-dashed border-slate-300 dark:border-slate-600 z-10" style="left: calc(158px + (100% - 224px) * ${(calibPosPct / 100).toFixed(3)})" title="Consenso geral (${fmtNum(d.calibDiag.refMedia)})"></div>
+                                                        ${d.supervisoresRank.map(s => {
+                                                            const wPct = Math.max(8, Math.min(100, s.media));
+                                                            const barCol = s.calibKey === 'calibrado' ? 'bg-emerald-500' : (s.calibKey === 'atencao' ? 'bg-amber-500' : 'bg-rose-600');
+                                                            const txtCol = s.calibKey === 'calibrado' ? 'text-emerald-600 dark:text-emerald-400' : (s.calibKey === 'atencao' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400');
+                                                            const cargoAbrev = s.cargo === 'Supervisor' ? 'Supervisor' : 'Monitor';
+                                                            return `
+                                                                <button type="button" onclick="app.ui.setCoordFilter({supervisor: '${esc(ui.supervisor === s.nome ? 'TODOS' : s.nome)}'})" class="w-full flex items-center gap-3 text-left group cursor-pointer" title="${esc(s.nome)} (${cargoAbrev}) • Média: ${fmtNum(s.media)} • ${s.count} aval. (${s.opsCount} op.) — Clique para filtrar">
+                                                                    <div class="w-[146px] shrink-0 min-w-0 flex items-center gap-2">
+                                                                        <span class="w-2 h-2 rounded-full shrink-0 ${barCol}"></span>
+                                                                        <div class="min-w-0">
+                                                                            <div class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate group-hover:text-indigo-600">${esc(shortName(s.nome))}</div>
+                                                                            <div class="text-[10px] font-medium text-slate-400 tabular-nums truncate">${cargoAbrev} &bull; ${s.count} aval.</div>
+                                                                        </div>
+                                                                    </div>
+                                                                    <div class="flex-1 h-5 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden relative">
+                                                                        <div class="h-full rounded-lg ${barCol} transition-all duration-300" style="width: ${wPct.toFixed(1)}%"></div>
+                                                                    </div>
+                                                                    <div class="w-[54px] shrink-0 text-right text-xs font-black tabular-nums ${txtCol}">
+                                                                        ${fmtNum(s.media)}
+                                                                    </div>
+                                                                </button>
+                                                            `;
+                                                        }).join('')}
+                                                    </div>
+                                                `}
+                                            </div>
+
+                                            <div class="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Nota por Segmento (Formulários / Setores)</div>
+                                                ${d.segmentosRank.length === 0 ? `<div class="text-xs text-slate-400 italic">Sem segmentação disponível.</div>` : d.segmentosRank.map(seg => {
+                                                    const wPct = Math.max(6, Math.min(100, seg.media));
+                                                    const barCol = seg.media >= meta ? 'bg-emerald-500' : (seg.media >= meta - 8 ? 'bg-amber-500' : 'bg-rose-600');
+                                                    return `
+                                                        <div class="flex items-center gap-3">
+                                                            <div class="w-[130px] shrink-0 flex items-center gap-2 min-w-0">
+                                                                <span class="w-2 h-2 rounded-full shrink-0 ${barCol}"></span>
+                                                                <span class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate" title="${esc(seg.nome)}">${esc(seg.nome)}</span>
+                                                            </div>
+                                                            <div class="flex-1 h-5 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                                                <div class="h-full rounded-lg ${barCol} transition-all" style="width: ${wPct.toFixed(1)}%"></div>
+                                                            </div>
+                                                            <div class="w-[68px] shrink-0 text-right text-xs font-black tabular-nums ${seg.media >= meta ? 'text-emerald-600 dark:text-emerald-400' : (seg.media >= meta - 8 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400')}">
+                                                                ${fmtNum(seg.media)} <span class="text-[10px] text-slate-400 font-semibold">(${seg.count})</span>
+                                                            </div>
+                                                        </div>
+                                                    `;
+                                                }).join('')}
+                                            </div>
+                                        </div>
+
+                                        <!-- Direita: Diagnóstico do Item Crítico + Nota x Tempo de Casa -->
+                                        <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
+                                            <div class="space-y-3">
+                                                <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">
+                                                    Diagnóstico do Ofensor Principal ${d.topItem ? `(${d.topItemPct}% erro)` : ''}
+                                                </h3>
+                                                <div class="text-xs font-bold text-slate-600 dark:text-slate-300 truncate" title="${esc(d.topItem ? d.topItem.item : '')}">
+                                                    ${d.topItem ? `Motivos &amp; Itens de Erro — ${esc(d.topItem.item)}` : 'Sem desvios apontados nas avaliações'}
+                                                </div>
+                                                <div class="space-y-3 pt-1">
+                                                    ${d.diagMotivos.length === 0 ? `<div class="py-4 text-xs text-slate-400 italic">Nenhum motivo detalhado identificado neste recorte.</div>` : d.diagMotivos.map((m, idx) => {
+                                                        const colBar = idx === 0 ? 'bg-rose-500' : (idx === 1 ? 'bg-amber-500' : 'bg-slate-400');
+                                                        const colTxt = idx === 0 ? 'text-rose-600 dark:text-rose-400' : (idx === 1 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-600 dark:text-slate-300');
+                                                        return `
+                                                            <div class="space-y-1">
+                                                                <div class="flex items-center justify-between text-xs gap-2">
+                                                                    <span class="font-semibold text-slate-700 dark:text-slate-200 truncate" title="${esc(m.label)}">${esc(m.label)}</span>
+                                                                    <span class="font-black tabular-nums shrink-0 ${colTxt}">${m.pct}% <span class="text-[10px] font-semibold text-slate-400">(${m.count}x)</span></span>
+                                                                </div>
+                                                                <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                                                    <div class="h-full rounded-full ${colBar}" style="width: ${Math.max(4, m.pct)}%"></div>
+                                                                </div>
+                                                            </div>
+                                                        `;
+                                                    }).join('')}
+                                                </div>
+                                            </div>
+
+                                            <div class="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Nota x Tempo de Casa (Curva de Aprendizado)</div>
+                                                ${d.curvaMaturidade.length === 0 ? `
+                                                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400">
+                                                        Importe a <strong>Base de RH (Dias)</strong> em <em>Importações</em> para visualizar o cruzamento automático da curva de aprendizado.
+                                                    </div>
+                                                ` : `
+                                                    <div class="space-y-2.5">
+                                                        ${d.curvaMaturidade.map(bk => {
+                                                            const pill = bk.statusKey === 'meta'
+                                                                ? { cls: 'bg-emerald-500 text-white', dot: 'bg-emerald-500', lbl: 'dentro da meta' }
+                                                                : (bk.statusKey === 'atencao'
+                                                                    ? { cls: 'bg-amber-500 text-white', dot: 'bg-amber-500', lbl: 'atenção' }
+                                                                    : { cls: 'bg-rose-600 text-white', dot: 'bg-rose-600', lbl: 'crítico' });
+                                                            return `
+                                                                <div class="flex items-center justify-between gap-3 py-1">
+                                                                    <div class="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                                                        <span class="w-2 h-2 rounded-full ${pill.dot}"></span>
+                                                                        <span>${esc(bk.label)}</span>
+                                                                        <span class="text-slate-400 font-semibold">(${bk.opsCount} op.)</span>
+                                                                    </div>
+                                                                    <span class="px-3 py-1 rounded-full text-[11px] font-black tabular-nums ${pill.cls}">
+                                                                        ${fmtNum(bk.media)} (${pill.lbl})
+                                                                    </span>
+                                                                </div>
+                                                            `;
+                                                        }).join('')}
+                                                    </div>
+                                                `}
+                                            </div>
+
+                                            ${d.top3IsAssunto && d.top3Assuntos.length > 0 ? `
+                                                <div class="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                                                    <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Principais Assuntos Críticos</div>
+                                                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                                        ${d.top3Assuntos.map((as, idx) => `
+                                                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 min-w-0">
+                                                                <div class="text-[11px] font-extrabold text-slate-800 dark:text-slate-100 truncate" title="${esc(as.label)}">${idx + 1}. ${esc(as.label)}</div>
+                                                                <div class="text-[11px] font-black tabular-nums mt-1 ${idx === 0 ? 'text-rose-600 dark:text-rose-400' : (idx === 1 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-600 dark:text-slate-300')}">
+                                                                    Média ${fmtNum(as.media)} <span class="text-[10px] font-semibold text-slate-400">(${as.casosCriticos}/${as.total})</span>
+                                                                </div>
+                                                            </div>
+                                                        `).join('')}
+                                                    </div>
+                                                </div>
+                                            ` : ''}
+                                        </div>
+                                    </div>
+
+                                    <!-- Linha 3: Acompanhamento de Operadores (Largura Total, Redimensionado) -->
+                                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-4">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">Acompanhamento de Operadores (Destaques &amp; Alertas)</h3>
+                                            <span class="text-[10px] font-bold text-slate-400">Clique no operador para abrir análise completa</span>
+                                        </div>
+                                        <div class="overflow-x-auto">
+                                            <table class="w-full text-left border-collapse text-xs">
+                                                <thead>
+                                                    <tr class="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                                        <th class="py-2 pr-3">Operador</th>
+                                                        <th class="py-2 px-3 text-center">Tempo de Casa</th>
+                                                        <th class="py-2 px-3 text-center">Mon.</th>
+                                                        <th class="py-2 px-3 text-right">Nota</th>
+                                                        <th class="py-2 px-3 text-right">Var.</th>
+                                                        <th class="py-2 px-3">Principal Ofensor</th>
+                                                        <th class="py-2 pl-3 text-right">Status</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                                    ${d.opsAcompanhamento.length === 0 ? `<tr><td colspan="7" class="py-6 text-center text-slate-400 italic">Nenhum operador avaliado neste recorte.</td></tr>` : d.opsAcompanhamento.map(op => {
+                                                        const stBadge = op.statusKind === 'destaque'
+                                                            ? 'bg-emerald-500 text-white'
+                                                            : (op.statusKind === 'atencao' ? 'bg-amber-500 text-white' : 'bg-rose-600 text-white');
+                                                        const stLabel = op.statusKind === 'destaque' ? 'Destaque' : 'Alerta';
+                                                        const varTxt = op.varSem !== null
+                                                            ? `${op.varSem >= 0 ? '▲' : '▼'} ${fmtDeltaPts(op.varSem)}`
+                                                            : '--';
+                                                        const varCls = op.varSem === null ? 'text-slate-400' : (op.varSem >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400');
+                                                        const tempoTxt = (op.diasCasa !== null && op.diasCasa !== undefined) ? `${op.diasCasa}d` : '-';
+                                                        const opSafe = esc(op.nome).replace(/'/g, "\\'");
+                                                        return `
+                                                            <tr onclick="app.ui.openOperadorAnaliseModal('${opSafe}')" class="hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors">
+                                                                <td class="py-2.5 pr-3 font-bold text-slate-800 dark:text-white truncate max-w-[260px]">${esc(op.nome)}</td>
+                                                                <td class="py-2.5 px-3 text-center font-semibold text-slate-500 dark:text-slate-400 tabular-nums">${tempoTxt}</td>
+                                                                <td class="py-2.5 px-3 text-center font-bold text-slate-600 dark:text-slate-300 tabular-nums">${op.monitorias}</td>
+                                                                <td class="py-2.5 px-3 text-right font-black text-slate-800 dark:text-white tabular-nums">${fmtNum(op.nota)}</td>
+                                                                <td class="py-2.5 px-3 text-right font-bold tabular-nums ${varCls}">${varTxt}</td>
+                                                                <td class="py-2.5 px-3 font-medium text-slate-500 dark:text-slate-400 truncate max-w-[240px]" title="${esc(op.principalOfensor || '-')}">${esc(op.principalOfensor || '-')}</td>
+                                                                <td class="py-2.5 pl-3 text-right">
+                                                                    <span class="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-black ${stBadge}">${stLabel}</span>
+                                                                </td>
+                                                            </tr>
+                                                        `;
+                                                    }).join('')}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Rodapé Executivo -->
+                                <div class="px-6 py-3 bg-white dark:bg-slate-900 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-400">
+                                    <span>Qualidade &amp; Treinamento &bull; Visão Executiva de Coordenadores</span>
+                                    <span>${esc(d.operacaoLabel)} &bull; ${esc(d.periodoLabel)}</span>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                },
+
+                exportarPdfVisaoCoordenadores() {
+                    if (!window.jspdf || !window.jspdf.jsPDF) {
+                        return app.ui.showAlert('Aviso', 'Aguarde o carregamento do gerador de PDF...', 'error');
+                    }
+                    const d = this._computeVisaoCoordenadoresData();
+                    const { jsPDF } = window.jspdf;
+                    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+                    const pageW = doc.internal.pageSize.getWidth();
+                    const pageH = doc.internal.pageSize.getHeight();
+                    const mX = 10;
+                    const cW = pageW - mX * 2;
+                    const fmtNum = (n, dec = 1) => Number(n || 0).toFixed(dec).replace('.', ',');
+                    const fmtDeltaPts = (v) => (v >= 0 ? `+${fmtNum(v)}` : `${fmtNum(v)}`);
+                    const shortName = (n) => {
+                        const p = String(n || '').trim().split(/\s+/).filter(Boolean);
+                        return p.length <= 2 ? p.join(' ') : `${p[0]} ${p[p.length - 1]}`;
+                    };
+                    const clean = (v) => String(v ?? '')
+                        .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+                        .replace(/[—–]/g, '-')
+                        .replace(/[•·]/g, '|')
+                        .replace(/[^\x20-\xFF]/g, '')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                    const fit = (txt, maxW) => {
+                        const orig = clean(txt);
+                        if (!orig) return '';
+                        let s = orig;
+                        while (s.length > 3 && doc.getTextWidth(s) > maxW) s = s.slice(0, -1);
+                        return s.length < orig.length ? (s.slice(0, Math.max(1, s.length - 2)) + '...') : s;
+                    };
+
+                    // Fundo leve da página
+                    doc.setFillColor(244, 247, 250);
+                    doc.rect(0, 0, pageW, pageH, 'F');
+
+                    // Hero escuro superior
+                    doc.setFillColor(15, 23, 42);
+                    doc.rect(0, 0, pageW, 29, 'F');
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(7.5);
+                    doc.setTextColor(125, 211, 252);
+                    doc.text('QUALIDADE & TREINAMENTO', mX, 8);
+                    doc.setFontSize(15.5);
+                    doc.setTextColor(255, 255, 255);
+                    doc.text('Relatorio Executivo de Qualidade', mX, 15.5);
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(8);
+                    doc.setTextColor(203, 213, 225);
+                    doc.text(fit(`Operacao: ${d.operacaoLabel} | Periodo: ${d.periodoLabel} | Meta: ${fmtNum(d.metaPct)}`, cW - 56), mX, 22.5);
+
+                    const stBg = d.mediaAtual >= d.metaPct ? [16, 185, 129] : (d.mediaAtual >= d.metaPct - 8 ? [245, 194, 92] : [225, 29, 72]);
+                    const stFg = d.mediaAtual >= d.metaPct - 8 && d.mediaAtual < d.metaPct ? [15, 23, 42] : [255, 255, 255];
+                    const stLbl = d.mediaAtual >= d.metaPct ? `Dentro da Meta (${fmtNum(d.mediaAtual)})` : (d.mediaAtual >= d.metaPct - 8 ? `Atencao (${fmtNum(d.mediaAtual)})` : `Critico (${fmtNum(d.mediaAtual)})`);
+                    doc.setFillColor(...stBg);
+                    doc.roundedRect(pageW - mX - 48, 6.5, 48, 8, 4, 4, 'F');
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(7.8);
+                    doc.setTextColor(...stFg);
+                    doc.text(fit(stLbl, 45), pageW - mX - 24, 11.7, { align: 'center' });
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(7);
+                    doc.setTextColor(148, 163, 184);
+                    doc.text(`Meta: ${fmtNum(d.metaPct)} | Visao Coordenadores`, pageW - mX, 19.5, { align: 'right' });
+
+                    // Linha 1: 3 KPI Cards Redimensionados
+                    const kpiY = 33;
+                    const kpiH = 36;
+                    const gap = 3.5;
+                    const kpiW = (cW - gap * 2) / 3;
+                    const drawCardBox = (x, y, w, h) => {
+                        doc.setFillColor(255, 255, 255);
+                        doc.setDrawColor(226, 232, 240);
+                        doc.setLineWidth(0.3);
+                        doc.roundedRect(x, y, w, h, 3, 3, 'FD');
+                    };
+
+                    // Card 1: Nota Operação (número com vírgula, sem %)
+                    drawCardBox(mX, kpiY, kpiW, kpiH);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(100, 116, 139);
+                    doc.text('NOTA OPERACAO', mX + 4, kpiY + 5.8);
+                    doc.setFontSize(18); doc.setTextColor(15, 23, 42);
+                    doc.text(fmtNum(d.mediaAtual), mX + 4, kpiY + 14.8);
+                    if (d.deltaPeriodoPp !== null) {
+                        doc.setFontSize(7);
+                        doc.setTextColor(d.deltaPeriodoPp >= 0 ? 5 : 225, d.deltaPeriodoPp >= 0 ? 150 : 29, d.deltaPeriodoPp >= 0 ? 105 : 72);
+                        doc.text(fit(`${fmtDeltaPts(d.deltaPeriodoPp)} vs. ${d.prevPeriodoLabel}`, kpiW - 8), mX + 4, kpiY + 20.5);
+                    }
+                    doc.setFontSize(6.6);
+                    doc.setTextColor(d.deltaMetaPp >= 0 ? 5 : 225, d.deltaMetaPp >= 0 ? 150 : 29, d.deltaMetaPp >= 0 ? 105 : 72);
+                    doc.text(fit(`Meta: ${fmtNum(d.metaPct)} (${fmtDeltaPts(d.deltaMetaPp)})`, kpiW - 8), mX + 4, kpiY + 26.8);
+                    doc.setFillColor(226, 232, 240); doc.roundedRect(mX + 4, kpiY + 29.5, kpiW - 8, 2.3, 1, 1, 'F');
+                    doc.setFillColor(...stBg); doc.roundedRect(mX + 4, kpiY + 29.5, Math.max(3, ((kpiW - 8) * Math.min(100, d.mediaAtual)) / 100), 2.3, 1, 1, 'F');
+
+                    // Card 2: Monitorias
+                    const c2x = mX + kpiW + gap;
+                    drawCardBox(c2x, kpiY, kpiW, kpiH);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(100, 116, 139);
+                    doc.text('MONITORIAS', c2x + 4, kpiY + 5.8);
+                    doc.setFontSize(18); doc.setTextColor(15, 23, 42);
+                    doc.text(String(d.totalMonitorias), c2x + 4, kpiY + 14.8);
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.4); doc.setTextColor(100, 116, 139);
+                    const monInfoSub = `Casos (${d.totalOpsAvaliados} de ${d.totalOpsBase} op.)${d.neutrosCount > 0 ? ` | +${d.neutrosCount} neutros` : ''}`;
+                    doc.text(fit(monInfoSub, kpiW - 8), c2x + 4, kpiY + 20.2);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.2); doc.setTextColor(51, 65, 85);
+                    doc.text(fit(`${d.coberturaPct}% da base avaliada no periodo`, kpiW - 8), c2x + 4, kpiY + 26.5);
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.6); doc.setTextColor(100, 116, 139);
+                    doc.text(fit(`Media ${fmtNum(d.mediaMonPorOp)} mon./operador`, kpiW - 8), c2x + 4, kpiY + 31.8);
+
+                    // Card 3: Item Crítico Principal
+                    const c3x = mX + (kpiW + gap) * 2;
+                    drawCardBox(c3x, kpiY, kpiW, kpiH);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(100, 116, 139);
+                    doc.text('ITEM CRITICO PRINCIPAL', c3x + 4, kpiY + 5.8);
+                    doc.setFillColor(225, 29, 72); doc.roundedRect(c3x + 4, kpiY + 8.2, 26, 4.4, 1.5, 1.5, 'F');
+                    doc.setFontSize(5.9); doc.setTextColor(255, 255, 255);
+                    doc.text(d.topItem ? (d.topItem.critico ? 'FALHA CRITICA' : 'OFENSOR #01') : 'CONFORME', c3x + 17, kpiY + 11.4, { align: 'center' });
+                    doc.setFontSize(7.6); doc.setTextColor(15, 23, 42);
+                    const topItemLines = doc.splitTextToSize(clean(d.topItem ? d.topItem.item : 'Sem falhas'), kpiW - 8).slice(0, 2);
+                    doc.text(topItemLines, c3x + 4, kpiY + 17.5);
+                    doc.setFontSize(11.5); doc.setTextColor(225, 29, 72);
+                    doc.text(d.topItem ? `${d.topItemPct}% Erro` : '0% Erro', c3x + 4, kpiY + 29.5);
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(100, 116, 139);
+                    doc.text(d.topItem ? `${d.topItem.count} ocorrencias no periodo` : 'Operacao em conformidade', c3x + 4, kpiY + 33.8);
+
+                    // Linha 2: Mid Cards redimensionados (2 colunas com mais respiro vertical)
+                    const midY = 72;
+                    const midH = 116;
+                    const midW = (cW - gap) / 2;
+
+                    // Mid Esquerda: Calibragem Supervisores x Monitores + Nota por Segmento
+                    drawCardBox(mX, midY, midW, midH);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.6); doc.setTextColor(15, 23, 42);
+                    doc.text('CALIBRAGEM: SUPERVISORES X MONITORES', mX + 4, midY + 6.5);
+                    const cStCol = d.calibDiag.statusKey === 'calibrado' ? [16, 185, 129] : (d.calibDiag.statusKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
+                    doc.setFillColor(...cStCol);
+                    doc.roundedRect(mX + midW - 25, midY + 2.8, 21, 4.8, 2, 2, 'F');
+                    doc.setFontSize(5.6); doc.setTextColor(255, 255, 255);
+                    doc.text(fit(d.calibDiag.statusLabel.toUpperCase(), 19), mX + midW - 14.5, midY + 6.1, { align: 'center' });
+
+                    const supSub = d.calibDiag.supGroupInfo ? `Sup:${fmtNum(d.calibDiag.supGroupInfo.media)} (${d.calibDiag.supGroupInfo.count})` : 'Sup:-';
+                    const monSub = d.calibDiag.monGroupInfo ? `Mon:${fmtNum(d.calibDiag.monGroupInfo.media)} (${d.calibDiag.monGroupInfo.count})` : 'Mon:-';
+                    const gapSub = d.calibDiag.gapSupMon !== null ? `Gap:${fmtDeltaPts(d.calibDiag.gapSupMon)}` : `Amp:${fmtNum(d.calibDiag.spread)}`;
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.1); doc.setTextColor(100, 116, 139);
+                    doc.text(fit(`Consenso:${fmtNum(d.calibDiag.refMedia)} | ${supSub} | ${monSub} | ${gapSub}`, midW - 8), mX + 4, midY + 11.2);
+
+                    const barAreaX = mX + 35;
+                    const barAreaW = 24;
+                    let sy = midY + 15.5;
+                    const supsPdf = d.supervisoresRank.slice(0, 14);
+                    const useCompact2Col = supsPdf.length > 6;
+                    let supEndY = sy + 8;
+
+                    if (supsPdf.length === 0) {
+                        doc.setFont('helvetica', 'italic'); doc.setFontSize(6.8); doc.setTextColor(148, 163, 184);
+                        doc.text('Sem avaliadores registrados neste recorte.', mX + 4, sy + 3);
+                    } else if (!useCompact2Col) {
+                        supEndY = sy + supsPdf.length * 8.4;
+                        const pdfBarX = mX + 34;
+                        const pdfBarW = midW - 50;
+                        const refLineX = pdfBarX + (pdfBarW * Math.min(100, Math.max(20, d.calibDiag.refMedia))) / 100;
+                        doc.setDrawColor(148, 163, 184); doc.setLineDashPattern([1.2, 1.2], 0);
+                        doc.line(refLineX, sy - 1.5, refLineX, supEndY - 1);
+                        doc.setLineDashPattern([], 0);
+                        supsPdf.forEach(s => {
+                            const col = s.calibKey === 'calibrado' ? [16, 185, 129] : (s.calibKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
+                            const roleAbrev = s.cargo === 'Supervisor' ? 'Sup.' : 'Mon.';
+                            doc.setFillColor(...col); doc.circle(mX + 5.2, sy + 2.5, 1, 'F');
+
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(51, 65, 85);
+                            doc.text(fit(shortName(s.nome), 24), mX + 8, sy + 2.8);
+                            doc.setFont('helvetica', 'normal'); doc.setFontSize(5.4); doc.setTextColor(148, 163, 184);
+                            doc.text(`${roleAbrev} | ${s.count} aval.`, mX + 8, sy + 5.7);
+
+                            doc.setFillColor(241, 245, 249); doc.roundedRect(pdfBarX, sy + 0.8, pdfBarW, 4.2, 1, 1, 'F');
+                            doc.setFillColor(...col); doc.roundedRect(pdfBarX, sy + 0.8, Math.max(2.5, (pdfBarW * Math.min(100, s.media)) / 100), 4.2, 1, 1, 'F');
+
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(...col);
+                            doc.text(fmtNum(s.media), mX + midW - 4, sy + 3.8, { align: 'right' });
+                            sy += 8.4;
+                        });
+                    } else {
+                        // Layout compacto 2 colunas da maior para a menor nota (sem poluição de tags)
+                        const colW = (midW - 10) / 2;
+                        const rowsC = Math.ceil(supsPdf.length / 2);
+                        supEndY = sy + rowsC * 7.0;
+                        supsPdf.forEach((s, idx) => {
+                            const cIdx = Math.floor(idx / rowsC);
+                            const rIdx = idx % rowsC;
+                            const cx = mX + 4 + cIdx * (colW + 2);
+                            const cy = sy + rIdx * 7.0;
+                            const col = s.calibKey === 'calibrado' ? [16, 185, 129] : (s.calibKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
+                            const roleAbrev = s.cargo === 'Supervisor' ? 'Sup.' : 'Mon.';
+
+                            doc.setFillColor(...col); doc.circle(cx + 1.2, cy + 2.1, 0.9, 'F');
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6); doc.setTextColor(51, 65, 85);
+                            doc.text(fit(shortName(s.nome), colW - 15), cx + 3.5, cy + 2.7);
+                            doc.setFont('helvetica', 'normal'); doc.setFontSize(5.1); doc.setTextColor(148, 163, 184);
+                            doc.text(`${roleAbrev} | ${s.count} aval.`, cx + 3.5, cy + 5.4);
+
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.4); doc.setTextColor(...col);
+                            doc.text(fmtNum(s.media), cx + colW - 1, cy + 2.8, { align: 'right' });
+                        });
+                    }
+
+                    let segY = Math.max(midY + 69, supEndY + 5);
+                    doc.setDrawColor(226, 232, 240); doc.line(mX + 4, segY - 3, mX + midW - 4, segY - 3);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(100, 116, 139);
+                    doc.text('NOTA POR SEGMENTO (FORMULARIOS / SETORES)', mX + 4, segY + 1);
+                    segY += 5.5;
+                    d.segmentosRank.slice(0, 4).forEach(seg => {
+                        const col = seg.media >= d.metaPct ? [16, 185, 129] : (seg.media >= d.metaPct - 8 ? [245, 158, 11] : [225, 29, 72]);
+                        doc.setFillColor(...col); doc.circle(mX + 5.2, segY + 2.3, 1, 'F');
+                        doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(51, 65, 85);
+                        doc.text(fit(seg.nome, 23), mX + 8, segY + 3.4);
+                        doc.setFillColor(241, 245, 249); doc.roundedRect(barAreaX, segY, barAreaW + 10, 4.4, 1.1, 1.1, 'F');
+                        doc.setFillColor(...col); doc.roundedRect(barAreaX, segY, Math.max(2.5, ((barAreaW + 10) * Math.min(100, seg.media)) / 100), 4.4, 1.1, 1.1, 'F');
+                        doc.setFontSize(6.8); doc.setTextColor(...col);
+                        doc.text(`${fmtNum(seg.media)} (${seg.count})`, mX + midW - 4, segY + 3.4, { align: 'right' });
+                        segY += 7.5;
+                    });
+
+                    // Mid Direita: Diagnóstico do Item Crítico + Nota x Tempo de Casa
+                    const m2X = mX + midW + gap;
+                    drawCardBox(m2X, midY, midW, midH);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.8); doc.setTextColor(15, 23, 42);
+                    doc.text(`DIAGNOSTICO DO OFENSOR ${d.topItem ? `(${d.topItemPct}% erro)` : ''}`, m2X + 4, midY + 6.5);
+                    doc.setFontSize(7); doc.setTextColor(71, 85, 105);
+                    doc.text(fit(d.topItem ? d.topItem.item : 'Sem falhas identificadas', midW - 8), m2X + 4, midY + 12);
+
+                    let dy = midY + 18;
+                    d.diagMotivos.slice(0, 3).forEach((m, idx) => {
+                        const col = idx === 0 ? [225, 29, 72] : (idx === 1 ? [245, 158, 11] : [148, 163, 184]);
+                        doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(51, 65, 85);
+                        doc.text(fit(m.label, midW - 24), m2X + 4, dy);
+                        doc.setTextColor(...col);
+                        doc.text(`${m.pct}% (${m.count}x)`, m2X + midW - 4, dy, { align: 'right' });
+                        doc.setFillColor(241, 245, 249); doc.roundedRect(m2X + 4, dy + 1.8, midW - 8, 2.6, 1, 1, 'F');
+                        doc.setFillColor(...col); doc.roundedRect(m2X + 4, dy + 1.8, Math.max(3, ((midW - 8) * m.pct) / 100), 2.6, 1, 1, 'F');
+                        dy += 12;
+                    });
+
+                    let matY = midY + 63;
+                    doc.setDrawColor(226, 232, 240); doc.line(m2X + 4, matY - 3, m2X + midW - 4, matY - 3);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(100, 116, 139);
+                    doc.text('NOTA X TEMPO DE CASA (CURVA DE APRENDIZADO)', m2X + 4, matY + 1);
+                    matY += 7;
+                    if (d.curvaMaturidade.length === 0) {
+                        doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8); doc.setTextColor(148, 163, 184);
+                        doc.text('Base de RH nao vinculada a este recorte.', m2X + 4, matY + 3);
+                    } else {
+                        d.curvaMaturidade.forEach(bk => {
+                            const col = bk.statusKey === 'meta' ? [16, 185, 129] : (bk.statusKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
+                            doc.setFillColor(...col); doc.circle(m2X + 5.2, matY + 2, 1, 'F');
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(51, 65, 85);
+                            doc.text(fit(`${bk.label} (${bk.opsCount} op.)`, 44), m2X + 8, matY + 3.1);
+                            doc.setFillColor(...col); doc.roundedRect(m2X + midW - 39, matY - 0.3, 35, 5.2, 2.4, 2.4, 'F');
+                            doc.setFontSize(6.3); doc.setTextColor(255, 255, 255);
+                            doc.text(`${fmtNum(bk.media)} (${bk.statusKey === 'meta' ? 'meta' : (bk.statusKey === 'atencao' ? 'atencao' : 'critico')})`, m2X + midW - 21.5, matY + 3.2, { align: 'center' });
+                            matY += 10.5;
+                        });
+                    }
+
+                    // Linha 3: Quadro Único em Largura Total — Acompanhamento de Operadores (sem cartão repetido ao lado)
+                    const botY = 192;
+                    const botH = 90;
+
+                    drawCardBox(mX, botY, cW, botH);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(15, 23, 42);
+                    doc.text('ACOMPANHAMENTO DE OPERADORES (DESTAQUES & ALERTAS)', mX + 4.5, botY + 6.8);
+
+                    const tx = mX + 4.5;
+                    const tw = cW - 9;
+                    const ty = botY + 11;
+                    doc.setFillColor(248, 250, 252);
+                    doc.rect(tx, ty, tw, 6, 'F');
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(6.2); doc.setTextColor(100, 116, 139);
+                    doc.text('OPERADOR', tx + 2, ty + 4.2);
+                    doc.text('TEMPO CASA', tx + 69, ty + 4.2, { align: 'center' });
+                    doc.text('MON.', tx + 87, ty + 4.2, { align: 'center' });
+                    doc.text('NOTA', tx + 102, ty + 4.2, { align: 'right' });
+                    doc.text('VAR.', tx + 118, ty + 4.2, { align: 'right' });
+                    doc.text('PRINCIPAL OFENSOR', tx + 125, ty + 4.2);
+                    doc.text('STATUS', tx + tw - 9.5, ty + 4.2, { align: 'center' });
+
+                    let rowY = ty + 11;
+                    if (d.opsAcompanhamento.length === 0) {
+                        doc.setFont('helvetica', 'italic'); doc.setFontSize(7.2); doc.setTextColor(148, 163, 184);
+                        doc.text('Nenhum operador avaliado neste recorte.', tx + 2, rowY + 3);
+                    } else {
+                        d.opsAcompanhamento.slice(0, 7).forEach((op, rIdx) => {
+                            if (rIdx > 0) {
+                                doc.setDrawColor(241, 245, 249);
+                                doc.setLineWidth(0.25);
+                                doc.line(tx, rowY - 4.3, tx + tw, rowY - 4.3);
+                            }
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(30, 41, 59);
+                            doc.text(fit(op.nome, 56), tx + 2, rowY);
+
+                            const tempoStr = (op.diasCasa !== null && op.diasCasa !== undefined) ? `${op.diasCasa}d` : '-';
+                            doc.setFont('helvetica', 'normal'); doc.setFontSize(6.6); doc.setTextColor(100, 116, 139);
+                            doc.text(tempoStr, tx + 69, rowY, { align: 'center' });
+
+                            doc.setTextColor(71, 85, 105);
+                            doc.text(String(op.monitorias), tx + 87, rowY, { align: 'center' });
+
+                            doc.setFont('helvetica', 'bold'); doc.setTextColor(15, 23, 42);
+                            doc.text(fmtNum(op.nota), tx + 102, rowY, { align: 'right' });
+
+                            const varStr = op.varSem !== null ? fmtDeltaPts(op.varSem) : '--';
+                            if (op.varSem === null) doc.setTextColor(148, 163, 184);
+                            else doc.setTextColor(op.varSem >= 0 ? 5 : 225, op.varSem >= 0 ? 150 : 29, op.varSem >= 0 ? 105 : 72);
+                            doc.text(varStr, tx + 118, rowY, { align: 'right' });
+
+                            doc.setFont('helvetica', 'normal'); doc.setFontSize(6.4); doc.setTextColor(100, 116, 139);
+                            doc.text(fit(op.principalOfensor || '-', 36), tx + 125, rowY);
+
+                            const isDest = op.statusKind === 'destaque';
+                            doc.setFillColor(isDest ? 16 : 225, isDest ? 185 : 29, isDest ? 129 : 72);
+                            doc.roundedRect(tx + tw - 18, rowY - 3.3, 17, 4.5, 2, 2, 'F');
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(5.8); doc.setTextColor(255, 255, 255);
+                            doc.text(isDest ? 'Destaque' : 'Alerta', tx + tw - 9.5, rowY - 0.3, { align: 'center' });
+
+                            rowY += 9.5;
+                        });
+                    }
+
+                    // Rodapé escuro fino
+                    doc.setFillColor(15, 23, 42);
+                    doc.rect(0, pageH - 11, pageW, 11, 'F');
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.2); doc.setTextColor(148, 163, 184);
+                    doc.text('Qualidade & Treinamento | Visao Executiva de Coordenadores', mX, pageH - 4.5);
+                    doc.text('Pagina 1 de 1', pageW - mX, pageH - 4.5, { align: 'right' });
+
+                    const slug = clean(d.operacaoLabel).replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 28) || 'Consolidado';
+                    doc.save(`Relatorio_Coordenadores_${slug}.pdf`);
+
+                    const excelOk = this.exportarExcelVisaoCoordenadores(d, slug);
+                    if (excelOk) {
+                        this.showNotification('PDF Executivo e Excel Analítico gerados com sucesso!', 'success', 3000);
+                    } else {
+                        this.showNotification('PDF Executivo de Coordenadores gerado!', 'success', 2600);
+                    }
+                },
+
+                exportarExcelVisaoCoordenadores(dParam = null, slugParam = '') {
+                    if (typeof window.XLSX === 'undefined' || !window.XLSX.utils) return false;
+                    const d = dParam || this._computeVisaoCoordenadoresData();
+                    const round1 = (v) => Math.round(Number(v || 0) * 10) / 10;
+                    const faixaDias = (dias) => {
+                        if (dias === null || dias === undefined || isNaN(Number(dias))) return 'Não Mapeado';
+                        if (dias <= 30) return '0 a 30 dias';
+                        if (dias <= 90) return '31 a 90 dias';
+                        return '+90 dias';
+                    };
+
+                    const wb = XLSX.utils.book_new();
+
+                    // Aba 1: Resumo Executivo
+                    const resumoRows = [
+                        { Indicador: 'Operação / Base', Valor: d.operacaoLabel, Detalhe: 'Recorte ativo na Visão Coordenadores' },
+                        { Indicador: 'Período Analisado', Valor: d.periodoLabel, Detalhe: `Comparativo vs: ${d.prevPeriodoLabel}` },
+                        { Indicador: 'Meta Operacional', Valor: round1(d.metaPct), Detalhe: 'Pontuação alvo da operação' },
+                        { Indicador: 'Nota Operação', Valor: round1(d.mediaAtual), Detalhe: d.mediaAtual >= d.metaPct ? 'Dentro da Meta' : (d.mediaAtual >= d.metaPct - 8 ? 'Atenção' : 'Crítico') },
+                        { Indicador: 'Diferença para Meta (pts)', Valor: round1(d.deltaMetaPp), Detalhe: d.deltaMetaPp >= 0 ? 'Acima da meta' : 'Abaixo da meta' },
+                        { Indicador: 'Variação vs Período Anterior (pts)', Valor: d.deltaPeriodoPp !== null ? round1(d.deltaPeriodoPp) : '-', Detalhe: d.deltaPeriodoPp !== null ? `Referência: ${d.prevPeriodoLabel}` : 'Sem período anterior' },
+                        { Indicador: 'Total de Monitorias Avaliadas', Valor: d.totalMonitorias, Detalhe: `Média de ${round1(d.mediaMonPorOp)} monitorias por operador` },
+                        { Indicador: 'Operadores Avaliados no Período', Valor: d.totalOpsAvaliados, Detalhe: `Base ativa no recorte: ${d.totalOpsBase} operadores` },
+                        { Indicador: 'Cobertura da Base (%)', Valor: d.coberturaPct, Detalhe: `${d.totalOpsAvaliados} de ${d.totalOpsBase} operadores avaliados` },
+                        { Indicador: 'Formulários Neutros', Valor: d.neutrosCount, Detalhe: `${round1(d.neutrosPct)}% do total do recorte` },
+                        { Indicador: 'Avaliações de Supervisão (Calibragem)', Valor: d.supCalibCount, Detalhe: `Diagnóstico: ${d.calibDiag.statusLabel} — ${d.calibDiag.detail}` },
+                        { Indicador: 'Feedbacks Aplicados', Valor: d.fbAplicados, Detalhe: `${round1(d.fbAplicadosPct)}% das avaliações com retorno aplicado` },
+                        { Indicador: 'Item Crítico / Ofensor Principal', Valor: d.topItem ? d.topItem.item : 'Sem falhas', Detalhe: d.topItem ? `${d.topItem.count} ocorrências (${d.topItemPct}% das monitorias)` : 'Operação em conformidade' }
+                    ];
+                    const wsResumo = XLSX.utils.json_to_sheet(resumoRows);
+                    wsResumo['!cols'] = [{ wch: 36 }, { wch: 34 }, { wch: 64 }];
+                    XLSX.utils.book_append_sheet(wb, wsResumo, '1_Resumo_Executivo');
+
+                    // Aba 2: Calibragem Supervisores x Monitores
+                    const supRows = (d.supAllRanked || []).map(s => ({
+                        Avaliador: s.nome,
+                        Cargo: s.cargo,
+                        Qtd_Avaliacoes: s.count,
+                        Operadores_Distintos: s.opsCount,
+                        Media: round1(s.media),
+                        Consenso_Geral: round1(d.calibDiag.refMedia),
+                        Desvio_vs_Consenso_Pts: round1(s.deltaRef),
+                        Diagnostico_Calibragem: s.calibLabel,
+                        Media_Periodo_Anterior: s.prevMedia !== null ? round1(s.prevMedia) : '-',
+                        Variacao_Periodo_Pts: s.deltaPrev !== null ? round1(s.deltaPrev) : '-'
+                    }));
+                    const wsSup = XLSX.utils.json_to_sheet(supRows.length > 0 ? supRows : [{ Aviso: 'Nenhum avaliador neste recorte.' }]);
+                    wsSup['!cols'] = [{ wch: 30 }, { wch: 14 }, { wch: 15 }, { wch: 20 }, { wch: 13 }, { wch: 16 }, { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 20 }];
+                    if (supRows.length > 0) wsSup['!autofilter'] = { ref: `A1:J${supRows.length + 1}` };
+                    XLSX.utils.book_append_sheet(wb, wsSup, '2_Calibragem_Sup_x_Mon');
+
+                    // Aba 3: Operadores Completo (do pior ao melhor para plano de ação)
+                    const opRows = (d.allOpsFull || []).map(op => ({
+                        Operador: op.nome,
+                        Supervisor: op.supervisor || '-',
+                        Tempo_Casa_Dias: op.diasCasa !== null && op.diasCasa !== undefined ? op.diasCasa : '-',
+                        Faixa_Maturidade: faixaDias(op.diasCasa),
+                        Qtd_Monitorias: op.monitorias,
+                        Nota_Media: round1(op.nota),
+                        Meta: round1(d.metaPct),
+                        Diferenca_Meta_Pts: round1(op.nota - d.metaPct),
+                        Nota_Anterior: op.prevNota !== null ? round1(op.prevNota) : '-',
+                        Variacao_Pts: op.varSem !== null ? round1(op.varSem) : '-',
+                        Status: op.statusKind === 'destaque' ? 'Destaque (Na Meta)' : (op.statusKind === 'atencao' ? 'Atenção' : 'Crítico'),
+                        Feedbacks_Aplicados: op.fbAplicados,
+                        Total_Falhas: op.falhasTotal,
+                        Principal_Ofensor: op.principalOfensor
+                    }));
+                    const wsOps = XLSX.utils.json_to_sheet(opRows.length > 0 ? opRows : [{ Aviso: 'Nenhum operador avaliado neste recorte.' }]);
+                    wsOps['!cols'] = [
+                        { wch: 32 }, { wch: 26 }, { wch: 16 }, { wch: 16 }, { wch: 15 },
+                        { wch: 13 }, { wch: 10 }, { wch: 19 }, { wch: 14 }, { wch: 14 },
+                        { wch: 20 }, { wch: 19 }, { wch: 14 }, { wch: 38 }
+                    ];
+                    if (opRows.length > 0) wsOps['!autofilter'] = { ref: `A1:N${opRows.length + 1}` };
+                    XLSX.utils.book_append_sheet(wb, wsOps, '3_Operadores_Completo');
+
+                    // Aba 4: Ofensores, Assuntos, Segmentos & Curva de Aprendizado
+                    const diagRows = [];
+                    (d.itensRankedFull || []).forEach((it, idx) => {
+                        const motivosTop = it.motifs && it.motifs.size > 0
+                            ? Array.from(it.motifs.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([m, c]) => `${m} (${c}x)`).join(' | ')
+                            : '-';
+                        diagRows.push({
+                            Categoria: 'Item do Formulário',
+                            Ordem: idx + 1,
+                            Descricao: it.item,
+                            Criticidade_ou_Tipo: it.critico ? 'Crítica (NCG)' : 'Comum / Processual',
+                            Quantidade: it.count,
+                            Taxa_ou_Media: d.totalMonitorias > 0 ? `${round1((it.count / d.totalMonitorias) * 100)}% erro` : '0%',
+                            Detalhamento: motivosTop
+                        });
+                    });
+                    (d.assEntriesFull || []).forEach((as, idx) => {
+                        diagRows.push({
+                            Categoria: 'Assunto Crítico da Operação',
+                            Ordem: idx + 1,
+                            Descricao: as.label,
+                            Criticidade_ou_Tipo: as.critCasos > 0 ? `${as.critCasos} falha(s) crítica(s)` : (as.media < d.metaPct ? 'Abaixo da Meta' : 'Atenção'),
+                            Quantidade: as.casosCriticos,
+                            Taxa_ou_Media: `Média ${round1(as.media)} (${as.pctCritico}% críticos)`,
+                            Detalhamento: as.principalDesvio || `${as.total} monitorias no assunto`
+                        });
+                    });
+                    (d.segmentosFull || []).forEach((sg, idx) => {
+                        diagRows.push({
+                            Categoria: 'Segmento / Operação',
+                            Ordem: idx + 1,
+                            Descricao: sg.nome,
+                            Criticidade_ou_Tipo: sg.media >= d.metaPct ? 'Na Meta' : 'Abaixo da Meta',
+                            Quantidade: sg.count,
+                            Taxa_ou_Media: round1(sg.media),
+                            Detalhamento: `Meta: ${round1(d.metaPct)}`
+                        });
+                    });
+                    (d.curvaMaturidade || []).forEach((bk, idx) => {
+                        diagRows.push({
+                            Categoria: 'Curva de Aprendizado',
+                            Ordem: idx + 1,
+                            Descricao: bk.label,
+                            Criticidade_ou_Tipo: bk.statusKey === 'meta' ? 'Dentro da Meta' : (bk.statusKey === 'atencao' ? 'Atenção' : 'Crítico'),
+                            Quantidade: bk.count,
+                            Taxa_ou_Media: round1(bk.media),
+                            Detalhamento: `${bk.opsCount} operadores distintos`
+                        });
+                    });
+                    const wsDiag = XLSX.utils.json_to_sheet(diagRows.length > 0 ? diagRows : [{ Aviso: 'Sem desvios registrados neste recorte.' }]);
+                    wsDiag['!cols'] = [{ wch: 22 }, { wch: 8 }, { wch: 44 }, { wch: 22 }, { wch: 13 }, { wch: 24 }, { wch: 52 }];
+                    if (diagRows.length > 0) wsDiag['!autofilter'] = { ref: `A1:G${diagRows.length + 1}` };
+                    XLSX.utils.book_append_sheet(wb, wsDiag, '4_Ofensores_e_Segmentos');
+
+                    // Aba 5: Base Analítica Detalhada (Monitoria a Monitoria para Tabela Dinâmica)
+                    const baseRows = (d.eventsFull || []).map(ev => ({
+                        Data: ev.dtTs ? new Date(ev.dtTs).toLocaleDateString('pt-BR') : '-',
+                        Semana: ev.weekKey || '-',
+                        Mes: ev.mesRef || '-',
+                        Operador: ev.opNome,
+                        Tempo_Casa_Dias: ev.diasCasa !== null && ev.diasCasa !== undefined ? ev.diasCasa : '-',
+                        Supervisor: ev.supEquipe || ev.supAvaliador || '-',
+                        Avaliador: ev.monitor || '-',
+                        Cargo_Avaliador: ev.cargoAval || '-',
+                        Segmento: ev.segmento || '-',
+                        Formulario: ev.formStr || '-',
+                        Neutro: ev.isNeutro ? 'Sim' : 'Não',
+                        Nota: ev.nota !== null ? round1(ev.nota) : '-',
+                        Status_Feedback: ev.fbKind === 'aplicado' ? 'Aplicado' : (ev.fbKind === 'nao_aplicado' ? 'Não Aplicado' : 'Monitorado'),
+                        Assunto: ev.assunto || '-',
+                        Qtd_Falhas: ev.falhas.length,
+                        Itens_Ofensores: ev.falhas.length > 0 ? ev.falhas.map(f => (f.critico ? `[CRÍTICO] ${f.item}` : f.item)).join(' | ') : 'Sem falhas',
+                        Detalhes_Nivel_3: ev.detalheTxt ? String(ev.detalheTxt).replace(/\r?\n/g, ' | ') : '-'
+                    }));
+                    const wsBase = XLSX.utils.json_to_sheet(baseRows.length > 0 ? baseRows : [{ Aviso: 'Sem monitorias no recorte ativo.' }]);
+                    wsBase['!cols'] = [
+                        { wch: 12 }, { wch: 11 }, { wch: 10 }, { wch: 30 }, { wch: 15 },
+                        { wch: 24 }, { wch: 24 }, { wch: 15 }, { wch: 22 }, { wch: 26 },
+                        { wch: 9 }, { wch: 10 }, { wch: 16 }, { wch: 24 }, { wch: 11 },
+                        { wch: 46 }, { wch: 52 }
+                    ];
+                    if (baseRows.length > 0) wsBase['!autofilter'] = { ref: `A1:Q${baseRows.length + 1}` };
+                    XLSX.utils.book_append_sheet(wb, wsBase, '5_Base_Monitorias');
+
+                    const safeSlug = slugParam || String(d.operacaoLabel || 'Consolidado').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 28) || 'Consolidado';
+                    XLSX.writeFile(wb, `Relatorio_Coordenadores_${safeSlug}.xlsx`);
+                    return true;
+                },
+
                 openGerenciarCapitulosModal() {
                     if (!app.analiseCSVDinamicoData || !app.analiseCSVDinamicoData.consolidado) {
                         return app.ui.showAlert("Aviso", "Nenhum relatório consolidado disponível no momento.", "warning");
@@ -50166,6 +52124,9 @@ storage: {
                                     ${!app.isGuest && mainData && mainData.relatorios && mainData.relatorios.length > 0 ? `
                                     <button onclick="app.ui.toggleEditModeAnalise()" class="bg-white text-slate-900 hover:bg-slate-100 font-black py-2 px-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5 inline-flex items-center gap-2 text-xs whitespace-nowrap cursor-pointer">
                                         <i class="fa-solid fa-play"></i> Apresentar
+                                    </button>
+                                    <button type="button" id="btn-visao-coordenadores" onclick="app.ui.toggleVisaoCoordenadores(true)" class="bg-amber-400 hover:bg-amber-300 text-slate-950 font-black py-2 px-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5 inline-flex items-center gap-2 text-xs whitespace-nowrap cursor-pointer" title="Abrir Visão Executiva especial para Coordenadores (com exportação em PDF)">
+                                        <i class="fa-solid fa-chart-line"></i> Visão Coordenadores
                                     </button>` : ''}
                                 </div>
                             </div>
@@ -50278,6 +52239,11 @@ storage: {
                         ${app.admin.renderApresentacoesNuvemSectionHtml()}
                         `;
                         container.innerHTML = html;
+                        return;
+                    }
+
+                    if (this._analiseCoordMode && mainData && mainData.relatorios && mainData.relatorios.length > 0 && !this.analiseEditMode) {
+                        this._renderVisaoCoordenadoresView(container);
                         return;
                     }
 
@@ -57979,7 +59945,7 @@ storage: {
                             Object.keys(agrupamentoPorIlha).forEach(ilhaName => {
                                 app.analiseCSVDinamicoData.relatorios.push({
                                     id: Date.now() + Math.random(),
-                                    nome: ilhaName,
+                                    nome: String(ilhaName || '').trim().toUpperCase(),
                                     rows: agrupamentoPorIlha[ilhaName]
                                 });
                             });
@@ -58221,7 +60187,7 @@ storage: {
                             Object.keys(agrupamentoPorIlha).forEach(ilhaName => {
                                 app.analiseCSVDinamicoData.relatorios.push({
                                     id: Date.now() + Math.random(),
-                                    nome: ilhaName,
+                                    nome: String(ilhaName || '').trim().toUpperCase(),
                                     rows: agrupamentoPorIlha[ilhaName]
                                 });
                             });
@@ -59290,7 +61256,7 @@ storage: {
                 },
 
                 renomearBaseRelatorio(relId, novoNomeRaw) {
-                    const novoNome = String(novoNomeRaw || '').trim();
+                    const novoNome = String(novoNomeRaw || '').trim().toUpperCase();
                     if (!novoNome || !app.analiseCSVDinamicoData || !Array.isArray(app.analiseCSVDinamicoData.relatorios)) {
                         return app.ui?.showToast?.("Informe um nome válido.", "warning");
                     }
@@ -59341,7 +61307,7 @@ storage: {
                             }
                             document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-tag text-blue-500 text-sm"></i> <span class="text-base">Nomear CSV</span>`;
                             document.getElementById('modal-content').innerHTML = `
-                                <input type="text" id="csv-form-name" onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.admin.confirmarNomeCSV(); }" class="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 dark:text-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500" placeholder="Nome do formulário (Ex: Qualidade SAC)">
+                                <input type="text" id="csv-form-name" oninput="this.value = this.value.toUpperCase()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.admin.confirmarNomeCSV(); }" class="w-full px-3 py-2.5 text-sm font-bold uppercase rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 dark:text-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500" placeholder="NOME DO FORMULÁRIO (EX: QUALIDADE SAC)">
                             `;
                             document.getElementById('modal-actions').innerHTML = `
                                 <button onclick="app.admin._restoreGlobalModalSize(); document.getElementById('global-modal').classList.add('hidden')" class="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg font-bold text-xs transition-colors">Cancelar</button>
@@ -60285,6 +62251,52 @@ storage: {
                     return Array.from(mapNorm.values()).sort((a, b) => a.localeCompare(b, 'pt-BR'));
                 },
 
+                _normOpApresentacao(v) {
+                    return String(v || '')
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '')
+                        .replace(/\s+/g, ' ')
+                        .trim()
+                        .toUpperCase();
+                },
+
+                getApresentacoesDaOperacao(operacaoStr, excludeId = null) {
+                    const targetNorm = this._normOpApresentacao(operacaoStr);
+                    if (!targetNorm || !app.apresentacoesList) return [];
+                    return Object.entries(app.apresentacoesList)
+                        .filter(([aid, apr]) => {
+                            if (!apr || (excludeId && aid === excludeId)) return false;
+                            const opApr = this._normOpApresentacao(apr.operacao || apr.setor || apr.pasta || '');
+                            return opApr && opApr === targetNorm;
+                        })
+                        .map(([aid, apr]) => ({ id: aid, apr }))
+                        .sort((a, b) => Number(b.apr?.timestamp || 0) - Number(a.apr?.timestamp || 0));
+                },
+
+                _substituirApresentacoesAnterioresDaOperacao(operacaoStr, keepId, keepPayload) {
+                    const anteriores = this.getApresentacoesDaOperacao(operacaoStr, keepId);
+                    const oldIds = anteriores.map(x => x.id);
+                    const oldNames = anteriores.map(x => x.apr?.nome || x.id);
+                    if (oldIds.length === 0) return { replacedIds: [], replacedNames: [] };
+
+                    const oldIdSet = new Set(oldIds);
+                    if (app.ui) {
+                        if (oldIdSet.has(app.ui.qtFonteAtivaId)) app.ui.qtFonteAtivaId = keepId;
+                        if (oldIdSet.has(app.ui._cachedQTFonteId)) app.ui._cachedQTFonteId = keepId;
+                    }
+                    if (app.pdcaTeste && oldIdSet.has(app.pdcaTeste.selectedAprId)) {
+                        app.pdcaTeste.selectedAprId = keepId;
+                    }
+
+                    oldIds.forEach(oldId => {
+                        if (app.apresentacoesList) delete app.apresentacoesList[oldId];
+                        if (app.storage && typeof app.storage.saveApresentacoes === 'function') {
+                            app.storage.saveApresentacoes(oldId).catch(e => console.warn('Aviso ao excluir apresentação anterior:', oldId, e));
+                        }
+                    });
+                    return { replacedIds: oldIds, replacedNames: oldNames };
+                },
+
                 _updateSaveAprPreview() {
                     const sel = document.getElementById('save-apres-operacao')?.value || '';
                     const novaWrap = document.getElementById('save-apres-nova-op-wrap');
@@ -60302,7 +62314,26 @@ storage: {
                     const prevEl = document.getElementById('save-apres-preview');
                     if (prevEl) {
                         const esc = app.utils.escapeHtml;
-                        prevEl.innerHTML = `<span>Pasta: <strong>${esc(opFinal || 'Selecione uma operação')}</strong></span><span class="opacity-40">•</span><span>Título: <strong>${esc(nomePrev)}</strong></span>`;
+                        let html = `<span>Pasta: <strong>${esc(opFinal || 'Selecione uma operação')}</strong></span><span class="opacity-40">•</span><span>Título: <strong>${esc(nomePrev)}</strong></span>`;
+                        if (opFinal) {
+                            const existentes = this.getApresentacoesDaOperacao(opFinal);
+                            if (existentes.length > 0) {
+                                const prevNome = existentes[0].apr?.nome || existentes[0].id;
+                                const opNorm = this._normOpApresentacao(opFinal);
+                                const oldIdsSet = new Set(existentes.map(x => x.id));
+                                const pdcasEmAndamento = Object.values(app.pdcaTeste?.ciclos || {}).filter(c => {
+                                    if (!c) return false;
+                                    const sameOp = oldIdsSet.has(c.aprId) || (app.pdcaTeste && app.pdcaTeste._normTxt(app.pdcaTeste._resolveOperacaoCiclo(c)) === opNorm);
+                                    if (!sameOp) return false;
+                                    return (c.etapa && c.etapa !== 'P') || Boolean(String(c.responsavel || '').trim()) || !String(c.id || '').startsWith('pdca_auto_');
+                                }).length;
+                                html += `<div class="w-full mt-1.5 pt-1.5 border-t border-amber-200/80 dark:border-amber-800/50 text-[10px] font-bold text-amber-700 dark:text-amber-300 flex flex-col gap-0.5">
+                                    <span><i class="fa-solid fa-rotate mr-1"></i> Regra 1 por operação: já existe "<strong>${esc(prevNome)}</strong>" — ao salvar, a anterior será substituída automaticamente.</span>
+                                    ${pdcasEmAndamento > 0 ? `<span class="text-indigo-700 dark:text-indigo-300"><i class="fa-solid fa-shield-halved mr-1"></i> ${pdcasEmAndamento} PDCA(s) em andamento desta operação serão preservados e vinculados à nova apresentação.</span>` : ''}
+                                </div>`;
+                            }
+                        }
+                        prevEl.innerHTML = html;
                     }
                 },
 
@@ -60476,6 +62507,7 @@ storage: {
                         <button onclick="app.admin.executeSaveApresentacao(event, true)" class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-black text-sm shadow-md transition-all flex items-center justify-center"><i class="fa-solid fa-compass-drafting mr-1.5"></i> Salvar e Abrir Backoffice Q&T</button>
                     `;
                     document.getElementById('global-modal').classList.remove('hidden');
+                    this._updateSaveAprPreview();
 
                     if (sugestaoNome) {
                         setTimeout(() => app.admin.autoMarkEquipePorSetor(sugestaoNome), 50);
@@ -60626,8 +62658,9 @@ storage: {
                             app.apresentacoesList[id] = payload;
 
                             app.storage.saveApresentacoes(id).then(() => {
+                                const subInfo = this._substituirApresentacoesAnterioresDaOperacao(operacaoFinal, id, payload);
                                 if (app.pdcaTeste && typeof app.pdcaTeste.syncFromApresentacao === 'function') {
-                                    app.pdcaTeste.syncFromApresentacao(id, payload).catch(() => {});
+                                    app.pdcaTeste.syncFromApresentacao(id, payload, { replacedAprIds: subInfo.replacedIds }).catch(() => {});
                                 }
                                 if (typeof localforage !== 'undefined' && app.analiseCSVDinamicoData) {
                                     localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
@@ -60644,6 +62677,10 @@ storage: {
                                     app.notifications.notifyApresentacaoPronta(payload, payload.allowedUsers);
                                 }
 
+                                const msgSubExtra = subInfo.replacedIds.length > 0
+                                    ? `<br><span class="text-xs text-slate-600 dark:text-slate-300">Apresentação anterior (<b>${app.utils.escapeHtml(subInfo.replacedNames.join(', '))}</b>) substituída automaticamente mantendo os PDCAs em andamento vinculados.</span>`
+                                    : '';
+
                                 const pendingSwitch = app.ui._afterSaveTrocarApresentacao;
                                 app.ui._afterSaveTrocarApresentacao = null;
                                 if (pendingSwitch) {
@@ -60653,20 +62690,21 @@ storage: {
                                         app.admin.loadApresentacaoFromDB(pendingSwitch, true);
                                     }
                                     if (typeof app.ui.showNotification === 'function') {
-                                        app.ui.showNotification(`Apresentação "${pasta} (${nome})" salva na nuvem!`, 'success');
+                                        app.ui.showNotification(`Apresentação "${pasta} (${nome})" salva na nuvem!${subInfo.replacedIds.length > 0 ? ' Anterior substituída.' : ''}`, 'success');
                                     }
                                     return;
                                 }
 
                                 if (abrirQTAposSalvar) {
                                     app.ui.renderTab('qualidade_treinamento', true);
-                                    app.ui.showAlert("Salvo & Retroalimentado!", `Apresentação do setor <b>${pasta}</b> salva e carregada diretamente no Backoffice de <b>Qualidade & Treinamento</b>!`, "success");
+                                    app.ui.showAlert("Salvo & Retroalimentado!", `Apresentação do setor <b>${pasta}</b> salva e carregada diretamente no Backoffice de <b>Qualidade & Treinamento</b>!${msgSubExtra}`, "success");
                                 } else {
                                     app.ui.renderTab('analise_csv_dinamico', true); 
-                                    app.ui.showAlert("Apresentação Salva & Retroalimentada!", `O fechamento do setor <b>${pasta}</b> (${nome}) foi salvo e já retroalimenta a aba <b>Qualidade & Treinamento</b> para a equipe responsável.`, "success");
+                                    app.ui.showAlert("Apresentação Salva & Retroalimentada!", `O fechamento do setor <b>${pasta}</b> (${nome}) foi salvo e já retroalimenta a aba <b>Qualidade & Treinamento</b> para a equipe responsável.${msgSubExtra}`, "success");
                                 }
                             }).catch(err => {
                                 console.error(err);
+                                if (app.apresentacoesList && app.apresentacoesList[id]) delete app.apresentacoesList[id];
                                 restoreUnsavedState();
                                 if(btnSave) { btnSave.disabled = false; btnSave.innerHTML = '<i class="fa-solid fa-cloud-arrow-up mr-1"></i> Salvar Projeto'; btnSave.classList.remove('opacity-70', 'cursor-not-allowed'); }
                                 app.ui.showAlert("Erro de Conexão", "Sua internet pode ter oscilado ou o Firebase bloqueou a transação. Tente novamente.", "error");
@@ -61182,6 +63220,10 @@ storage: {
                             : app.storage.saveApresentacoes(id);
 
                         saveReq.then(() => {
+                            const subShare = this._substituirApresentacoesAnterioresDaOperacao(apr.operacao || apr.setor || apr.pasta, id, apr);
+                            if (subShare.replacedIds.length > 0 && app.pdcaTeste && typeof app.pdcaTeste.syncFromApresentacao === 'function') {
+                                app.pdcaTeste.syncFromApresentacao(id, apr, { replacedAprIds: subShare.replacedIds }).catch(() => {});
+                            }
                             const newlyAddedMats = Array.from(allowedSet).filter(m => m && !prevAllowedSet.has(String(m).trim().toUpperCase()));
                             if (newlyAddedMats.length > 0 && app.notifications && typeof app.notifications.notifyApresentacaoPronta === 'function') {
                                 app.notifications.notifyApresentacaoPronta(apr, newlyAddedMats);
@@ -61685,7 +63727,7 @@ storage: {
 
                 confirmarNomeCSV() {
                     const inputEl = document.getElementById('csv-form-name');
-                    const nomeForm = (inputEl?.value || '').trim();
+                    const nomeForm = (inputEl?.value || '').trim().toUpperCase();
                     if(!nomeForm) {
                         if (inputEl) {
                             inputEl.classList.add('border-red-500', 'ring-2', 'ring-red-500/30');
@@ -70701,6 +72743,7 @@ Object.assign(app.ui, {
                                 quickContext: '',
                                 quickTwoMin: false,
                                 changingFocusTarget: false,
+                                matheusFilterStatus: 'abertas',
                                 calMonth: (app.gtd && typeof app.gtd.getTodayIso === 'function') ? app.gtd.getTodayIso().slice(0, 7) : new Date().toISOString().slice(0, 7),
                                 calSelectedDate: (app.gtd && typeof app.gtd.getTodayIso === 'function') ? app.gtd.getTodayIso() : new Date().toISOString().slice(0, 10)
                             };
@@ -70711,6 +72754,10 @@ Object.assign(app.ui, {
                     renderView_ProdutividadeGTD(container) {
                         this._ensureGtdAutoCollapseListener();
                         const st = this._initGtdUiState();
+                        const isGerenteViewer = !!(app.gtd && typeof app.gtd.isGerenteViewer === 'function' && app.gtd.isGerenteViewer());
+                        if (!isGerenteViewer && st.viewTab === 'matheus_prioridade') {
+                            st.viewTab = 'gtd';
+                        }
                         const canDemandasLideranca = !!(app.demandasGestao && app.demandasGestao.canAccess());
                         if (!canDemandasLideranca && st.viewTab === 'lideranca') {
                             st.viewTab = 'gtd';
@@ -70722,7 +72769,21 @@ Object.assign(app.ui, {
                                 app.demandasGestao.fetchFromCloud(false);
                             }
                         }
+                        if (isGerenteViewer && app.gtd && !app.gtd._gerenteTargetCache?.loadedAt && !app.gtd._gerenteTargetCache?.loading) {
+                            app.gtd.fetchMatheusBundleForGerente(false);
+                        }
+                        if (app.gtd && !app.isGuest && (app.currentUser || app.isAdmin)) {
+                            const curMat = app.gtd.getUserMat();
+                            const curMeta = app.gtd._readLocalMeta(curMat);
+                            if (!this._gtdAutoPullAt) this._gtdAutoPullAt = {};
+                            const lastPull = Number(this._gtdAutoPullAt[curMat] || 0);
+                            if (!curMeta.dirty && (Date.now() - lastPull > 15000)) {
+                                this._gtdAutoPullAt[curMat] = Date.now();
+                                app.gtd._fetchCloudGtd(curMat, { forceRefreshView: true });
+                            }
+                        }
                         try { localStorage.removeItem('draft_ux_gtd-capture-input'); } catch (e) {}
+                        const isMatheusReadOnlyView = Boolean(isGerenteViewer && st.viewTab === 'matheus_prioridade');
                         const focus = this.getGtdFocusState();
                         const notes = app.gtd.loadNotes();
                         const metrics = app.gtd.computeMetrics(notes);
@@ -70777,6 +72838,12 @@ Object.assign(app.ui, {
                                     <!-- Ações Agrupadas + Timer Limpo -->
                                     <div class="flex flex-wrap items-center gap-2 shrink-0">
                                         <div class="flex flex-wrap items-center gap-1 bg-slate-100/90 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200/70 dark:border-slate-700/70">
+                                            ${isGerenteViewer ? `
+                                                <button id="gtd-btn-demandas-matheus" type="button" onclick="app.ui.gtdSetViewTab('matheus_prioridade')" class="h-8 px-3 rounded-lg text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${isMatheusReadOnlyView ? 'bg-indigo-600 text-white shadow-sm' : 'bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white border border-indigo-200 dark:border-indigo-800'}" title="Ver e numerar prioridade das demandas do Matheus">
+                                                    <i class="fa-solid fa-list-ol text-[11px]"></i>
+                                                    <span>Demandas Matheus</span>
+                                                </button>
+                                            ` : ''}
                                             <button type="button" onclick="app.ui.openGtdTutorialModal(0, false)" class="h-8 px-2.5 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer" title="Abrir apresentação completa passo a passo sobre GTD, Tríade e esta aba">
                                                 <i class="fa-solid fa-graduation-cap text-[11px] text-slate-400"></i>
                                                 <span>Tutorial</span>
@@ -70829,7 +72896,7 @@ Object.assign(app.ui, {
                                 </div>
 
                                 <!-- Barra Enxuta de Foco (1 linha limpa, sem paredão de texto) -->
-                                ${focus.phase === 'pausa' ? `
+                                ${!isMatheusReadOnlyView ? (focus.phase === 'pausa' ? `
                                     <div class="p-3.5 rounded-2xl bg-emerald-600 text-white shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
                                         <div class="flex items-center gap-3">
                                             <div class="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
@@ -70901,9 +72968,9 @@ Object.assign(app.ui, {
                                             </div>
                                         `}
                                     </div>
-                                `}
+                                `) : ''}
 
-                                ${st.showHelp ? `
+                                ${!isMatheusReadOnlyView && st.showHelp ? `
                                     <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 animate-fade-in">
                                         <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
                                             <h3 class="text-xs font-black text-slate-800 dark:text-white flex items-center gap-2 mb-2.5 uppercase tracking-wider">
@@ -70940,6 +73007,7 @@ Object.assign(app.ui, {
                                 ` : ''}
 
                                 <!-- Painel Limpo & Neutro: Termômetro + Caixa de Entrada + Radar -->
+                                ${!isMatheusReadOnlyView ? `
                                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
                                     <div class="lg:col-span-6 p-4 rounded-2xl bg-white/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between">
                                         <div>
@@ -71016,9 +73084,11 @@ Object.assign(app.ui, {
                                 </div>
 
                                 ${st.wizardOpen ? this._buildGtdWizardHtml(notes) : ''}
+                                ` : ''}
 
                                 <!-- Barra de Captura Instantânea + Alternador de Visões + Filtros -->
                                 <div class="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+                                    ${!isMatheusReadOnlyView ? `
                                     <div class="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center">
                                         <div class="flex-1 flex items-center gap-2">
                                             <input id="gtd-capture-input" type="text" autocomplete="off" data-no-draft="1" placeholder="Despejo mental GTD: anote uma tarefa, cobrança ou ideia e pressione Enter..."
@@ -71048,9 +73118,10 @@ Object.assign(app.ui, {
                                             </button>
                                         </div>
                                     </div>
+                                    ` : ''}
 
                                     <!-- Abas de Visão + Filtros Dinâmicos -->
-                                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 ${!isMatheusReadOnlyView ? 'pt-3 border-t border-slate-100 dark:border-slate-800' : ''}">
                                         <div class="inline-flex flex-wrap gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800">
                                             <button type="button" onclick="app.ui.gtdSetViewTab('gtd')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'gtd' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
                                                 <i class="fa-solid fa-columns"></i> Fluxo GTD (Kanban)
@@ -71071,6 +73142,15 @@ Object.assign(app.ui, {
                                                 return `<button type="button" onclick="app.ui.gtdSetViewTab('lideranca')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'lideranca' ? 'bg-white dark:bg-slate-900 text-purple-600 dark:text-purple-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">
                                                     <i class="fa-solid fa-paper-plane"></i> Acompanhamento Liderança
                                                     ${leadPendingCnt > 0 ? `<span class="px-1.5 py-0.2 rounded-full bg-purple-100 dark:bg-purple-900/70 text-purple-700 dark:text-purple-300 text-[10px] font-black tabular-nums">${leadPendingCnt}</span>` : ''}
+                                                </button>`;
+                                            })() : ''}
+                                            ${isGerenteViewer ? (() => {
+                                                const mCache = app.gtd._gerenteTargetCache;
+                                                const mNotes = (mCache && mCache.bundle && Array.isArray(mCache.bundle.notes)) ? mCache.bundle.notes : null;
+                                                const mOpenCnt = mNotes ? mNotes.filter(x => x && x.gtdStatus !== 'concluida').length : null;
+                                                return `<button id="gtd-tab-matheus-prioridade" type="button" onclick="app.ui.gtdSetViewTab('matheus_prioridade')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'matheus_prioridade' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm ring-1 ring-indigo-200 dark:ring-indigo-800' : 'text-indigo-600/80 dark:text-indigo-300/80 hover:text-indigo-700 dark:hover:text-white'}">
+                                                    <i class="fa-solid fa-list-ol"></i> Demandas Matheus
+                                                    ${mOpenCnt !== null ? `<span class="px-1.5 py-0.2 rounded-full bg-indigo-100 dark:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 text-[10px] font-black tabular-nums">${mOpenCnt}</span>` : ''}
                                                 </button>`;
                                             })() : ''}
                                             <button id="gtd-revisao-tab-btn" type="button" onclick="app.ui.gtdSetViewTab('revisao')" class="px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${st.viewTab === 'revisao' ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'} ${(this._gtdJustCompletedPulse && (Date.now() - this._gtdJustCompletedPulse) < 1200) ? 'gtd-done-pulse' : ''}">
@@ -71248,6 +73328,21 @@ Object.assign(app.ui, {
                         });
                     },
 
+                    _getGtdGerentePrioBadgeHtml(prioNum, assignedBy = '') {
+                        if (!prioNum || !Number.isFinite(Number(prioNum)) || Number(prioNum) < 1) return '';
+                        const p = Number(prioNum);
+                        const esc = app.utils.escapeHtml;
+                        const cls = p === 1
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : (p === 2
+                                ? 'bg-amber-500 text-white border-amber-500'
+                                : (p === 3
+                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                    : 'bg-slate-700 dark:bg-slate-200 text-white dark:text-slate-900 border-slate-700 dark:border-slate-200'));
+                        const byTip = assignedBy ? ` por ${assignedBy}` : '';
+                        return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-black tabular-nums ${cls}" title="Prioridade #${p} definida pela Gerência${esc(byTip)}"><i class="fa-solid fa-ranking-star text-[9px]"></i> Prioridade #${p}</span>`;
+                    },
+
                     _buildGtdTaskCardHtml(n, viewMode = 'gtd') {
                         const esc = app.utils.escapeHtml;
                         const stMeta = app.gtd.GTD_STAGES[n.gtdStatus] || app.gtd.GTD_STAGES.inbox;
@@ -71259,7 +73354,7 @@ Object.assign(app.ui, {
                         const safeNext = esc(n.nextAction || '');
                         const canLeaders = !!(app.demandasGestao && app.demandasGestao.canAccess());
                         const isExpanded = !!(this._gtdExpandedCards && this._gtdExpandedCards.has(n.id));
-                        const hasMetaRow = Boolean(spMeta || n.twoMin || ctxObj || dueBadge || (n.gtdStatus === 'aguardando' && n.delegatedTo && !n.linkedDemandId) || (n.gtdStatus === 'projeto' && n.nextAction) || (n.assignedBy && !n.linkedDemandId) || (n.linkedDemandId && canLeaders) || (n.assignedByMat && !n.linkedDemandId) || (!n.linkedDemandId && canLeaders));
+                        const hasMetaRow = Boolean(n.gerentePrioridade || spMeta || n.twoMin || ctxObj || dueBadge || (n.gtdStatus === 'aguardando' && n.delegatedTo && !n.linkedDemandId) || (n.gtdStatus === 'projeto' && n.nextAction) || (n.assignedBy && !n.linkedDemandId) || (n.linkedDemandId && canLeaders) || (n.assignedByMat && !n.linkedDemandId) || (!n.linkedDemandId && canLeaders));
 
                         return `
                             <div class="gtd-drag-card group overflow-hidden min-w-0 p-3 rounded-xl bg-white dark:bg-slate-900/95 border border-slate-200/85 dark:border-slate-800 ${spMeta ? spMeta.borderAccent : ''} shadow-2xs hover:shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition-all space-y-2"
@@ -71292,6 +73387,7 @@ Object.assign(app.ui, {
 
                                 ${hasMetaRow ? `
                                     <div class="flex flex-wrap items-center gap-1.5 pl-6 min-w-0">
+                                        ${this._getGtdGerentePrioBadgeHtml(n.gerentePrioridade, n.gerentePrioridadeBy)}
                                         ${viewMode === 'triade' ? `<span class="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${stMeta.badgeClass}">${stMeta.short}</span>` : ''}
                                         ${spMeta && viewMode !== 'triade' ? `
                                             <button type="button" onclick="app.ui.gtdCycleTriad('${n.id}')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${spMeta.pillActive}" title="Esfera Tríade (${spMeta.label}) — clique para alternar">
@@ -71369,12 +73465,13 @@ Object.assign(app.ui, {
                                 if (wa !== wb) return wa - wb;
                                 return (b.createdAt || 0) - (a.createdAt || 0);
                             };
+                            const sortPrio = (arr, tieFn = null) => app.gtd.sortNotesByGerentePriority(arr, tieFn);
 
                             const cols = [
-                                { id: 'inbox', title: 'Caixa de Entrada', sub: 'Capturado — definir próximo passo', dot: 'bg-slate-400', items: filtered.filter(n => n.gtdStatus === 'inbox') },
-                                { id: 'proxima', title: 'Próximas Ações', sub: 'Priorizadas para executar', dot: 'bg-indigo-500', items: filtered.filter(n => n.gtdStatus === 'proxima').sort(sortExec) },
-                                { id: 'aguardando', title: 'Aguardando', sub: 'Acompanhar retorno de terceiros', dot: 'bg-amber-500', items: filtered.filter(n => n.gtdStatus === 'aguardando') },
-                                { id: 'projeto', title: 'Projetos & Algum Dia', sub: 'Múltiplas etapas e futuras', dot: 'bg-violet-500', items: filtered.filter(n => n.gtdStatus === 'projeto' || n.gtdStatus === 'algum_dia') }
+                                { id: 'inbox', title: 'Caixa de Entrada', sub: 'Capturado — definir próximo passo', dot: 'bg-slate-400', items: sortPrio(filtered.filter(n => n.gtdStatus === 'inbox')) },
+                                { id: 'proxima', title: 'Próximas Ações', sub: 'Priorizadas para executar', dot: 'bg-indigo-500', items: sortPrio(filtered.filter(n => n.gtdStatus === 'proxima'), sortExec) },
+                                { id: 'aguardando', title: 'Aguardando', sub: 'Acompanhar retorno de terceiros', dot: 'bg-amber-500', items: sortPrio(filtered.filter(n => n.gtdStatus === 'aguardando')) },
+                                { id: 'projeto', title: 'Projetos & Algum Dia', sub: 'Múltiplas etapas e futuras', dot: 'bg-violet-500', items: sortPrio(filtered.filter(n => n.gtdStatus === 'projeto' || n.gtdStatus === 'algum_dia')) }
                             ];
 
                             return `
@@ -71407,11 +73504,12 @@ Object.assign(app.ui, {
 
                         if (st.viewTab === 'triade') {
                             const filtered = this._filterGtdNotes(notes, false);
-                            const semEsfera = filtered.filter(n => !n.triad);
+                            const sortPrio = (arr) => app.gtd.sortNotesByGerentePriority(arr);
+                            const semEsfera = sortPrio(filtered.filter(n => !n.triad));
                             const cols = [
-                                { id: 'importante', title: 'Esfera Importante', sub: 'Meta ideal: 70% — Gera resultado planejado', dot: 'bg-emerald-500', pct: metrics.triadPct.importante, items: filtered.filter(n => n.triad === 'importante') },
-                                { id: 'urgente', title: 'Esfera Urgente', sub: 'Meta ideal: até 20% — Prazo imediato ou crise', dot: 'bg-rose-500', pct: metrics.triadPct.urgente, items: filtered.filter(n => n.triad === 'urgente') },
-                                { id: 'circunstancial', title: 'Esfera Circunstancial', sub: 'Meta ideal: até 10% — Delegue ou corte', dot: 'bg-amber-500', pct: metrics.triadPct.circunstancial, items: filtered.filter(n => n.triad === 'circunstancial') }
+                                { id: 'importante', title: 'Esfera Importante', sub: 'Meta ideal: 70% — Gera resultado planejado', dot: 'bg-emerald-500', pct: metrics.triadPct.importante, items: sortPrio(filtered.filter(n => n.triad === 'importante')) },
+                                { id: 'urgente', title: 'Esfera Urgente', sub: 'Meta ideal: até 20% — Prazo imediato ou crise', dot: 'bg-rose-500', pct: metrics.triadPct.urgente, items: sortPrio(filtered.filter(n => n.triad === 'urgente')) },
+                                { id: 'circunstancial', title: 'Esfera Circunstancial', sub: 'Meta ideal: até 10% — Delegue ou corte', dot: 'bg-amber-500', pct: metrics.triadPct.circunstancial, items: sortPrio(filtered.filter(n => n.triad === 'circunstancial')) }
                             ];
 
                             return `
@@ -71463,6 +73561,10 @@ Object.assign(app.ui, {
                             return (app.demandasGestao && app.demandasGestao.canAccess())
                                 ? app.demandasGestao.buildEmbeddedHtml()
                                 : `<div class="p-8 rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 text-center text-xs font-bold text-rose-600">Acesso exclusivo para Gestores, Gerência e Dev.</div>`;
+                        }
+
+                        if (st.viewTab === 'matheus_prioridade') {
+                            return this._buildGtdGerenteMatheusBodyHtml();
                         }
 
                         // Aba 4: Revisão Semanal GTD & Histórico de Concluídas
@@ -71563,7 +73665,15 @@ Object.assign(app.ui, {
                         this.renderView_ProdutividadeGTD(container);
                     },
 
+                    _isGtdMatheusReadOnlyActive() {
+                        const st = this._initGtdUiState();
+                        return Boolean(app.gtd && typeof app.gtd.isGerenteViewer === 'function' && app.gtd.isGerenteViewer() && st.viewTab === 'matheus_prioridade');
+                    },
+
                     gtdSetViewTab(tab) {
+                        if (tab === 'matheus_prioridade' && !(app.gtd && typeof app.gtd.isGerenteViewer === 'function' && app.gtd.isGerenteViewer())) {
+                            return;
+                        }
                         if (this._gtdExpandedCards) this._gtdExpandedCards.clear();
                         const st = this._initGtdUiState();
                         st.viewTab = tab;
@@ -71571,8 +73681,227 @@ Object.assign(app.ui, {
                             const todayIso = app.gtd.getTodayIso();
                             if (!st.calMonth) st.calMonth = todayIso.slice(0, 7);
                             if (!st.calSelectedDate) st.calSelectedDate = todayIso;
+                        } else if (tab === 'matheus_prioridade' && app.gtd && typeof app.gtd.fetchMatheusBundleForGerente === 'function') {
+                            const c = app.gtd._gerenteTargetCache;
+                            if (!c || !c.loadedAt || (Date.now() - c.loadedAt > 8000)) {
+                                app.gtd.fetchMatheusBundleForGerente(true);
+                            }
                         }
                         this.gtdRefresh(false);
+                    },
+
+                    gtdRefreshMatheusDemands() {
+                        if (!(app.gtd && typeof app.gtd.isGerenteViewer === 'function' && app.gtd.isGerenteViewer())) return;
+                        app.gtd.fetchMatheusBundleForGerente(true).then(res => {
+                            if (res && res.ok) {
+                                this.showNotification('Lista de demandas do Matheus atualizada!', 'success', 1600);
+                            }
+                        });
+                    },
+
+                    gtdSetMatheusFilterStatus(status) {
+                        if (!this._isGtdMatheusReadOnlyActive()) return;
+                        const st = this._initGtdUiState();
+                        st.matheusFilterStatus = (status === 'concluidas') ? 'concluidas' : 'abertas';
+                        this.gtdRefresh(false);
+                    },
+
+                    gtdSetMatheusPriority(noteId, rawVal) {
+                        if (!(app.gtd && typeof app.gtd.isGerenteViewer === 'function' && app.gtd.isGerenteViewer())) return;
+                        const rawStr = String(rawVal ?? '').trim();
+                        if (rawStr !== '' && rawStr !== '0') {
+                            const n = parseInt(rawStr, 10);
+                            if (!Number.isFinite(n) || n < 1) {
+                                this.showNotification('Informe um número de prioridade a partir de 1.', 'warning', 2000);
+                                this.gtdRefresh(false);
+                                return;
+                            }
+                        }
+                        app.gtd.setMatheusNotePriorityForGerente(noteId, rawStr).then(res => {
+                            if (!res || !res.ok) {
+                                this.showNotification((res && res.error) || 'Não foi possível salvar a prioridade.', 'error', 2600);
+                                return;
+                            }
+                            if (res.priority) {
+                                this.showNotification(`Prioridade #${res.priority} atribuída!`, 'success', 1600);
+                            } else {
+                                this.showNotification('Prioridade numérica removida.', 'info', 1500);
+                            }
+                        });
+                    },
+
+                    _buildGtdGerenteMatheusBodyHtml() {
+                        const esc = app.utils.escapeHtml;
+                        const st = this._initGtdUiState();
+                        if (!(app.gtd && typeof app.gtd.isGerenteViewer === 'function' && app.gtd.isGerenteViewer())) {
+                            return `<div class="p-8 rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 text-center text-xs font-bold text-rose-600">Visão disponível exclusivamente para o perfil Gerente.</div>`;
+                        }
+
+                        const cache = app.gtd._gerenteTargetCache || {};
+                        const targetNome = cache.nome || 'Matheus Benitez';
+                        const allNotes = (cache.bundle && Array.isArray(cache.bundle.notes)) ? cache.bundle.notes.map(n => app.gtd.normalizeNote(n)) : [];
+                        const q = String(st.search || '').trim().toLowerCase();
+
+                        const matchSearch = (n) => {
+                            if (!q) return true;
+                            const hay = `${n.text || ''} ${n.delegatedTo || ''} ${n.nextAction || ''} ${n.gtdContext || ''} ${n.assignedBy || ''}`.toLowerCase();
+                            return hay.includes(q);
+                        };
+
+                        const openAll = allNotes.filter(n => n && n.gtdStatus !== 'concluida');
+                        const doneAll = allNotes.filter(n => n && n.gtdStatus === 'concluida');
+                        const prioritizedCount = openAll.filter(n => Number.isFinite(n.gerentePrioridade) && n.gerentePrioridade > 0).length;
+                        const unprioritizedCount = openAll.length - prioritizedCount;
+                        const maxExistingPrio = openAll.reduce((acc, n) => {
+                            const p = Number(n.gerentePrioridade || 0);
+                            return p > acc ? p : acc;
+                        }, 0);
+                        const nextAutoPrio = maxExistingPrio + 1;
+
+                        const stageOrder = { proxima: 0, inbox: 1, aguardando: 2, projeto: 3, algum_dia: 4 };
+                        const openSorted = app.gtd.sortNotesByGerentePriority(
+                            openAll.filter(matchSearch),
+                            (a, b) => {
+                                const sa = stageOrder[a.gtdStatus] ?? 9;
+                                const sb = stageOrder[b.gtdStatus] ?? 9;
+                                if (sa !== sb) return sa - sb;
+                                return (b.createdAt || 0) - (a.createdAt || 0);
+                            }
+                        );
+                        const doneSorted = doneAll.filter(matchSearch).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+
+                        const showDone = st.matheusFilterStatus === 'concluidas';
+                        const visibleList = showDone ? doneSorted : openSorted;
+
+                        const initials = String(targetNome || 'MB').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'MB';
+
+                        return `
+                            <div id="gtd-gerente-matheus-panel" class="space-y-4">
+                                <!-- Cabeçalho Somente Leitura + Resumo -->
+                                <div class="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                                    <div class="flex items-start sm:items-center gap-3.5 min-w-0">
+                                        ${cache.foto
+                                            ? `<img src="${esc(cache.foto)}" alt="${esc(targetNome)}" class="w-12 h-12 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0" />`
+                                            : `<div class="w-12 h-12 rounded-2xl bg-indigo-600 text-white font-black text-base flex items-center justify-center shrink-0">${esc(initials)}</div>`}
+                                        <div class="min-w-0">
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <h2 class="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight truncate">Demandas GTD — ${esc(targetNome)}</h2>
+                                                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[10px] font-black uppercase tracking-wide">
+                                                    <i class="fa-solid fa-lock text-[9px]"></i> Somente Leitura + Prioridade
+                                                </span>
+                                            </div>
+                                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                                Visualize a lista em tempo real e numere os níveis de prioridade (1, 2, 3...). Outras alterações permanecem bloqueadas.
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                        <div class="flex items-center gap-1.5 text-xs tabular-nums">
+                                            <span class="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-200">Em aberto: <strong>${openAll.length}</strong></span>
+                                            <span class="px-2.5 py-1 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/80 dark:border-indigo-800 font-bold text-indigo-700 dark:text-indigo-300">Priorizadas: <strong>${prioritizedCount}</strong></span>
+                                            <span class="px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800 font-bold text-amber-800 dark:text-amber-300">Sem nº: <strong>${unprioritizedCount}</strong></span>
+                                        </div>
+                                        <div class="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700">
+                                            <button type="button" onclick="app.ui.gtdSetMatheusFilterStatus('abertas')" class="px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer ${!showDone ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">Em Aberto (${openAll.length})</button>
+                                            <button type="button" onclick="app.ui.gtdSetMatheusFilterStatus('concluidas')" class="px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer ${showDone ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}">Concluídas (${doneAll.length})</button>
+                                        </div>
+                                        <button type="button" onclick="app.ui.gtdRefreshMatheusDemands()" class="h-8 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 text-white text-xs font-black transition flex items-center gap-1.5 cursor-pointer" title="Recarregar demandas direto da nuvem">
+                                            <i class="fa-solid fa-rotate ${cache.loading ? 'fa-spin' : ''} text-[11px]"></i>
+                                            <span>${cache.loading ? 'Atualizando...' : 'Atualizar'}</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                ${cache.error ? `
+                                    <div class="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                                        <i class="fa-solid fa-circle-exclamation"></i>
+                                        <span>${esc(cache.error)}</span>
+                                    </div>
+                                ` : ''}
+
+                                <!-- Lista de Demandas -->
+                                <div id="gtd-gerente-matheus-list" class="space-y-2.5">
+                                    ${cache.loading && allNotes.length === 0 ? `
+                                        <div class="p-10 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center text-xs font-bold text-slate-500">
+                                            <i class="fa-solid fa-spinner fa-spin mr-2"></i> Carregando demandas do Matheus...
+                                        </div>
+                                    ` : (visibleList.length === 0 ? `
+                                        <div class="p-10 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center text-xs font-semibold text-slate-400">
+                                            ${q ? 'Nenhuma demanda encontrada para este filtro de pesquisa.' : (showDone ? 'Nenhuma demanda concluída registrada.' : 'Nenhuma demanda em aberto na lista GTD no momento.')}
+                                        </div>
+                                    ` : visibleList.map(n => {
+                                        const stMeta = app.gtd.GTD_STAGES[n.gtdStatus] || app.gtd.GTD_STAGES.inbox;
+                                        const spMeta = n.triad ? app.gtd.TRIAD_SPHERES[n.triad] : null;
+                                        const dueBadge = app.gtd.formatDueBadge(n.dueDate);
+                                        const ctxObj = n.gtdContext ? app.gtd.GTD_CONTEXTS.find(c => c.id === n.gtdContext && c.id !== '') : null;
+                                        const prio = Number.isFinite(n.gerentePrioridade) && n.gerentePrioridade > 0 ? n.gerentePrioridade : null;
+                                        const isSaving = cache.savingId === n.id;
+
+                                        const rankCircleCls = prio === 1
+                                            ? 'bg-rose-600 text-white shadow-sm shadow-rose-500/20'
+                                            : (prio === 2
+                                                ? 'bg-amber-500 text-white shadow-sm shadow-amber-500/20'
+                                                : (prio === 3
+                                                    ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
+                                                    : (prio
+                                                        ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900'
+                                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-2 border-dashed border-slate-300 dark:border-slate-700')));
+
+                                        return `
+                                            <div data-gerente-matheus-id="${esc(n.id)}" class="p-4 rounded-2xl bg-white dark:bg-slate-900 border ${prio ? 'border-indigo-200/90 dark:border-indigo-800/80' : 'border-slate-200/85 dark:border-slate-800'} shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-all">
+                                                <div class="flex items-start gap-3.5 min-w-0 flex-1">
+                                                    <div class="w-11 h-11 rounded-2xl font-black text-sm tabular-nums flex items-center justify-center shrink-0 ${rankCircleCls}" title="${prio ? 'Prioridade #' + prio : 'Sem prioridade definida'}">
+                                                        ${showDone ? '<i class="fa-solid fa-check text-xs"></i>' : (prio ? `#${prio}` : '--')}
+                                                    </div>
+                                                    <div class="min-w-0 flex-1 space-y-1.5">
+                                                        <div class="text-sm font-bold leading-snug break-words ${showDone ? 'line-through text-slate-400 dark:text-slate-500' : 'text-slate-800 dark:text-slate-100'}">${esc(n.text || '(Demanda sem descrição)')}</div>
+                                                        <div class="flex flex-wrap items-center gap-1.5">
+                                                            <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${stMeta.badgeClass}"><i class="fa-solid ${stMeta.icon} mr-1 text-[9px]"></i>${esc(stMeta.label)}</span>
+                                                            ${spMeta ? `<span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${spMeta.pillIdle}">${esc(spMeta.label)}</span>` : ''}
+                                                            ${n.twoMin ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-bold">&lt;2m</span>` : ''}
+                                                            ${ctxObj ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-semibold">${esc(ctxObj.label)}</span>` : ''}
+                                                            ${dueBadge ? `<span class="px-2 py-0.5 rounded-md border text-[10px] font-bold tabular-nums ${dueBadge.cls}">${dueBadge.label}</span>` : ''}
+                                                            ${n.delegatedTo ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium">Aguardando: ${esc(n.delegatedTo)}</span>` : ''}
+                                                            ${n.nextAction ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium">Próx. passo: ${esc(n.nextAction)}</span>` : ''}
+                                                            ${n.assignedBy ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium">De: ${esc(n.assignedBy)}</span>` : ''}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                ${showDone ? `
+                                                    <div class="shrink-0 text-[11px] font-bold text-slate-400">Somente consulta (Concluída)</div>
+                                                ` : `
+                                                    <div class="flex flex-wrap items-center gap-1.5 shrink-0 pt-2.5 lg:pt-0 lg:pl-4 border-t lg:border-t-0 lg:border-l border-slate-100 dark:border-slate-800">
+                                                        <span class="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">Prioridade:</span>
+                                                        ${[1, 2, 3].map(lvl => `
+                                                            <button type="button" ${isSaving ? 'disabled' : ''} onclick="app.ui.gtdSetMatheusPriority('${esc(n.id)}', ${lvl})"
+                                                                class="w-7 h-7 rounded-lg border text-xs font-black transition cursor-pointer ${prio === lvl ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600'}"
+                                                                title="Definir Prioridade #${lvl}">${lvl}</button>
+                                                        `).join('')}
+                                                        <input type="number" min="1" max="999" value="${prio || ''}" placeholder="Nº" ${isSaving ? 'disabled' : ''}
+                                                            onchange="app.ui.gtdSetMatheusPriority('${esc(n.id)}', this.value)"
+                                                            onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
+                                                            aria-label="Número de prioridade"
+                                                            class="w-16 h-7 px-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-black text-center text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums" />
+                                                        ${!prio ? `
+                                                            <button type="button" ${isSaving ? 'disabled' : ''} onclick="app.ui.gtdSetMatheusPriority('${esc(n.id)}', ${nextAutoPrio})"
+                                                                class="h-7 px-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white border border-indigo-200 dark:border-indigo-800 text-[11px] font-black transition cursor-pointer"
+                                                                title="Numerar automaticamente como próximo da fila (#${nextAutoPrio})">#${nextAutoPrio}</button>
+                                                        ` : `
+                                                            <button type="button" ${isSaving ? 'disabled' : ''} onclick="app.ui.gtdSetMatheusPriority('${esc(n.id)}', '')"
+                                                                class="h-7 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 dark:border-slate-700 text-[11px] font-bold transition cursor-pointer"
+                                                                title="Remover número de prioridade">Limpar</button>
+                                                        `}
+                                                        ${isSaving ? `<i class="fa-solid fa-spinner fa-spin text-xs text-indigo-500 ml-1"></i>` : ''}
+                                                    </div>
+                                                `}
+                                            </div>
+                                        `;
+                                    }).join(''))}
+                                </div>
+                            </div>
+                        `;
                     },
 
                     _buildGtdCalendarHtml(notes, metrics) {
@@ -71636,13 +73965,16 @@ Object.assign(app.ui, {
                         });
                         const todayCount = (byDateActive.get(todayIso) || []).length;
 
-                        const selectedActive = (byDateActive.get(selectedDate) || []).slice().sort((a, b) => {
-                            const w = { urgente: 0, importante: 1, circunstancial: 2, '': 3 };
-                            const wa = w[a.triad || ''] ?? 3;
-                            const wb = w[b.triad || ''] ?? 3;
-                            if (wa !== wb) return wa - wb;
-                            return (a.twoMin === b.twoMin) ? 0 : (a.twoMin ? -1 : 1);
-                        });
+                        const selectedActive = app.gtd.sortNotesByGerentePriority(
+                            (byDateActive.get(selectedDate) || []).slice(),
+                            (a, b) => {
+                                const w = { urgente: 0, importante: 1, circunstancial: 2, '': 3 };
+                                const wa = w[a.triad || ''] ?? 3;
+                                const wb = w[b.triad || ''] ?? 3;
+                                if (wa !== wb) return wa - wb;
+                                return (a.twoMin === b.twoMin) ? 0 : (a.twoMin ? -1 : 1);
+                            }
+                        );
                         const selectedDone = byDateDone.get(selectedDate) || [];
 
                         const cellsHtml = [];
@@ -71896,6 +74228,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdCalSetNoteDueDate(noteId, isoDate) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         if (!noteId || !isoDate) return;
                         app.gtd.updateNote(noteId, { dueDate: isoDate });
                         this.showNotification(`Agendado para ${isoDate.split('-').reverse().join('/')}!`, 'success', 1500);
@@ -71903,6 +74236,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdCalDropOnDay(e, isoDate) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         e.preventDefault();
                         let dragId = this._gtdDragNoteId;
                         if (!dragId && e.dataTransfer) {
@@ -71914,6 +74248,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdCalAddForSelectedDay() {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const inp = document.getElementById('gtd-cal-day-input');
                         const txt = inp ? inp.value.trim() : '';
                         if (!txt) {
@@ -71950,6 +74285,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdOpenWizard() {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const st = this._initGtdUiState();
                         st.wizardOpen = true;
                         st.wizardNoteId = null;
@@ -71965,12 +74301,14 @@ Object.assign(app.ui, {
                     },
 
                     gtdWizardPick(field, val) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         if (!this._gtdWizardDraft) return;
                         this._gtdWizardDraft[field] = val;
                         this.gtdRefresh(false);
                     },
 
                     gtdWizardFinish2Min() {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const d = this._gtdWizardDraft;
                         if (!d) return;
                         app.gtd.updateNote(d.id, { text: d.text, triad: d.triad, twoMin: true, estMinutes: 2, gtdStatus: 'concluida' });
@@ -71981,6 +74319,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdWizardDiscard() {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const d = this._gtdWizardDraft;
                         if (!d) return;
                         app.gtd.deleteNote(d.id);
@@ -71991,6 +74330,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdWizardApply() {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const d = this._gtdWizardDraft;
                         if (!d) return;
                         app.gtd.updateNote(d.id, {
@@ -72009,6 +74349,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdSetQuickOpt(field, val, isDirectSelect = false) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const st = this._initGtdUiState();
                         if (field === 'quickTwoMin') {
                             st.quickTwoMin = !st.quickTwoMin;
@@ -72021,6 +74362,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdSubmitQuickCapture() {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const inp = document.getElementById('gtd-capture-input');
                         const txt = inp ? inp.value.trim() : '';
                         try { localStorage.removeItem('draft_ux_gtd-capture-input'); } catch (e) {}
@@ -72059,6 +74401,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdCreateInColumn(mode, colId) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const opts = mode === 'triade'
                             ? { text: '', gtdStatus: 'proxima', triad: colId }
                             : { text: '', gtdStatus: colId, triad: '' };
@@ -72071,6 +74414,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdMoveStage(id, nextStage) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         app.gtd.updateNote(id, { gtdStatus: nextStage });
                         if (app.demandasGestao && app.demandasGestao.canAccess() && typeof app.demandasGestao.syncFromGtdNoteUpdate === 'function') {
                             app.demandasGestao.syncFromGtdNoteUpdate(id);
@@ -72109,6 +74453,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdToggleCardExpand(id) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         if (!this._gtdExpandedCards) this._gtdExpandedCards = new Set();
                         const wasOpen = this._gtdExpandedCards.has(id);
                         this._gtdExpandedCards.clear();
@@ -72117,6 +74462,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdCycleTriad(id) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const notes = app.gtd.loadNotes();
                         const cur = notes.find(n => n.id === id);
                         if (!cur) return;
@@ -72131,6 +74477,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdSetTriad(id, sp) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const notes = app.gtd.loadNotes();
                         const cur = notes.find(n => n.id === id);
                         if (!cur) return;
@@ -72227,6 +74574,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdToggleDone(id, fromFocus = false, triggerEl = null) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const notes = app.gtd.loadNotes();
                         const cur = notes.find(n => n.id === id);
                         if (!cur) return;
@@ -72278,6 +74626,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdToggleTwoMin(id) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const notes = app.gtd.loadNotes();
                         const cur = notes.find(n => n.id === id);
                         if (!cur) return;
@@ -72286,12 +74635,14 @@ Object.assign(app.ui, {
                     },
 
                     gtdUpdateFieldLive(id, field, val) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const patch = {};
                         patch[field] = val;
                         app.gtd.updateNote(id, patch);
                     },
 
                     gtdUpdateFieldAndRender(id, field, val) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const patch = {};
                         patch[field] = val;
                         app.gtd.updateNote(id, patch);
@@ -72302,6 +74653,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdDeleteNote(id) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const notes = app.gtd.loadNotes();
                         const cur = notes.find(n => n.id === id);
                         if (cur && cur.linkedDemandId && app.demandasGestao && typeof app.demandasGestao.markDismissedDemand === 'function') {
@@ -72323,6 +74675,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdOnDragStart(e, id) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         this._gtdCollapseExpandedCards(true);
                         this._gtdDragNoteId = id;
                         if (e.dataTransfer) {
@@ -72349,6 +74702,7 @@ Object.assign(app.ui, {
                     },
 
                     gtdOnDropColumn(e, colEl, mode, colId) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         e.preventDefault();
                         this.gtdOnDragLeave(colEl);
                         let dragId = this._gtdDragNoteId;
@@ -72961,17 +75315,20 @@ Object.assign(app.ui, {
                     },
 
                     gtdToggleReview(stepId) {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         app.gtd.toggleReviewStep(stepId);
                         this.gtdRefresh(false);
                     },
 
                     gtdResetReview() {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         app.gtd.resetReviewChecklist();
                         this.showNotification('Checklist semanal reiniciado!', 'info', 1600);
                         this.gtdRefresh(false);
                     },
 
                     gtdClearCompleted() {
+                        if (this._isGtdMatheusReadOnlyActive()) return;
                         const notes = app.gtd.loadNotes();
                         const doneCount = notes.filter(n => n.gtdStatus === 'concluida').length;
                         if (doneCount === 0) return;
@@ -72990,6 +75347,7 @@ Object.assign(app.ui, {
                                 size: 'medio',
                                 diff: 'facil',
                                 theme: 'qualidade',
+                                customTitle: 'CAÇA-PALAVRAS DA QUALIDADE',
                                 customWordsText: app.wordSearch.themePresets['qualidade'].words.join(', '),
                                 showSolution: false,
                                 puzzleData: null
@@ -73043,6 +75401,16 @@ Object.assign(app.ui, {
                                             <h2 class="text-base font-bold text-slate-800 dark:text-white mb-4 flex items-center gap-2">
                                                 <i class="fa-solid fa-sliders text-indigo-500"></i> Configurações da Dinâmica
                                             </h2>
+
+                                            <!-- 0. Título do Cabeçalho / PDF -->
+                                            <div class="mb-5">
+                                                <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
+                                                    Título da Atividade (Cabeçalho do PDF)
+                                                </label>
+                                                <input id="cp-title-input" type="text" maxlength="80" value="${(state.customTitle || 'CAÇA-PALAVRAS DA QUALIDADE').replace(/"/g, '&quot;')}"
+                                                    placeholder="Ex.: CAÇA-PALAVRAS - RECICLAGEM OPERACIONAL"
+                                                    class="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 text-xs font-bold focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all" />
+                                            </div>
 
                                             <!-- 1. Tamanho da Grade -->
                                             <div class="mb-5">
@@ -73197,6 +75565,14 @@ Object.assign(app.ui, {
 
                         // Vincula eventos do Caça-Palavras
                         const setupCacaEvents = () => {
+                            // 0. Título personalizado da atividade
+                            const cpTitleInput = container.querySelector('#cp-title-input');
+                            if (cpTitleInput) {
+                                cpTitleInput.oninput = (e) => {
+                                    state.customTitle = e.target.value;
+                                };
+                            }
+
                             // 1. Alternador de tamanho
                             container.querySelectorAll('.cp-size-btn').forEach(btn => {
                                 btn.onclick = () => {
@@ -73257,7 +75633,8 @@ Object.assign(app.ui, {
                             if (pdfBtn) {
                                 pdfBtn.onclick = () => {
                                     const themeLabel = app.wordSearch.themePresets[state.theme]?.label || 'Operação & Qualidade';
-                                    app.wordSearch.exportToPdf(state.puzzleData, 'CAÇA-PALAVRAS DA QUALIDADE', themeLabel);
+                                    const pdfTitle = (state.customTitle || '').trim() || 'CAÇA-PALAVRAS DA QUALIDADE';
+                                    app.wordSearch.exportToPdf(state.puzzleData, pdfTitle, themeLabel);
                                 };
                             }
 
@@ -73266,13 +75643,14 @@ Object.assign(app.ui, {
                             if (sendPrintBtn) {
                                 sendPrintBtn.onclick = () => {
                                     const themeLabel = app.wordSearch.themePresets[state.theme]?.label || 'Operação & Qualidade';
-                                    const doc = app.wordSearch.exportToPdf(state.puzzleData, 'CAÇA-PALAVRAS DA QUALIDADE', themeLabel, true);
+                                    const pdfTitle = (state.customTitle || '').trim() || 'CAÇA-PALAVRAS DA QUALIDADE';
+                                    const doc = app.wordSearch.exportToPdf(state.puzzleData, pdfTitle, themeLabel, true);
                                     if (!doc) return;
                                     const base64 = doc.output('datauristring');
                                     const copiasStr = prompt("Quantas cópias do Caça-Palavras deseja solicitar para impressão?", "10");
                                     if (copiasStr === null) return;
                                     const copias = Math.max(1, parseInt(copiasStr) || 1);
-                                    app.ui.impressoes.solicitarDinamica('caca_palavras.pdf', base64, copias, 'Caça-Palavras da Qualidade');
+                                    app.ui.impressoes.solicitarDinamica('caca_palavras.pdf', base64, copias, pdfTitle);
                                 };
                             }
                         };
@@ -73288,6 +75666,7 @@ Object.assign(app.ui, {
                             this._crosswordState = {
                                 size: 'medio',
                                 theme: '',
+                                customTitle: 'PALAVRAS CRUZADAS PEDAGÓGICAS',
                                 customText: '',
                                 showSolution: false,
                                 puzzleData: null
@@ -73349,6 +75728,16 @@ Object.assign(app.ui, {
                                             <h2 class="text-base font-bold text-slate-800 dark:text-white mb-4 flex items-center gap-2">
                                                 <i class="fa-solid fa-sliders text-fuchsia-600"></i> Configurações da Cruzada
                                             </h2>
+
+                                            <!-- 0. Título do Cabeçalho / PDF -->
+                                            <div class="mb-5">
+                                                <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
+                                                    Título da Atividade (Cabeçalho do PDF)
+                                                </label>
+                                                <input id="cw-title-input" type="text" maxlength="80" value="${(state.customTitle || 'PALAVRAS CRUZADAS PEDAGÓGICAS').replace(/"/g, '&quot;')}"
+                                                    placeholder="Ex.: PALAVRAS CRUZADAS - FLUXO DE ATENDIMENTO"
+                                                    class="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 text-xs font-bold focus:ring-2 focus:ring-fuchsia-500 focus:outline-none transition-all" />
+                                            </div>
 
                                             <!-- 1. Tamanho da Grade -->
                                             <div class="mb-5">
@@ -73500,6 +75889,13 @@ Object.assign(app.ui, {
 
                         // Vincula eventos de Palavras Cruzadas
                         const setupCwEvents = () => {
+                            const cwTitleInput = container.querySelector('#cw-title-input');
+                            if (cwTitleInput) {
+                                cwTitleInput.oninput = (e) => {
+                                    state.customTitle = e.target.value;
+                                };
+                            }
+
                             container.querySelectorAll('.cw-size-btn').forEach(btn => {
                                 btn.onclick = () => {
                                     state.size = btn.getAttribute('data-cw-size');
@@ -73566,7 +75962,8 @@ Object.assign(app.ui, {
                                     if (!state.puzzleData || !state.puzzleData.placedWords || state.puzzleData.placedWords.length === 0) {
                                         return app.ui.showAlert("Atenção", "Preencha as palavras e clique em Gerar Novas Palavras Cruzadas antes de exportar o PDF.", "warning");
                                     }
-                                    app.crossword.exportToPdf(state.puzzleData, 'PALAVRAS CRUZADAS PEDAGÓGICAS', 'Treinamento & Qualidade');
+                                    const pdfTitle = (state.customTitle || '').trim() || 'PALAVRAS CRUZADAS PEDAGÓGICAS';
+                                    app.crossword.exportToPdf(state.puzzleData, pdfTitle, 'Treinamento & Qualidade');
                                 };
                             }
 
@@ -73576,13 +75973,14 @@ Object.assign(app.ui, {
                                     if (!state.puzzleData || !state.puzzleData.placedWords || state.puzzleData.placedWords.length === 0) {
                                         return app.ui.showAlert("Atenção", "Preencha as palavras e clique em Gerar Novas Palavras Cruzadas antes de solicitar a impressão.", "warning");
                                     }
-                                    const doc = app.crossword.exportToPdf(state.puzzleData, 'PALAVRAS CRUZADAS PEDAGÓGICAS', 'Treinamento & Qualidade', true);
+                                    const pdfTitle = (state.customTitle || '').trim() || 'PALAVRAS CRUZADAS PEDAGÓGICAS';
+                                    const doc = app.crossword.exportToPdf(state.puzzleData, pdfTitle, 'Treinamento & Qualidade', true);
                                     if (!doc) return;
                                     const base64 = doc.output('datauristring');
                                     const copiasStr = prompt("Quantas cópias das Palavras Cruzadas deseja solicitar para impressão?", "10");
                                     if (copiasStr === null) return;
                                     const copias = Math.max(1, parseInt(copiasStr) || 1);
-                                    app.ui.impressoes.solicitarDinamica('palavras_cruzadas.pdf', base64, copias, 'Palavras Cruzadas Pedagógicas');
+                                    app.ui.impressoes.solicitarDinamica('palavras_cruzadas.pdf', base64, copias, pdfTitle);
                                 };
                             }
                         };
@@ -83420,7 +85818,17 @@ app.pdcaTeste = {
         }
     },
 
-    async syncFromApresentacao(aprId, aprPayload) {
+    _isCicloEmAndamentoOuEditado(cid, c) {
+        if (!c) return false;
+        if (!String(cid || '').startsWith('pdca_auto_')) return true;
+        if (c.etapa && c.etapa !== 'P') return true;
+        if (String(c.responsavel || '').trim() !== '') return true;
+        if (c.executadoEm || c.verificadoEm || c.concluidoEm) return true;
+        if (Number(c.cicloNumero || 1) > 1) return true;
+        return false;
+    },
+
+    async syncFromApresentacao(aprId, aprPayload, opts = {}) {
         if (!aprId || !aprPayload) return 0;
         try {
             if (!this._loadedCloud) {
@@ -83438,6 +85846,7 @@ app.pdcaTeste = {
             const consolidado = this._readConsolidadoFromApr(aprId, aprPayload);
             if (!consolidado) return 0;
             const operacao = String(aprPayload.operacao || aprPayload.setor || aprPayload.pasta || 'Geral').trim();
+            const opNorm = this._normTxt(operacao);
             const srcObj = {
                 id: aprId,
                 nome: String(aprPayload.nome || 'Apresentação').trim(),
@@ -83448,6 +85857,92 @@ app.pdcaTeste = {
             };
             const tratMap = aprPayload.tratativasQT || {};
             const candidates = this._extractAllGapsFromSource(srcObj, consolidado, tratMap, operacao);
+
+            const candByKey = new Map();
+            const candIdsSet = new Set();
+            candidates.forEach(g => {
+                candByKey.set(String(g.origemKey || '').toLowerCase(), g);
+                candIdsSet.add(g.id);
+            });
+
+            const replacedSet = new Set((opts && Array.isArray(opts.replacedAprIds)) ? opts.replacedAprIds : []);
+            const hasReplaced = replacedSet.size > 0;
+            const reconcilePatch = {};
+            let reconciledCount = 0;
+            const nowIso = new Date().toISOString();
+            const mediaNova = Number(consolidado?.mediaTotal || 0);
+
+            Object.entries(this.ciclos || {}).forEach(([cid, c]) => {
+                if (!c) return;
+                const sameOp = (c.aprId && replacedSet.has(c.aprId)) || this._normTxt(this._resolveOperacaoCiclo(c)) === opNorm;
+                if (!sameOp) return;
+
+                const kLower = String(c.origemKey || '').toLowerCase();
+                const cand = candByKey.get(kLower) || candidates.find(g => g.id === cid) || null;
+                const emAndamento = this._isCicloEmAndamentoOuEditado(cid, c);
+
+                // Se apresentação anterior foi substituída e card ainda está na fila P sem ninguém ter iniciado, remove os gaps antigos que não existem mais na nova base
+                if (hasReplaced && !emAndamento && !cand && !candIdsSet.has(cid)) {
+                    delete this.ciclos[cid];
+                    reconcilePatch[cid] = null;
+                    reconciledCount++;
+                    return;
+                }
+
+                // Preserva 100% dos PDCAs em andamento (D, C, A, manuais ou já assumidos) e migra aprId para a apresentação vigente
+                let touched = false;
+                const updated = { ...c };
+                if (updated.aprId !== aprId) {
+                    if (!updated.origemAprCriacao && updated.origemApres) {
+                        updated.origemAprCriacao = updated.origemApres;
+                    }
+                    updated.aprId = aprId;
+                    updated.origemApres = srcObj.label;
+                    touched = true;
+                }
+
+                if (!emAndamento && cand) {
+                    updated.alvo = cand.alvo;
+                    updated.ocorrencias = cand.ocorrencias;
+                    updated.criterioGap = cand.criterioGap;
+                    updated.antesValor = cand.antesValor;
+                    touched = true;
+                } else if (emAndamento && updated.etapa && updated.etapa !== 'A' && String(cid).startsWith('pdca_auto_')) {
+                    if (cand) {
+                        updated.novaMedicaoInfo = {
+                            aprNome: srcObj.nome,
+                            reincidiu: true,
+                            ocorrencias: cand.ocorrencias || null,
+                            mediaGeral: mediaNova > 0 ? Number(mediaNova.toFixed(1)) : null,
+                            atualizadoEm: nowIso
+                        };
+                        if (updated.etapa === 'C' && updated.criterioTipo === 'nota' && (updated.depoisValor === null || updated.depoisValor === undefined)) {
+                            updated.depoisValor = cand.antesValor;
+                        }
+                    } else {
+                        updated.novaMedicaoInfo = {
+                            aprNome: srcObj.nome,
+                            reincidiu: false,
+                            ocorrencias: 0,
+                            mediaGeral: mediaNova > 0 ? Number(mediaNova.toFixed(1)) : null,
+                            atualizadoEm: nowIso
+                        };
+                    }
+                    touched = true;
+                }
+
+                if (touched) {
+                    this.ciclos[cid] = updated;
+                    reconcilePatch[cid] = app.storage.sanitizeFirebaseObject(updated);
+                    reconciledCount++;
+                }
+            });
+
+            if (reconciledCount > 0) {
+                this._saveLocalBackup();
+                await app.storage._writeFirebaseNodeFast(this.FIREBASE_NODE, reconcilePatch, 'PATCH', 15000).catch(() => {});
+            }
+
             const existingByKey = new Set(Object.values(this.ciclos || {}).map(c => String(c?.origemKey || '').toLowerCase()).filter(Boolean));
             const novos = candidates.filter(g => {
                 const kLower = String(g.origemKey).toLowerCase();
@@ -83458,6 +85953,9 @@ app.pdcaTeste = {
             });
             if (novos.length > 0) {
                 await this._persistBatchCiclos(novos);
+            }
+            if ((reconciledCount > 0 || novos.length > 0) && app.currentTab === 'pdca_teste') {
+                this.renderView();
             }
             return novos.length;
         } catch (e) {
@@ -84273,6 +86771,19 @@ app.pdcaTeste = {
                         <span class="text-[9px] font-black uppercase tracking-wider text-rose-600/80 dark:text-rose-300/80 mr-0.5">Derruba:</span>
                         ${impacto.derrubaPills.map(ind => `<span class="px-1.5 py-0.5 rounded-md bg-white/85 dark:bg-slate-900/75 border border-rose-200/70 dark:border-rose-800/50 text-[9px] font-bold text-slate-700 dark:text-slate-200 leading-none">${esc(ind)}</span>`).join('')}
                     </div>
+                    ${c.novaMedicaoInfo && stageKey !== 'A' ? `
+                        <div class="flex flex-wrap items-center gap-1 pt-0.5">
+                            ${c.novaMedicaoInfo.reincidiu ? `
+                                <span class="px-2 py-0.5 rounded-md bg-amber-100/90 dark:bg-amber-950/60 border border-amber-300/70 dark:border-amber-700/60 text-[9px] font-black text-amber-800 dark:text-amber-200" title="Atualizado pela apresentação substituta (${esc(c.novaMedicaoInfo.aprNome || '')})">
+                                    Reincidiu (${c.novaMedicaoInfo.ocorrencias ? `${c.novaMedicaoInfo.ocorrencias} ocorr.` : 'em andamento'})
+                                </span>
+                            ` : `
+                                <span class="px-2 py-0.5 rounded-md bg-emerald-100/90 dark:bg-emerald-950/60 border border-emerald-300/70 dark:border-emerald-700/60 text-[9px] font-black text-emerald-800 dark:text-emerald-200" title="Na nova apresentação da operação (${esc(c.novaMedicaoInfo.aprNome || '')}) este desvio não apareceu como gap">
+                                    Zerou na nova apres.
+                                </span>
+                            `}
+                        </div>
+                    ` : ''}
                     <button type="button" onclick="event.stopPropagation(); app.pdcaTeste.abrirApresentacaoDoCard('${esc(c.id)}')"
                         title="Abrir a Apresentação de Resultados (${esc(aprCtx.label)}) que aponta este desvio"
                         class="w-full mt-0.5 py-1.5 px-2.5 rounded-lg bg-white/90 hover:bg-white dark:bg-slate-900/70 dark:hover:bg-slate-900 border border-rose-200/80 dark:border-rose-700/60 text-[10px] font-extrabold text-slate-800 dark:text-white flex items-center justify-between gap-1.5 transition-all shadow-2xs hover:shadow cursor-pointer">
@@ -93691,6 +96202,10 @@ app.ataDiariaDev = {
         const slotsField = period === 'tarde' ? 'tardeSlots' : 'manhaSlots';
         const slots = this._normalizePeriodoSlots(entry?.[slotsField], entry?.[period]);
         const isTarde = period === 'tarde';
+        const isRestrito = this._isHorarioPeriodoRestrito(dateIso);
+        const timeMin = isRestrito ? (isTarde ? '12:00' : '00:00') : '';
+        const timeMax = isRestrito ? (isTarde ? '23:59' : '12:59') : '';
+        const timeRuleHint = isRestrito ? (isTarde ? ' (Tarde: a partir de 12:00)' : ' (Manhã: até 12:59)') : '';
 
         if (!canEdit) {
             const filledSlots = slots.filter(s => s.inicio || s.fim || String(s.atividade || '').trim());
@@ -93724,16 +96239,18 @@ app.ataDiariaDev = {
                         <div class="flex items-center gap-1 flex-wrap">
                             <span class="text-[10px] font-bold text-slate-400">De</span>
                             <input type="time" value="${e(s.inicio)}"
+                                ${timeMin ? `min="${timeMin}" max="${timeMax}"` : ''}
                                 data-ata-slot-inicio="${period}-${mkEsc}-${idx}"
                                 onchange="app.ataDiariaDev.onPeriodoSlotChange('${dateIso}', '${mkEsc}', '${period}', ${idx}, 'inicio', this.value, true)"
                                 class="px-1.5 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 outline-none focus:ring-1 focus:ring-indigo-500 tabular-nums"
-                                title="Horário inicial" />
+                                title="Horário inicial${timeRuleHint}" />
                             <span class="text-[10px] font-bold text-slate-400">até</span>
                             <input type="time" value="${e(s.fim)}"
+                                ${timeMin ? `min="${timeMin}" max="${timeMax}"` : ''}
                                 data-ata-slot-fim="${period}-${mkEsc}-${idx}"
                                 onchange="app.ataDiariaDev.onPeriodoSlotChange('${dateIso}', '${mkEsc}', '${period}', ${idx}, 'fim', this.value, true)"
                                 class="px-1.5 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 outline-none focus:ring-1 focus:ring-indigo-500 tabular-nums"
-                                title="Horário final" />
+                                title="Horário final${timeRuleHint}" />
                             ${slots.length > 1 ? `
                                 <button type="button" onclick="app.ataDiariaDev.removePeriodoSlot('${dateIso}', '${mkEsc}', '${period}', ${idx})"
                                     class="ml-auto w-5 h-5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center justify-center transition cursor-pointer"
@@ -93777,6 +96294,35 @@ app.ataDiariaDev = {
         }
     },
 
+    _isHorarioPeriodoRestrito(dateIso) {
+        const dt = String(dateIso || '').trim();
+        return /^\d{4}-\d{2}-\d{2}$/.test(dt) && dt >= '2026-12-11';
+    },
+
+    _validateHorarioPeriodo(dateIso, period, nextIni, nextFim) {
+        if (!this._isHorarioPeriodoRestrito(dateIso)) return { ok: true };
+        const toMin = (hhmm) => {
+            const m = String(hhmm || '').match(/^(\d{2}):(\d{2})$/);
+            if (!m) return null;
+            return (parseInt(m[1], 10) * 60) + parseInt(m[2], 10);
+        };
+        const minIni = toMin(nextIni);
+        const minFim = toMin(nextFim);
+        if (period === 'manha') {
+            if ((minIni !== null && minIni >= 13 * 60) || (minFim !== null && minFim >= 13 * 60)) {
+                return { ok: false, msg: 'Na coluna Manhã, informe apenas horários até 12:59 (horários a partir de 13:00 devem ser lançados na Tarde).' };
+            }
+        } else if (period === 'tarde') {
+            if ((minIni !== null && minIni < 12 * 60) || (minFim !== null && minFim < 12 * 60)) {
+                return { ok: false, msg: 'Na coluna Tarde, informe apenas horários a partir das 12:00 (horários da manhã devem ser lançados na coluna Manhã).' };
+            }
+        }
+        if (minIni !== null && minFim !== null && minFim < minIni) {
+            return { ok: false, msg: 'O horário final ("até") não pode ser menor que o horário inicial ("de").' };
+        }
+        return { ok: true };
+    },
+
     onPeriodoSlotChange(dateIso, memberKey, period, slotIdx, subField, value, immediate = false) {
         if (period !== 'manha' && period !== 'tarde') return;
         const members = this._getRosterMembers(dateIso, true);
@@ -93792,7 +96338,27 @@ app.ataDiariaDev = {
         const slotsField = period === 'tarde' ? 'tardeSlots' : 'manhaSlots';
         const slots = (current[slotsField] || []).map(s => ({ ...s }));
         while (slots.length <= slotIdx) slots.push({ inicio: '', fim: '', atividade: '' });
-        slots[slotIdx][subField] = subField === 'atividade' ? String(value ?? '') : this._sanitizeTimeStr(value);
+
+        if (subField === 'inicio' || subField === 'fim') {
+            const prevVal = String(slots[slotIdx][subField] || '');
+            const cleanVal = this._sanitizeTimeStr(value);
+            const nextIni = subField === 'inicio' ? cleanVal : String(slots[slotIdx].inicio || '');
+            const nextFim = subField === 'fim' ? cleanVal : String(slots[slotIdx].fim || '');
+            const check = this._validateHorarioPeriodo(dateIso, period, nextIni, nextFim);
+            if (!check.ok) {
+                const inp = document.querySelector(`[data-ata-slot-${subField}="${period}-${memberKey}-${slotIdx}"]`);
+                if (inp) inp.value = prevVal;
+                if (app.ui && typeof app.ui.showAlert === 'function') {
+                    app.ui.showAlert('Horário fora do período', check.msg, 'warning');
+                } else if (app.ui && typeof app.ui.showToast === 'function') {
+                    app.ui.showToast(check.msg, 'warning');
+                }
+                return;
+            }
+            slots[slotIdx][subField] = cleanVal;
+        } else {
+            slots[slotIdx][subField] = String(value ?? '');
+        }
 
         current[slotsField] = slots;
         current[period] = this._formatPeriodoSlotsToText(slots);
