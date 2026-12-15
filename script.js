@@ -3310,8 +3310,11 @@ storage: {
                 if (tabId === 'teste_duolingo') {
                     return tipo === 'Dev';
                 }
-                if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste' || tabId === 'visao_gerencial_dev') {
+                if (tabId === 'bi_banco_horas' || tabId === 'mint_zen_teste') {
                     return this.isAdmin || tipo === 'Dev';
+                }
+                if (tabId === 'visao_gerencial_dev') {
+                    return this.isAdmin || ['Dev', 'Gerente'].includes(String(tipo || '').trim());
                 }
                 if (tabId === 'ata_diaria_dev') {
                     return this.isAdmin || ['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(String(tipo || '').trim()) || userAbas.includes('ata_diaria_dev');
@@ -3422,23 +3425,46 @@ storage: {
                     const sto = String(storedPwd ?? '').trim();
                     return sto === '12345' || sto === this.encryptPassword('12345');
                 },
-                playCuteSound() {
+                playCuteSound(opts = {}) {
                     try {
-                        const AudioContext = window.AudioContext || window.webkitAudioContext;
-                        if (!AudioContext) return;
-                        const ctx = new AudioContext();
+                        const nowMs = Date.now();
+                        const minIntervalMs = Number(opts && opts.cooldownMs) || 4000;
+                        if (!(opts && opts.force) && this._lastCuteSoundTs && (nowMs - this._lastCuteSoundTs) < minIntervalMs) {
+                            return false;
+                        }
+                        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                        if (!AudioCtx) return false;
+                        if (!this._cuteAudioCtx || this._cuteAudioCtx.state === 'closed') {
+                            this._cuteAudioCtx = new AudioCtx();
+                        }
+                        const ctx = this._cuteAudioCtx;
+                        if (ctx.state === 'suspended') {
+                            if (typeof ctx.resume === 'function') {
+                                ctx.resume().catch(() => {});
+                            }
+                            // Nunca agendar osciladores enquanto suspenso para evitar disparo em rajada ao destravar
+                            return false;
+                        }
+                        this._lastCuteSoundTs = nowMs;
                         const osc = ctx.createOscillator();
                         const gain = ctx.createGain();
                         osc.connect(gain);
                         gain.connect(ctx.destination);
                         osc.type = 'sine';
-                        osc.frequency.setValueAtTime(800, ctx.currentTime);
-                        osc.frequency.exponentialRampToValueAtTime(1200, ctx.currentTime + 0.1);
-                        gain.gain.setValueAtTime(0.1, ctx.currentTime);
-                        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.1);
-                        osc.start(ctx.currentTime);
-                        osc.stop(ctx.currentTime + 0.1);
-                    } catch(e) {}
+                        const t0 = ctx.currentTime;
+                        osc.frequency.setValueAtTime(800, t0);
+                        osc.frequency.exponentialRampToValueAtTime(1200, t0 + 0.1);
+                        gain.gain.setValueAtTime(0.08, t0);
+                        gain.gain.exponentialRampToValueAtTime(0.008, t0 + 0.11);
+                        osc.onended = () => {
+                            try { osc.disconnect(); gain.disconnect(); } catch (e) {}
+                        };
+                        osc.start(t0);
+                        osc.stop(t0 + 0.12);
+                        return true;
+                    } catch(e) {
+                        return false;
+                    }
                 },
 
                 formatTempoCasa(dias) {
@@ -4387,8 +4413,8 @@ storage: {
                     if (notaAlta && tmaNaMeta) {
                         return {
                             id: 'Q1',
-                            quadrante: 'Q1 · Referência (Benchmark)',
-                            rotuloCurto: 'Q1 · Benchmark',
+                            quadrante: 'Benchmark (Referência)',
+                            rotuloCurto: 'Benchmark',
                             perfil: 'Nota Alta + TMA na Meta/Baixo',
                             equipe: 'Qualidade & Treinamento',
                             equipeSelo: 'Qualidade & Treinamento',
@@ -4403,8 +4429,8 @@ storage: {
                     } else if (notaAlta && !tmaNaMeta) {
                         return {
                             id: 'Q2',
-                            quadrante: 'Q2 · Prolixo / Cuidado Excessivo',
-                            rotuloCurto: 'Q2 · Prolixo',
+                            quadrante: 'Prolixo (Cuidado Excessivo)',
+                            rotuloCurto: 'Prolixo',
                             perfil: 'Nota Alta + TMA Alto',
                             equipe: 'Equipe de Treinamento',
                             equipeSelo: 'Treinamento',
@@ -4419,8 +4445,8 @@ storage: {
                     } else if (!notaAlta && tmaNaMeta) {
                         return {
                             id: 'Q3',
-                            quadrante: 'Q3 · Despachador (Falsa Eficiência)',
-                            rotuloCurto: 'Q3 · Despachador',
+                            quadrante: 'Despachador (Falsa Eficiência)',
+                            rotuloCurto: 'Despachador',
                             perfil: 'Nota Baixa + TMA Baixo',
                             equipe: 'Equipe de Qualidade',
                             equipeSelo: 'Qualidade',
@@ -4435,8 +4461,8 @@ storage: {
                     } else {
                         return {
                             id: 'Q4',
-                            quadrante: 'Q4 · Atenção Crítica (Ofensor Duplo)',
-                            rotuloCurto: 'Q4 · Ofensor Duplo',
+                            quadrante: 'Atenção Crítica (Ofensor Duplo)',
+                            rotuloCurto: 'Atenção Crítica',
                             perfil: 'Nota Baixa + TMA Alto',
                             equipe: 'Qualidade & Treinamento',
                             equipeSelo: 'Qualidade & Treinamento',
@@ -4449,6 +4475,787 @@ storage: {
                             badgeBg: 'bg-red-500'
                         };
                     }
+                },
+
+                normalizarProtocoloKey(raw) {
+                    if (raw === undefined || raw === null) return '';
+                    let s = String(raw).trim();
+                    if (!s) return '';
+                    if (/^\d+\.0+$/.test(s)) s = s.replace(/\.0+$/, '');
+                    return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                },
+
+                normalizarTelefoneKey(raw) {
+                    if (raw === undefined || raw === null) return '';
+                    let s = String(raw).trim();
+                    if (!s) return '';
+                    if (/^\d+\.0+$/.test(s)) s = s.replace(/\.0+$/, '');
+                    let digits = s.replace(/\D/g, '');
+                    if (!digits || digits.length < 8) return '';
+                    if (digits.length > 11 && digits.startsWith('55')) digits = digits.slice(2);
+                    if (digits.length > 11) digits = digits.slice(-11);
+                    return digits;
+                },
+
+                parseDataPesquisaMeta(dataRaw) {
+                    if (dataRaw === undefined || dataRaw === null || dataRaw === '') return null;
+                    let dt = null;
+                    if (dataRaw instanceof Date && !isNaN(dataRaw.getTime())) {
+                        dt = new Date(dataRaw.getFullYear(), dataRaw.getMonth(), dataRaw.getDate(), 12, 0, 0, 0);
+                    } else if (!isNaN(dataRaw) && Number(dataRaw) > 20000 && Number(dataRaw) < 80000) {
+                        const dPure = Math.floor(Number(dataRaw));
+                        dt = new Date((dPure - 25569) * 86400 * 1000);
+                        dt.setUTCHours(12, 0, 0, 0);
+                    } else if (typeof dataRaw === 'string') {
+                        const clean = dataRaw.split(' ')[0].split('T')[0].trim();
+                        const mISO = clean.match(/^(\d{4})[\/\-](\d{1,2})(?:[\/\-](\d{1,2}))?/);
+                        if (mISO) {
+                            const yr = parseInt(mISO[1], 10);
+                            const mo = parseInt(mISO[2], 10);
+                            const dy = mISO[3] ? parseInt(mISO[3], 10) : 1;
+                            if (mo >= 1 && mo <= 12) dt = new Date(yr, mo - 1, dy, 12, 0, 0, 0);
+                        } else {
+                            const mBR = clean.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+                            if (mBR) {
+                                let p1 = parseInt(mBR[1], 10), p2 = parseInt(mBR[2], 10), y = parseInt(mBR[3], 10);
+                                if (y < 100) y += 2000;
+                                let d = p1, m = p2;
+                                if (p2 > 12) { m = p1; d = p2; }
+                                dt = new Date(y, m - 1, d, 12, 0, 0, 0);
+                            }
+                        }
+                    }
+                    if (!dt || isNaN(dt.getTime())) return null;
+                    const yr = dt.getFullYear();
+                    if (yr < 2020 || yr > 2035) return null;
+                    return {
+                        mesRef: `${yr}-${String(dt.getMonth() + 1).padStart(2, '0')}`,
+                        weekStr: String(this.getWeekNumber(dt)),
+                        dataFmt: `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${yr}`
+                    };
+                },
+
+                getPesquisaDoOperador(nomePesquisa, snapshot, opts = {}) {
+                    if (!snapshot || typeof snapshot !== 'object') return null;
+                    const items = snapshot.items || null;
+                    const index = snapshot.index || null;
+                    if (!items || !index || Object.keys(items).length === 0) return null;
+
+                    const normNome = (s) => this.fixEncoding(String(s || ''))
+                        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                        .toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
+
+                    let entryId = null;
+                    const matOp = opts.matricula || this.getMatriculaDoOperador(nomePesquisa);
+                    if (matOp) {
+                        const mClean = normNome(matOp);
+                        const mNoZero = mClean.replace(/^0+/, '');
+                        const mPad = mClean.padStart(6, '0');
+                        entryId = index[mClean] || (mNoZero && index[mNoZero]) || index[mPad] || null;
+                    }
+                    if (!entryId && nomePesquisa) {
+                        const nClean = normNome(nomePesquisa);
+                        entryId = index[nClean] || null;
+                        if (!entryId) {
+                            const partsT = nClean.split(/\s+/).filter(p => p.length > 2);
+                            if (partsT.length >= 2) {
+                                const allEntries = Object.entries(items);
+                                for (let i = 0; i < allEntries.length; i++) {
+                                    const [eid, ent] = allEntries[i];
+                                    const en = normNome(ent.nome || '');
+                                    if (!en) continue;
+                                    if (en === nClean || (en.includes(partsT[0]) && en.includes(partsT[partsT.length - 1]))) {
+                                        entryId = eid;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!entryId || !items[entryId]) return null;
+                    const entry = items[entryId];
+                    const regsAll = Array.isArray(entry.registros) ? entry.registros : [];
+                    const mesesFiltro = Array.isArray(opts.mesesFiltro) ? opts.mesesFiltro.filter(Boolean) : [];
+                    const ciclosFiltro = Array.isArray(opts.ciclosFiltro) ? opts.ciclosFiltro.filter(Boolean) : [];
+                    const hasTempoEnr = regsAll.some(r => r && (r.mesRef || r.weekStr));
+
+                    let regs = regsAll;
+                    if (hasTempoEnr && (mesesFiltro.length > 0 || ciclosFiltro.length > 0)) {
+                        const filtered = regsAll.filter(r => {
+                            if (mesesFiltro.length > 0 && r.mesRef && !mesesFiltro.includes(r.mesRef)) return false;
+                            if (ciclosFiltro.length > 0 && r.weekStr && !ciclosFiltro.includes(String(r.weekStr))) return false;
+                            return true;
+                        });
+                        if (filtered.length === 0) return null;
+                        regs = filtered;
+                    }
+
+                    if (regs.length === 0) {
+                        return { ...entry, tipo: snapshot.tipo };
+                    }
+
+                    if (snapshot.tipo === 'NPS') {
+                        const isAgg = snapshot.modo === 'agregado' || regs.some(r => r.isAgg);
+                        if (isAgg) {
+                            const soma = regs.reduce((a, r) => a + (Number(r.valor) || 0), 0);
+                            const score = parseFloat((soma / regs.length).toFixed(1));
+                            return {
+                                tipo: 'NPS',
+                                mat: entry.mat || '',
+                                nome: entry.nome || '',
+                                total: regs.length,
+                                promotores: 0,
+                                neutros: 0,
+                                detratores: 0,
+                                score,
+                                mediaBruta: score,
+                                isConsolidado: true,
+                                registros: regs
+                            };
+                        }
+                        let prom = 0, neu = 0, det = 0, soma = 0;
+                        regs.forEach(r => {
+                            const v = Number(r.valor);
+                            soma += v;
+                            if (v >= 9) prom++;
+                            else if (v >= 7) neu++;
+                            else det++;
+                        });
+                        const tot = regs.length;
+                        const score = parseFloat((((prom - det) / tot) * 100).toFixed(1));
+                        return {
+                            tipo: 'NPS',
+                            mat: entry.mat || '',
+                            nome: entry.nome || '',
+                            total: tot,
+                            promotores: prom,
+                            neutros: neu,
+                            detratores: det,
+                            score,
+                            mediaBruta: parseFloat((soma / tot).toFixed(2)),
+                            isConsolidado: false,
+                            registros: regs
+                        };
+                    }
+
+                    // CSAT
+                    const allSnapValsHaveRatio = Object.values(items).some(it =>
+                        Array.isArray(it?.registros) && it.registros.some(rg => Number(rg.valor) > 0 && Number(rg.valor) < 1)
+                    );
+                    const isRatioPctCsat = snapshot.modo !== 'agregado' && allSnapValsHaveRatio;
+                    const isAggCsat = snapshot.modo === 'agregado' || regs.some(r => r.isAgg) || isRatioPctCsat;
+                    const escalaMax = isAggCsat ? 100 : (snapshot.escalaMax || 5);
+                    if (isAggCsat) {
+                        const soma = regs.reduce((a, r) => {
+                            let v = Number(r.valor);
+                            if (isNaN(v)) return a;
+                            if (isRatioPctCsat && v <= 1.0001) v = v * 100;
+                            return a + v;
+                        }, 0);
+                        const pct = parseFloat((soma / regs.length).toFixed(1));
+                        return {
+                            tipo: 'CSAT',
+                            mat: entry.mat || '',
+                            nome: entry.nome || '',
+                            total: regs.length,
+                            satisfeitos: null,
+                            pct,
+                            mediaBruta: pct,
+                            isConsolidado: true,
+                            escalaMax: 100,
+                            registros: regs
+                        };
+                    }
+                    const limSat = escalaMax <= 1 ? 1 : (escalaMax <= 5 ? 4 : 8);
+                    let sat = 0, somaC = 0, validCnt = 0;
+                    regs.forEach(r => {
+                        const v = Number(r.valor);
+                        if (isNaN(v)) return;
+                        validCnt++;
+                        somaC += v;
+                        if (v >= limSat) sat++;
+                    });
+                    if (validCnt === 0) return null;
+                    const pctC = parseFloat(((sat / validCnt) * 100).toFixed(1));
+                    return {
+                        tipo: 'CSAT',
+                        mat: entry.mat || '',
+                        nome: entry.nome || '',
+                        total: validCnt,
+                        satisfeitos: sat,
+                        pct: pctC,
+                        mediaBruta: parseFloat((somaC / validCnt).toFixed(2)),
+                        isConsolidado: false,
+                        escalaMax,
+                        registros: regs
+                    };
+                },
+
+                computeQualidadeSatisfacaoStats(data, opts = {}) {
+                    if (!data || !data.operadores) return null;
+                    const npsSnap = opts.npsSnapshot || data.npsSnapshot || (app.config?.npsData && app.config.npsData.items ? app.config.npsData : null);
+                    const csatSnap = opts.csatSnapshot || data.csatSnapshot || (app.config?.csatData && app.config.csatData.items ? app.config.csatData : null);
+                    const hasNPS = Boolean(npsSnap && npsSnap.items && Object.keys(npsSnap.items).length > 0);
+                    const hasCSAT = Boolean(csatSnap && csatSnap.items && Object.keys(csatSnap.items).length > 0);
+                    if (!hasNPS && !hasCSAT) return null;
+
+                    const qc = (app.ui && typeof app.ui.getQuadCfg === 'function') ? app.ui.getQuadCfg() : { q1: 90, q2: 80, q3: 70 };
+                    const metaNota = Number(opts.metaNota !== undefined ? opts.metaNota : qc.q2) || 80;
+                    const metaCSAT = Number(opts.metaCSAT !== undefined ? opts.metaCSAT : (data.metaCSAT ?? app.config?.metaCSAT ?? 80));
+                    const metaNPS = Number(opts.metaNPS !== undefined ? opts.metaNPS : (data.metaNPS ?? app.config?.metaNPS ?? 50));
+
+                    let metricaAtiva = opts.metrica || app.ui?.pesquisaMetricaModo || '';
+                    if (metricaAtiva === 'nps' && !hasNPS) metricaAtiva = '';
+                    if (metricaAtiva === 'csat' && !hasCSAT) metricaAtiva = '';
+                    if (metricaAtiva === 'combinado' && (!hasNPS || !hasCSAT)) metricaAtiva = '';
+                    if (!metricaAtiva) {
+                        metricaAtiva = (hasCSAT && hasNPS) ? 'combinado' : (hasCSAT ? 'csat' : 'nps');
+                    }
+
+                    const mesesFiltro = opts.mesesFiltro || (Array.isArray(app.ui?.analiseFiltroMes) ? app.ui.analiseFiltroMes : []);
+                    const ciclosFiltro = opts.ciclosFiltro || (Array.isArray(app.ui?.analiseFiltroCiclo) ? app.ui.analiseFiltroCiclo : []);
+
+                    const operadoresResult = [];
+                    const opByNome = Object.create(null);
+                    const quadCounts = { Q1: 0, Q2: 0, Q3: 0, Q4: 0 };
+                    const quadLists = { Q1: [], Q2: [], Q3: [], Q4: [] };
+
+                    // Índices para Chave Atômica (Protocolo / Telefone + Data)
+                    const atomicProtoIndex = { nps: new Map(), csat: new Map() };
+                    const atomicTelDateIndex = { nps: new Map(), csat: new Map() };
+                    const indexAtomic = (snap, bucketKey) => {
+                        if (!snap || !snap.items) return;
+                        Object.entries(snap.items).forEach(([eid, ent]) => {
+                            (ent.registros || []).forEach(reg => {
+                                const rec = { ...reg, mat: ent.mat || '', nome: ent.nome || '', eid, tipo: snap.tipo, escalaMax: snap.escalaMax || (snap.tipo === 'NPS' ? 10 : 5) };
+                                if (reg.protocoloNorm) {
+                                    if (!atomicProtoIndex[bucketKey].has(reg.protocoloNorm)) atomicProtoIndex[bucketKey].set(reg.protocoloNorm, []);
+                                    atomicProtoIndex[bucketKey].get(reg.protocoloNorm).push(rec);
+                                }
+                                if (reg.telefoneNorm && reg.dataFmt) {
+                                    const tdKey = `${reg.telefoneNorm}|${reg.dataFmt}`;
+                                    if (!atomicTelDateIndex[bucketKey].has(tdKey)) atomicTelDateIndex[bucketKey].set(tdKey, []);
+                                    atomicTelDateIndex[bucketKey].get(tdKey).push(rec);
+                                }
+                            });
+                        });
+                    };
+                    if (hasNPS) indexAtomic(npsSnap, 'nps');
+                    if (hasCSAT) indexAtomic(csatSnap, 'csat');
+
+                    const atomicMatches = [];
+                    const divergenciasExtremas = [];
+                    const divergenciasPorOp = Object.create(null);
+                    const isPesqBaixaRegistro = (rec) => {
+                        if (rec.isAgg) return rec.tipo === 'NPS' ? Number(rec.valor) < 0 : Number(rec.valor) < 60;
+                        if (rec.tipo === 'NPS') return Number(rec.valor) <= 6;
+                        const lim = (rec.escalaMax || 5) <= 5 ? 2 : 5;
+                        return Number(rec.valor) <= lim;
+                    };
+                    const isPesqAltaRegistro = (rec) => {
+                        if (rec.isAgg) return rec.tipo === 'NPS' ? Number(rec.valor) >= 50 : Number(rec.valor) >= 80;
+                        if (rec.tipo === 'NPS') return Number(rec.valor) >= 9;
+                        const lim = (rec.escalaMax || 5) <= 5 ? 4 : 8;
+                        return Number(rec.valor) >= lim;
+                    };
+
+                    Object.values(data.operadores || {}).forEach(op => {
+                        if (!op || !op.nome) return;
+                        const mat = op.matricula || this.getMatriculaDoOperador(op.nome) || '';
+                        const npsObj = hasNPS ? this.getPesquisaDoOperador(op.nome, npsSnap, { matricula: mat, mesesFiltro, ciclosFiltro }) : null;
+                        const csatObj = hasCSAT ? this.getPesquisaDoOperador(op.nome, csatSnap, { matricula: mat, mesesFiltro, ciclosFiltro }) : null;
+
+                        // Audit Chave Atômica mesmo se operador tiver avaliações individuais
+                        const opProtoSeen = new Set();
+                        (op.avaliacoes || []).forEach((av, avIdx) => {
+                            const pNorm = av.protocolo ? this.normalizarProtocoloKey(av.protocolo) : '';
+                            const tNorm = av.telefone ? this.normalizarTelefoneKey(av.telefone) : '';
+                            const dFmt = av.dataLigacao || av.data || '';
+                            const tdKey = (tNorm && dFmt) ? `${tNorm}|${dFmt}` : '';
+                            const avCandidates = [];
+                            if (pNorm) {
+                                if (atomicProtoIndex.nps.has(pNorm)) atomicProtoIndex.nps.get(pNorm).forEach(r => avCandidates.push({ rec: r, via: 'Protocolo' }));
+                                if (atomicProtoIndex.csat.has(pNorm)) atomicProtoIndex.csat.get(pNorm).forEach(r => avCandidates.push({ rec: r, via: 'Protocolo' }));
+                            }
+                            if (tdKey) {
+                                if (atomicTelDateIndex.nps.has(tdKey)) atomicTelDateIndex.nps.get(tdKey).forEach(r => avCandidates.push({ rec: r, via: 'Telefone + Data' }));
+                                if (atomicTelDateIndex.csat.has(tdKey)) atomicTelDateIndex.csat.get(tdKey).forEach(r => avCandidates.push({ rec: r, via: 'Telefone + Data' }));
+                            }
+                            avCandidates.forEach(({ rec, via }) => {
+                                const dedup = `${avIdx}|${rec.tipo}|${rec.valor}|${via}|${rec.protocoloNorm || rec.telefoneNorm || ''}`;
+                                if (opProtoSeen.has(dedup)) return;
+                                opProtoSeen.add(dedup);
+                                const notaAv = Number(av.nota) || 0;
+                                const lowP = isPesqBaixaRegistro(rec);
+                                const highP = isPesqAltaRegistro(rec);
+                                let divTipo = null;
+                                if (notaAv >= 85 && lowP) divTipo = 'ALTA_QUALIDADE_CLIENTE_INSATISFEITO';
+                                else if (notaAv < 75 && highP) divTipo = 'BAIXA_QUALIDADE_CLIENTE_SATISFEITO';
+                                const matchObj = {
+                                    operador: op.nome,
+                                    matricula: mat || rec.mat || '-',
+                                    via,
+                                    protocolo: av.protocolo || rec.protocoloRaw || '',
+                                    telefone: av.telefone || rec.telefoneRaw || '',
+                                    data: dFmt || rec.dataFmt || '',
+                                    notaMonitoria: notaAv,
+                                    tipoPesquisa: rec.tipo,
+                                    valorPesquisa: rec.valor,
+                                    isAgg: !!rec.isAgg,
+                                    escalaMax: rec.escalaMax,
+                                    divergencia: divTipo,
+                                    monitor: av.monitor || '',
+                                    formName: av.formName || ''
+                                };
+                                atomicMatches.push(matchObj);
+                                if (divTipo) {
+                                    divergenciasExtremas.push(matchObj);
+                                    if (!divergenciasPorOp[op.nome]) divergenciasPorOp[op.nome] = [];
+                                    divergenciasPorOp[op.nome].push(matchObj);
+                                }
+                            });
+                        });
+
+                        const mediaNota = typeof op.media === 'number'
+                            ? op.media
+                            : (parseFloat(op.media) || (op.notas && op.notas.length ? op.notas.reduce((a, b) => a + b, 0) / op.notas.length : 0));
+
+                        let pesqValorExibido = null;
+                        let scorePesqNorm = null;
+                        let pesqAlta = false;
+                        let pesqFaixa = 'neutra';
+                        let pesqAmostra = 0;
+
+                        const npsNorm = (npsObj && typeof npsObj.score === 'number' && !isNaN(npsObj.score)) ? Math.max(0, Math.min(100, (npsObj.score + 100) / 2)) : null;
+                        const csatNorm = (csatObj && typeof csatObj.pct === 'number' && !isNaN(csatObj.pct)) ? Math.max(0, Math.min(100, csatObj.pct)) : null;
+                        const metaCombinado = parseFloat(((metaCSAT + ((metaNPS + 100) / 2)) / 2).toFixed(1));
+
+                        if (metricaAtiva === 'nps' && npsObj) {
+                            pesqValorExibido = npsObj.score;
+                            scorePesqNorm = npsNorm;
+                            pesqAmostra = npsObj.total;
+                            pesqAlta = npsObj.score >= metaNPS;
+                            pesqFaixa = npsObj.score >= metaNPS ? 'alta' : (npsObj.score >= Math.min(0, metaNPS - 25) ? 'neutra' : 'baixa');
+                        } else if (metricaAtiva === 'csat' && csatObj) {
+                            pesqValorExibido = csatObj.pct;
+                            scorePesqNorm = csatNorm;
+                            pesqAmostra = csatObj.total;
+                            pesqAlta = csatObj.pct >= metaCSAT;
+                            pesqFaixa = csatObj.pct >= metaCSAT ? 'alta' : (csatObj.pct >= Math.max(50, metaCSAT - 15) ? 'neutra' : 'baixa');
+                        } else if (metricaAtiva === 'combinado') {
+                            if (csatObj && npsObj) {
+                                scorePesqNorm = parseFloat(((csatNorm + npsNorm) / 2).toFixed(1));
+                                pesqValorExibido = scorePesqNorm;
+                                pesqAmostra = csatObj.total + npsObj.total;
+                                pesqAlta = scorePesqNorm >= metaCombinado;
+                                pesqFaixa = pesqAlta ? 'alta' : (scorePesqNorm >= Math.max(45, metaCombinado - 15) ? 'neutra' : 'baixa');
+                            } else if (csatObj) {
+                                pesqValorExibido = csatObj.pct;
+                                scorePesqNorm = csatNorm;
+                                pesqAmostra = csatObj.total;
+                                pesqAlta = csatObj.pct >= metaCSAT;
+                                pesqFaixa = csatObj.pct >= metaCSAT ? 'alta' : (csatObj.pct >= Math.max(50, metaCSAT - 15) ? 'neutra' : 'baixa');
+                            } else if (npsObj) {
+                                pesqValorExibido = npsObj.score;
+                                scorePesqNorm = npsNorm;
+                                pesqAmostra = npsObj.total;
+                                pesqAlta = npsObj.score >= metaNPS;
+                                pesqFaixa = npsObj.score >= metaNPS ? 'alta' : (npsObj.score >= Math.min(0, metaNPS - 25) ? 'neutra' : 'baixa');
+                            }
+                        }
+
+                        if (pesqValorExibido === null) return;
+
+                        const notaAlta = mediaNota >= metaNota;
+                        let quad = null;
+                        if (notaAlta && pesqAlta) {
+                            quad = { id: 'Q1', titulo: 'Encantador Real', diag: 'Fluxo cumprido e cliente satisfeito. Grupo de referência.', foco: 'Referência / Espelho', cor: 'emerald', hex: '#10b981' };
+                        } else if (!notaAlta && pesqAlta) {
+                            quad = { id: 'Q2', titulo: 'Falso Positivo', diag: 'Agrada o cliente, mas quebra regras críticas ou segurança.', foco: 'Treinamento / Conduta', cor: 'amber', hex: '#f59e0b' };
+                        } else if (notaAlta && !pesqAlta) {
+                            quad = { id: 'Q3', titulo: 'Técnico Impessoal', diag: 'Cumpre o checklist, mas falta conexão ou empatia no atendimento.', foco: 'Roteiro / Processo', cor: 'blue', hex: '#3b82f6' };
+                        } else {
+                            quad = { id: 'Q4', titulo: 'Detrator Crítico', diag: 'Falha técnica e relacional simultânea. Prioridade de ação.', foco: 'Treinamento / Conduta', cor: 'red', hex: '#ef4444' };
+                        }
+
+                        quadCounts[quad.id]++;
+                        const item = {
+                            nome: op.nome,
+                            matricula: mat || (csatObj?.mat || npsObj?.mat || '-'),
+                            mediaNota: parseFloat(mediaNota.toFixed(1)),
+                            qtdMonitorias: Array.isArray(op.notas) ? op.notas.length : 0,
+                            csat: csatObj,
+                            nps: npsObj,
+                            pesqValorExibido: parseFloat(Number(pesqValorExibido).toFixed(1)),
+                            scorePesqNorm: parseFloat(Number(scorePesqNorm).toFixed(1)),
+                            pesqAmostra,
+                            pesqAlta,
+                            pesqFaixa,
+                            quadSatisfacao: quad,
+                            divergencias: divergenciasPorOp[op.nome] || []
+                        };
+                        operadoresResult.push(item);
+                        opByNome[op.nome] = item;
+                        quadLists[quad.id].push(item);
+                    });
+
+                    // Médias consolidadas
+                    const totalOps = operadoresResult.length;
+                    const csatOps = operadoresResult.filter(o => o.csat);
+                    const npsOps = operadoresResult.filter(o => o.nps);
+                    const mediaCSAT = csatOps.length > 0 ? parseFloat((csatOps.reduce((a, o) => a + o.csat.pct, 0) / csatOps.length).toFixed(1)) : null;
+                    const mediaNPS = npsOps.length > 0 ? parseFloat((npsOps.reduce((a, o) => a + o.nps.score, 0) / npsOps.length).toFixed(1)) : null;
+
+                    return {
+                        hasNPS,
+                        hasCSAT,
+                        metricaAtiva,
+                        metaNota,
+                        metaCSAT,
+                        metaNPS,
+                        cortePesqExibido: metricaAtiva === 'nps' ? metaNPS : (metricaAtiva === 'csat' ? metaCSAT : parseFloat((((metaCSAT + ((metaNPS + 100) / 2)) / 2)).toFixed(1))),
+                        totalOps,
+                        mediaCSAT,
+                        mediaNPS,
+                        operadores: operadoresResult,
+                        opByNome,
+                        quadCounts,
+                        quadLists,
+                        treinCondutaOps: [...quadLists.Q2, ...quadLists.Q4],
+                        roteiroProcessoOps: [...quadLists.Q3],
+                        atomicMatches,
+                        divergenciasExtremas,
+                        divergenciasPorOp
+                    };
+                },
+
+                computeCruzamentoTriploStats(data, opts = {}) {
+                    if (!data || !data.operadores) return null;
+                    const tmaSnap = opts.tmaSnapshot || data.tmaSnapshot || (app.config?.tmaData && Object.keys(app.config.tmaData).length > 0 ? app.config.tmaData : null);
+                    if (!tmaSnap || Object.keys(tmaSnap).length === 0) return null;
+                    const satStats = this.computeQualidadeSatisfacaoStats(data, opts);
+                    if (!satStats || satStats.totalOps === 0) return null;
+
+                    const qc = (app.ui && typeof app.ui.getQuadCfg === 'function') ? app.ui.getQuadCfg() : { q2: 80 };
+                    const metaNota = Number(opts.metaNota !== undefined ? opts.metaNota : qc.q2) || 80;
+                    const metaTMA = Number(opts.metaTMA || data.metaTMA || app.config?.metaTMA || 360);
+
+                    const arquetiposDefs = [
+                        { id: 'A1', tmaOk: true, notaOk: true, pesqOk: true, titulo: 'Benchmark Sustentável', badge: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300', dot: 'bg-emerald-500', regra: 'TMA OK + Nota OK + Pesquisa OK', desc: 'Eficiência real sem perda de experiência.' },
+                        { id: 'A2', tmaOk: true, notaOk: true, pesqOk: false, titulo: 'Eficiência Tóxica / Robô', badge: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300', dot: 'bg-amber-500', regra: 'TMA OK + Nota OK + Pesquisa Baixa', desc: 'Bate meta de tempo e script, mas atende de forma mecânica ou encerra antes de resolver a dor.' },
+                        { id: 'A3', tmaOk: false, notaOk: true, pesqOk: true, titulo: 'Investimento Saudável', badge: 'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border-teal-300', dot: 'bg-teal-500', regra: 'TMA Alto + Nota OK + Pesquisa OK', desc: 'Estoura o tempo, mas converte os segundos extras em encantamento e resolução.' },
+                        { id: 'A4', tmaOk: false, notaOk: true, pesqOk: false, titulo: 'Prolixo Improdutivo', badge: 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border-purple-300', dot: 'bg-purple-500', regra: 'TMA Alto + Nota OK + Pesquisa Baixa', desc: 'Demora no atendimento, segue o script, mas cansa o cliente.' },
+                        { id: 'A5', tmaOk: true, notaOk: false, pesqOk: true, titulo: 'Atalho Arriscado', badge: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 border-sky-300', dot: 'bg-sky-500', regra: 'TMA OK + Nota Baixa + Pesquisa OK', desc: 'Pula etapas obrigatórias para ser rápido e agradar.' },
+                        { id: 'A6', tmaOk: true, notaOk: false, pesqOk: false, titulo: 'Despachador Detrator', badge: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300', dot: 'bg-rose-500', regra: 'TMA OK + Nota Baixa + Pesquisa Baixa', desc: 'Desliga rápido, erra o processo e derruba o NPS/CSAT.' },
+                        { id: 'A7', tmaOk: false, notaOk: false, pesqOk: true, titulo: 'Carisma sem Processo', badge: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border-indigo-300', dot: 'bg-indigo-500', regra: 'TMA Alto + Nota Baixa + Pesquisa OK', desc: 'Boa relação com o cliente, mas sem domínio técnico/sistêmico.' },
+                        { id: 'A8', tmaOk: false, notaOk: false, pesqOk: false, titulo: 'Ineficiência Pura', badge: 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300 border-red-300', dot: 'bg-red-600', regra: 'TMA Alto + Nota Baixa + Pesquisa Baixa', desc: 'Consome mais tempo de operação, erra o fluxo e gera detratores.' }
+                    ];
+
+                    const arquetipoBuckets = Object.fromEntries(arquetiposDefs.map(a => [a.id, { ...a, operadores: [] }]));
+                    const tmaMinValidoSeg = Number(opts.tmaMinValidoSeg || 90);
+                    const operadoresTriplo = [];
+                    const opTriploMap = Object.create(null);
+
+                    satStats.operadores.forEach(satOp => {
+                        const tmaObj = this.getTMADoOperador(satOp.nome, tmaSnap);
+                        if (!tmaObj || !tmaObj.tmaSegundos || tmaObj.tmaSegundos <= 0) return;
+
+                        const tmaSeg = tmaObj.tmaSegundos;
+                        const tmaAtipico = tmaSeg < tmaMinValidoSeg;
+                        const tmaOk = !tmaAtipico && tmaSeg <= metaTMA;
+                        const notaOk = satOp.mediaNota >= metaNota;
+                        const pesqOk = satOp.pesqAlta;
+                        const arqDef = tmaAtipico
+                            ? { id: 'OUTLIER', titulo: 'Amostra Atípica (TMA < 01:30)', badge: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300', dot: 'bg-amber-500', regra: 'TMA médio inferior a 01:30', desc: 'Possível chamada caída ou transferida; bônus de tempo neutralizado.' }
+                            : (arquetiposDefs.find(a => a.tmaOk === tmaOk && a.notaOk === notaOk && a.pesqOk === pesqOk) || arquetiposDefs[7]);
+
+                        const tmaAderenciaBruta = tmaAtipico
+                            ? 0
+                            : (tmaSeg <= metaTMA
+                                ? 100
+                                : Math.max(0, 100 - ((tmaSeg - metaTMA) / Math.max(1, metaTMA)) * 100));
+                        // Trava de elegibilidade: bônus de 20% do TMA só conta se Qualidade >= meta e Pesquisa dentro da meta (e TMA válido >= 01:30)
+                        const elegivelBonusTma = !tmaAtipico && notaOk && pesqOk;
+                        const tmaAderencia = elegivelBonusTma ? tmaAderenciaBruta : 0;
+                        const ier = parseFloat((0.40 * satOp.mediaNota + 0.40 * satOp.scorePesqNorm + 0.20 * tmaAderencia).toFixed(1));
+                        const volumeTotal = Math.max(1, satOp.qtdMonitorias + satOp.pesqAmostra);
+
+                        const rowObj = {
+                            ...satOp,
+                            tmaSegundos: tmaSeg,
+                            tmaFormatado: this.formatSecondsToTMA(tmaSeg),
+                            tmaAtipico,
+                            elegivelBonusTma,
+                            tmaOk,
+                            notaOk,
+                            pesqOk,
+                            tmaAderenciaBruta: parseFloat(tmaAderenciaBruta.toFixed(1)),
+                            tmaAderencia: parseFloat(tmaAderencia.toFixed(1)),
+                            ier,
+                            volumeTotal,
+                            arquetipo: arqDef
+                        };
+                        operadoresTriplo.push(rowObj);
+                        opTriploMap[satOp.nome] = rowObj;
+                        if (!tmaAtipico && arquetipoBuckets[arqDef.id]) {
+                            arquetipoBuckets[arqDef.id].operadores.push(rowObj);
+                        }
+                    });
+
+                    if (operadoresTriplo.length === 0) return null;
+                    operadoresTriplo.sort((a, b) => (a.tmaAtipico ? 1 : 0) - (b.tmaAtipico ? 1 : 0) || b.ier - a.ier || b.mediaNota - a.mediaNota);
+                    const validIerOps = operadoresTriplo.filter(o => !o.tmaAtipico);
+                    const mediaIER = validIerOps.length > 0
+                        ? parseFloat((validIerOps.reduce((a, o) => a + o.ier, 0) / validIerOps.length).toFixed(1))
+                        : parseFloat((operadoresTriplo.reduce((a, o) => a + o.ier, 0) / operadoresTriplo.length).toFixed(1));
+
+                    return {
+                        metaNota,
+                        metaTMA,
+                        metaTmaFmt: this.formatSecondsToTMA(metaTMA),
+                        tmaMinValidoSeg,
+                        qtdTmaAtipico: operadoresTriplo.length - validIerOps.length,
+                        satStats,
+                        arquetiposDefs,
+                        arquetipoBuckets,
+                        operadores: operadoresTriplo,
+                        opTriploMap,
+                        mediaIER
+                    };
+                },
+
+                computeCap6Analytics(data, opts = {}) {
+                    if (!data || !data.operadores) return null;
+                    const tmaSnap = opts.tmaSnapshot || data.tmaSnapshot || (app.config?.tmaData && Object.keys(app.config.tmaData).length > 0 ? app.config.tmaData : null);
+                    if (!tmaSnap || Object.keys(tmaSnap).length === 0) return null;
+
+                    const qc = (app.ui && typeof app.ui.getQuadCfg === 'function') ? app.ui.getQuadCfg() : { q2: 80 };
+                    const metaNota = Number(opts.metaNota !== undefined ? opts.metaNota : qc.q2) || 80;
+                    const metaTMA = Number(opts.metaTMA || data.metaTMA || app.config?.metaTMA || 360);
+                    const mc = (app.ui && typeof app.ui.getMatCfg === 'function') ? app.ui.getMatCfg() : { m1: 90, m2: 180, m3: 365, nomeM1: 'BABY', nomeM2: 'Júnior', nomeM3: 'Pleno', nomeM4: 'Veterano' };
+                    const localSnap = data.localSnapshot && Object.keys(data.localSnapshot).length > 0 ? data.localSnapshot : null;
+                    const satStats = this.computeQualidadeSatisfacaoStats ? this.computeQualidadeSatisfacaoStats(data, opts) : null;
+                    const triStats = (satStats && satStats.totalOps > 0 && this.computeCruzamentoTriploStats) ? this.computeCruzamentoTriploStats(data, opts) : null;
+                    const mesesAll = Array.isArray(data.mesesDisponiveis) ? [...data.mesesDisponiveis].sort() : [];
+                    const ciclosAll = Array.isArray(data.ciclosDisponiveis) ? [...data.ciclosDisponiveis].sort((a, b) => parseInt(a, 10) - parseInt(b, 10)) : [];
+
+                    const quadErros = {
+                        Q1: { criticos: {}, comuns: {}, fbAplicado: 0, fbTotal: 0, critAval: 0, totalAval: 0, ops: 0 },
+                        Q2: { criticos: {}, comuns: {}, fbAplicado: 0, fbTotal: 0, critAval: 0, totalAval: 0, ops: 0 },
+                        Q3: { criticos: {}, comuns: {}, fbAplicado: 0, fbTotal: 0, critAval: 0, totalAval: 0, ops: 0 },
+                        Q4: { criticos: {}, comuns: {}, fbAplicado: 0, fbTotal: 0, critAval: 0, totalAval: 0, ops: 0 }
+                    };
+                    const prevQuadCounts = { Q1: 0, Q2: 0, Q3: 0, Q4: 0, total: 0 };
+                    const opsComTMA = [];
+                    let somaTMA = 0, somaNota = 0;
+
+                    Object.values(data.operadores || {}).forEach(op => {
+                        const tmaObj = this.getTMADoOperador(op.nome, tmaSnap);
+                        if (!tmaObj || !tmaObj.tmaSegundos || tmaObj.tmaSegundos <= 0) return;
+
+                        const avals = Array.isArray(op.avaliacoes) ? op.avaliacoes : [];
+                        const qtdAvals = Math.max(1, (Array.isArray(op.notas) && op.notas.length) || avals.length || 1);
+                        const media = typeof op.media === 'number' ? op.media : (parseFloat(op.media) || (op.notas && op.notas.length ? op.notas.reduce((a, b) => a + b, 0) / op.notas.length : 0));
+                        const quad = this.classificarQuadranteTMA(media, tmaObj.tmaSegundos, metaNota, metaTMA);
+                        if (!quad) return;
+
+                        const diasCasa = this.getTempoCasaDoOperador(op.nome);
+                        let maturidade = 'Não Mapeado';
+                        if (diasCasa !== null && diasCasa !== undefined && !isNaN(Number(diasCasa))) {
+                            const dNum = Number(diasCasa);
+                            if (dNum <= mc.m1) maturidade = mc.nomeM1 || 'BABY';
+                            else if (dNum <= mc.m2) maturidade = mc.nomeM2 || 'Júnior';
+                            else if (dNum <= mc.m3) maturidade = mc.nomeM3 || 'Pleno';
+                            else maturidade = mc.nomeM4 || 'Veterano';
+                        }
+
+                        const modalidade = localSnap ? (this.getLocalTrabalhoDoOperador(op.nome, localSnap) || 'Não Mapeado') : 'Não Mapeado';
+                        const fb = op.feedbacks || {};
+                        const fbAplic = Number(fb.aplicado || 0);
+                        const fbNaoAplic = Number(fb.nao_aplicado || 0);
+                        const fbMon = Number(fb.monitorado || 0);
+                        const fbTot = fbAplic + fbNaoAplic + fbMon;
+                        const feedbackStatus = fbTot === 0
+                            ? 'Sem Registro'
+                            : (fbAplic >= fbTot ? 'Aplicado 100%' : (fbAplic > 0 ? 'Parcial / Misto' : (fbNaoAplic > 0 ? 'Remoto / Não Aplic.' : 'Pendente')));
+
+                        // Ponto anterior para Vetor de Evolução Temporal (Caps 1 e 3)
+                        let prevNota = null;
+                        let prevTmaSeg = null;
+                        let prevPeriodoLbl = '';
+                        const histM = (data.operadoresEvolutivo && data.operadoresEvolutivo[op.nome]) || {};
+                        const mesesOp = mesesAll.filter(m => histM[m] && histM[m].count > 0);
+                        if (mesesOp.length >= 2) {
+                            const mPrev = mesesOp[mesesOp.length - 2];
+                            const mCur = mesesOp[mesesOp.length - 1];
+                            prevNota = parseFloat((histM[mPrev].soma / histM[mPrev].count).toFixed(1));
+                            prevPeriodoLbl = (app.ui && app.ui.formatMonthLabel) ? app.ui.formatMonthLabel(mPrev).substring(0, 3) : mPrev;
+                            if (tmaObj.porMes && tmaObj.porMes[mPrev] > 0) prevTmaSeg = tmaObj.porMes[mPrev];
+                            else prevTmaSeg = tmaObj.tmaAnteriorSegundos || tmaObj.tmaSegundos;
+                            const curTmaFromMes = (tmaObj.porMes && tmaObj.porMes[mCur] > 0) ? tmaObj.porMes[mCur] : null;
+                            if (curTmaFromMes) tmaObj._curTmaPeriodo = curTmaFromMes;
+                        } else {
+                            const histC = (data.operadoresCicloEvolutivo && data.operadoresCicloEvolutivo[op.nome]) || {};
+                            const wksOp = ciclosAll.filter(w => histC[w] && histC[w].count > 0);
+                            if (wksOp.length >= 2) {
+                                const wPrev = wksOp[wksOp.length - 2];
+                                prevNota = parseFloat((histC[wPrev].soma / histC[wPrev].count).toFixed(1));
+                                prevPeriodoLbl = 'S' + wPrev;
+                                prevTmaSeg = tmaObj.tmaAnteriorSegundos || tmaObj.tmaSegundos;
+                            } else if (avals.length >= 2) {
+                                const mid = Math.floor(avals.length / 2);
+                                const firstHalf = avals.slice(0, mid);
+                                prevNota = parseFloat((firstHalf.reduce((s, av) => s + (Number(av.nota) || 0), 0) / firstHalf.length).toFixed(1));
+                                prevPeriodoLbl = '1ª metade';
+                                prevTmaSeg = tmaObj.tmaAnteriorSegundos || tmaObj.tmaSegundos;
+                            }
+                        }
+
+                        const prevQuad = prevNota !== null ? this.classificarQuadranteTMA(prevNota, prevTmaSeg || tmaObj.tmaSegundos, metaNota, metaTMA) : null;
+                        if (prevQuad) {
+                            prevQuadCounts[prevQuad.id]++;
+                            prevQuadCounts.total++;
+                        }
+
+                        // Raiz dos erros por quadrante
+                        const qb = quadErros[quad.id];
+                        qb.ops++;
+                        qb.fbAplicado += fbAplic;
+                        qb.fbTotal += fbTot;
+                        let opCritCount = 0;
+                        let opCritAvals = 0;
+                        avals.forEach(av => {
+                            qb.totalAval++;
+                            let avTeveCrit = false;
+                            (av.perguntas || []).forEach(p => {
+                                const aU = this.fixEncoding(String(p.a || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+                                const isSim = aU === 'SIM' || aU === 'S' || aU.startsWith('SIM ');
+                                const isNao = aU === 'NAO' || aU === 'N' || aU.startsWith('NAO');
+                                if ((p.p === 100 || p.p === 0) && isSim) {
+                                    qb.criticos[p.q] = (qb.criticos[p.q] || 0) + 1;
+                                    opCritCount++;
+                                    avTeveCrit = true;
+                                } else if (p.p !== 100 && p.p !== 0 && isNao) {
+                                    qb.comuns[p.q] = (qb.comuns[p.q] || 0) + 1;
+                                }
+                            });
+                            if (avTeveCrit) {
+                                qb.critAval++;
+                                opCritAvals++;
+                            }
+                        });
+
+                        const bubbleR = parseFloat(Math.max(4.5, Math.min(13.5, 3.4 + Math.sqrt(qtdAvals) * 1.85)).toFixed(1));
+                        const satOp = satStats && satStats.opByNome ? satStats.opByNome[op.nome] : null;
+                        const triOp = triStats && triStats.opTriploMap ? triStats.opTriploMap[op.nome] : null;
+                        const pesqLabelMap = { alta: 'Acima da Meta', neutra: 'Zona Neutra', baixa: 'Detrator / Baixa' };
+                        const pesqLabel = satOp ? (pesqLabelMap[satOp.pesqFaixa] || 'Zona Neutra') : 'Sem Pesquisa';
+
+                        opsComTMA.push({
+                            nome: op.nome,
+                            matricula: tmaObj.mat || this.getMatriculaDoOperador(op.nome) || '-',
+                            media: parseFloat(media.toFixed(1)),
+                            tmaSegundos: tmaObj.tmaSegundos,
+                            tmaFormatado: this.formatSecondsToTMA(tmaObj.tmaSegundos),
+                            tmaAtipico: tmaObj.tmaSegundos < 90,
+                            qtdAvals,
+                            critAval: opCritCount,
+                            critAvals: opCritAvals,
+                            r: bubbleR,
+                            quad,
+                            diasCasa,
+                            maturidade,
+                            modalidade,
+                            feedbackStatus,
+                            pesqFaixa: satOp ? satOp.pesqFaixa : 'sem_pesquisa',
+                            pesqLabel,
+                            csatPct: satOp && satOp.csat ? satOp.csat.pct : null,
+                            npsScore: satOp && satOp.nps ? satOp.nps.score : null,
+                            ier: triOp ? triOp.ier : null,
+                            elegivelBonusTma: triOp ? triOp.elegivelBonusTma : null,
+                            arquetipoTitulo: triOp ? triOp.arquetipo.titulo : null,
+                            fbRate: fbTot > 0 ? parseFloat(((fbAplic / fbTot) * 100).toFixed(1)) : null,
+                            prevNota,
+                            prevTmaSeg,
+                            prevTmaFmt: prevTmaSeg ? this.formatSecondsToTMA(prevTmaSeg) : null,
+                            prevPeriodoLbl,
+                            prevQuad
+                        });
+                        somaTMA += tmaObj.tmaSegundos;
+                        somaNota += media;
+                    });
+
+                    const formatTop = (obj, limit = 15) => Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, limit).map(([q, qtd]) => ({ q, qtd }));
+                    const raizPorQuadrante = {};
+                    ['Q1', 'Q2', 'Q3', 'Q4'].forEach(qid => {
+                        const qb = quadErros[qid];
+                        raizPorQuadrante[qid] = {
+                            ops: qb.ops,
+                            totalAval: qb.totalAval,
+                            taxaFbPct: qb.fbTotal > 0 ? parseFloat(((qb.fbAplicado / qb.fbTotal) * 100).toFixed(1)) : null,
+                            taxaCritPct: qb.totalAval > 0 ? parseFloat(((qb.critAval / qb.totalAval) * 100).toFixed(1)) : 0,
+                            topDesvios: formatTop(qb.comuns, 15),
+                            topCriticas: formatTop(qb.criticos, 15)
+                        };
+                    });
+
+                    // Deltas em p.p. vs periodo anterior
+                    const curTotal = opsComTMA.length || 1;
+                    const deltaPP = {};
+                    ['Q1', 'Q2', 'Q3', 'Q4'].forEach(qid => {
+                        const curPct = (quadErros[qid].ops / curTotal) * 100;
+                        if (prevQuadCounts.total >= 2) {
+                            const prevPct = (prevQuadCounts[qid] / prevQuadCounts.total) * 100;
+                            deltaPP[qid] = parseFloat((curPct - prevPct).toFixed(1));
+                        } else {
+                            deltaPP[qid] = null;
+                        }
+                    });
+
+                    // Resumo por lente para exposicao estrutural instantanea
+                    const summarizeBy = (keyFn) => {
+                        const map = Object.create(null);
+                        opsComTMA.forEach(o => {
+                            const k = keyFn(o) || 'Não Mapeado';
+                            if (!map[k]) map[k] = { label: k, ops: 0, somaNota: 0, somaTma: 0, critOps: 0, avals: 0 };
+                            map[k].ops++;
+                            map[k].somaNota += o.media;
+                            map[k].somaTma += o.tmaSegundos;
+                            map[k].avals += o.qtdAvals;
+                            if (o.critAvals > 0) map[k].critOps += o.critAvals;
+                        });
+                        return Object.values(map).map(g => ({
+                            label: g.label,
+                            ops: g.ops,
+                            mediaNota: parseFloat((g.somaNota / g.ops).toFixed(1)),
+                            tmaMedioSeg: Math.round(g.somaTma / g.ops),
+                            tmaMedioFmt: this.formatSecondsToTMA(Math.round(g.somaTma / g.ops)),
+                            taxaCritPct: g.avals > 0 ? parseFloat(((g.critOps / g.avals) * 100).toFixed(1)) : 0
+                        }));
+                    };
+
+                    return {
+                        opsComTMA,
+                        totalOpsTMA: opsComTMA.length,
+                        mediaGeralTMA: opsComTMA.length ? Math.round(somaTMA / opsComTMA.length) : 0,
+                        mediaGeralNota: opsComTMA.length ? parseFloat((somaNota / opsComTMA.length).toFixed(1)) : 0,
+                        metaNota,
+                        metaTMA,
+                        metaTmaFmt: this.formatSecondsToTMA(metaTMA),
+                        raizPorQuadrante,
+                        deltaPP,
+                        hasTrajetoria: opsComTMA.some(o => o.prevNota !== null),
+                        hasLocal: Boolean(localSnap),
+                        hasPesquisa: Boolean(satStats && satStats.totalOps > 0),
+                        mediaIER: triStats ? triStats.mediaIER : null,
+                        lenteResumo: {
+                            modalidade: summarizeBy(o => o.modalidade),
+                            maturidade: summarizeBy(o => o.maturidade),
+                            feedback: summarizeBy(o => o.feedbackStatus),
+                            pesquisa: summarizeBy(o => o.pesqLabel)
+                        }
+                    };
                 },
 
                 fixEncoding(str) {
@@ -4741,12 +5548,17 @@ storage: {
                     }
                 },
                 notify(userId, title, message, type = 'info') {
-                    app.utils.playCuteSound(); // Toca o som fofo sempre que for chamado!
                     const id = 'notif_' + Date.now() + Math.floor(Math.random()*1000);
                     if (!app.notificationsList) app.notificationsList = {};
                     app.notificationsList[id] = { id, userId, title, message, type, read: false, timestamp: Date.now() };
                     app.storage.saveNotifications();
-                    if (!userId || (app.currentUser && app.currentUser.matricula === userId) || (app.isAdmin && userId === 'admin')) {
+                    const uidNorm = String(userId || '').trim().toUpperCase();
+                    const curMatNorm = String(app.currentUser?.matricula || '').trim().toUpperCase();
+                    const isForMe = !uidNorm || (curMatNorm && uidNorm === curMatNorm) || (app.isAdmin && (uidNorm === 'ADM' || uidNorm === 'ADMIN'));
+                    if (isForMe) {
+                        if (app.utils && typeof app.utils.playCuteSound === 'function') {
+                            app.utils.playCuteSound();
+                        }
                         this.sendBrowserNotification(title, message);
                     }
                 },
@@ -22145,7 +22957,7 @@ storage: {
                 ],
                 menusAdmin: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
-                    { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'visao_gerencial_dev', label:'Painel 360° (Dev)'}, {id:'dashboard_adm', label:'Bônus & Metas'}, {id:'analitico_visao_geral', label:'Setorial (RH)'}, {id:'hierarquia', label:'Equipe & Hierarquia'}, {id:'span_operacoes', label:'Cobertura (Span)'}, {id:'implantacao_ia', label:'Harmony IA'}, {id:'meu_painel', label:'Meu Painel'}] },
+                    { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'visao_gerencial_dev', label:'Painel 360°'}, {id:'dashboard_adm', label:'Bônus & Metas'}, {id:'analitico_visao_geral', label:'Setorial (RH)'}, {id:'hierarquia', label:'Equipe & Hierarquia'}, {id:'span_operacoes', label:'Cobertura (Span)'}, {id:'implantacao_ia', label:'Harmony IA'}, {id:'meu_painel', label:'Meu Painel'}] },
                     { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Relatório de Pesquisas'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
                     { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'gestao_laudos', label:'Gestão de Laudos'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Guias', icon: 'fa-book-open', items: [{id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Calc. Produtividade'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
@@ -22203,12 +23015,16 @@ storage: {
                             if (!base.includes('treinamentos')) base.push('treinamentos');
                         }
                         if (g !== 'Dev') {
-                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
+                            base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
                         } else {
-                            if (!base.includes('visao_gerencial_dev')) base.push('visao_gerencial_dev');
                             if (!base.includes('bi_banco_horas')) base.push('bi_banco_horas');
                             if (!base.includes('mint_zen_teste')) base.push('mint_zen_teste');
                             if (!base.includes('ata_diaria_dev')) base.push('ata_diaria_dev');
+                        }
+                        if (g === 'Dev' || g === 'Gerente') {
+                            if (!base.includes('visao_gerencial_dev')) base.push('visao_gerencial_dev');
+                        } else {
+                            base = base.filter(id => id !== 'visao_gerencial_dev');
                         }
                         if (g === 'R&S') {
                             base = base.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev' && id !== 'ata_diaria_dev' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'demandas_gestores' && id !== 'gestao_laudos' && id !== 'laudos_atendimento');
@@ -22304,12 +23120,16 @@ storage: {
                     if (['Gestor', 'Dev', 'Treinamento', 'Jovem Aprendiz', 'Gerente'].includes(tipo)) {
                         const adminOnlyIds = ['visao_gerencial_dev', 'dashboard_adm', 'analitico_visao_geral', 'hierarquia', 'span_operacoes', 'gestao_laudos', 'gestao_equipe', 'cadastros', 'import_monitorias', 'gestao_impressoes', 'validar_acoes', 'configuracoes', 'gestao_atas', 'harmony', 'teste_duolingo', 'bi_banco_horas', 'pdca_teste', 'chamados_glpi', 'mint_zen_teste', 'apresentacao_dental_uni', 'faltas_integracao'];
                         if (tipo !== 'Dev') {
-                            savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
+                            savedTabs = savedTabs.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
                         } else {
-                            if (!savedTabs.includes('visao_gerencial_dev')) savedTabs.push('visao_gerencial_dev');
                             if (!savedTabs.includes('ata_diaria_dev')) savedTabs.push('ata_diaria_dev');
                             if (!savedTabs.includes('bi_banco_horas')) savedTabs.push('bi_banco_horas');
                             if (!savedTabs.includes('mint_zen_teste')) savedTabs.push('mint_zen_teste');
+                        }
+                        if (tipo === 'Dev' || tipo === 'Gerente') {
+                            if (!savedTabs.includes('visao_gerencial_dev')) savedTabs.push('visao_gerencial_dev');
+                        } else {
+                            savedTabs = savedTabs.filter(id => id !== 'visao_gerencial_dev');
                         }
                         savedTabs = savedTabs.filter(id => id !== 'demandas_gestores');
                         if (!['Gestor', 'Gerente', 'Dev'].includes(tipo)) {
@@ -22328,7 +23148,8 @@ storage: {
                         if (!hasAnyAdminSaved || savedTabs.length <= 2) {
                             const merged = [...new Set([...savedTabs, ...presetTabs])].filter(id => id !== 'demandas_gestores');
                             if (tipo === 'Dev') return merged;
-                            if (['Gestor', 'Gerente'].includes(tipo)) return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
+                            if (tipo === 'Gerente') return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste');
+                            if (tipo === 'Gestor') return merged.filter(id => id !== 'bi_banco_horas' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
                             return merged.filter(id => id !== 'bi_banco_horas' && id !== 'pdca_teste' && id !== 'chamados_glpi' && id !== 'gestao_laudos' && id !== 'mint_zen_teste' && id !== 'visao_gerencial_dev');
                         }
                         if (['Gestor', 'Gerente', 'Dev', 'Jovem Aprendiz'].includes(tipo) && !savedTabs.includes('hierarquia')) savedTabs.push('hierarquia');
@@ -23891,190 +24712,223 @@ storage: {
                         }
                     }, 'motivos');
 
-                    // 7) Dispersão Nota vs. TMA (Scatter Plot dos 4 Quadrantes Operacionais)
+                    // 7) Dispersão Nota vs. TMA (Bolhas Ponderadas + Lentes de Segmentação + Vetores de Trajetória)
                     safe(() => {
-                        const el = document.getElementById('chart-tma-dispersao');
-                        if (!el) return;
-                        const tmaSnapshot = data ? (data.tmaSnapshot || (app.config.tmaData && Object.keys(app.config.tmaData).length > 0 ? app.config.tmaData : null)) : null;
-                        if (!tmaSnapshot || Object.keys(tmaSnapshot).length === 0) return;
+                        if (typeof app.ui._renderTmaDispersaoChart === 'function') {
+                            app.ui._renderTmaDispersaoChart(data, { textColor, gridColor, pctTick, tt });
+                        }
+                    }, 'tmaDispersao');
 
-                        const metaNota = app.ui.getQuadCfg ? app.ui.getQuadCfg().q2 : 80;
-                        const metaTMA = (data && data.metaTMA) || app.config?.metaTMA || 360;
+                    // 9) Qualidade vs. Voz do Cliente: Barras Horizontais Agrupadas (Qualidade vs Satisfacao por faixa)
+                    safe(() => {
+                        const elSat = document.getElementById('chart-qualidade-satisfacao');
+                        if (!elSat || !app.utils || typeof app.utils.computeQualidadeSatisfacaoStats !== 'function') return;
+                        const stats = app.utils.computeQualidadeSatisfacaoStats(data);
+                        if (!stats || stats.totalOps === 0) return;
 
-                        const q1Pts = [], q2Pts = [], q3Pts = [], q4Pts = [];
-                        Object.values(data.operadores || {}).forEach(op => {
-                            const tmaObj = app.utils.getTMADoOperador(op.nome, tmaSnapshot);
-                            if (tmaObj && tmaObj.tmaSegundos > 0) {
-                                const media = typeof op.media === 'number' ? op.media : (op.notas && op.notas.length ? op.notas.reduce((a, b) => a + b, 0) / op.notas.length : 0);
-                                const quad = app.utils.classificarQuadranteTMA(media, tmaObj.tmaSegundos, metaNota, metaTMA);
-                                const pt = {
-                                    x: tmaObj.tmaSegundos,
-                                    y: parseFloat(media.toFixed(1)),
-                                    nome: op.nome,
-                                    matricula: tmaObj.mat || app.utils.getMatriculaDoOperador(op.nome) || '-',
-                                    tmaFmt: app.utils.formatSecondsToTMA(tmaObj.tmaSegundos),
-                                    quadId: quad.id,
-                                    quadLabel: quad.quadrante,
-                                    diasCasa: app.utils.getTempoCasaDoOperador(op.nome)
-                                };
-                                if (quad.id === 'Q1') q1Pts.push(pt);
-                                else if (quad.id === 'Q2') q2Pts.push(pt);
-                                else if (quad.id === 'Q3') q3Pts.push(pt);
-                                else q4Pts.push(pt);
+                        const quadDefs = [
+                            { id: 'Q1', label: 'Encantador Real' },
+                            { id: 'Q2', label: 'Falso Positivo' },
+                            { id: 'Q3', label: 'Técnico Impessoal' },
+                            { id: 'Q4', label: 'Detrator Crítico' }
+                        ];
+                        const mediasNota = [];
+                        const mediasSatNorm = [];
+                        const contagens = [];
+                        quadDefs.forEach(qd => {
+                            const list = (stats.quadLists && stats.quadLists[qd.id]) || [];
+                            contagens.push(list.length);
+                            if (list.length === 0) {
+                                mediasNota.push(0);
+                                mediasSatNorm.push(0);
+                            } else {
+                                mediasNota.push(parseFloat((list.reduce((a, o) => a + o.mediaNota, 0) / list.length).toFixed(1)));
+                                mediasSatNorm.push(parseFloat((list.reduce((a, o) => a + o.scorePesqNorm, 0) / list.length).toFixed(1)));
                             }
                         });
 
-                        const todosPts = [...q1Pts, ...q2Pts, ...q3Pts, ...q4Pts];
-                        if (todosPts.length === 0) return;
+                        const satSeriesLabel = stats.metricaAtiva === 'nps'
+                            ? 'NPS Normalizado (0-100)'
+                            : (stats.metricaAtiva === 'csat' ? '% CSAT Médio' : 'Satisfação Combinada (%)');
 
-                        const allX = todosPts.map(p => p.x);
-                        const allY = todosPts.map(p => p.y);
-                        const minX = Math.max(0, Math.floor(Math.min(...allX, metaTMA) * 0.8));
-                        const maxX = Math.ceil(Math.max(...allX, metaTMA) * 1.15);
-                        const minY = Math.max(0, Math.floor((Math.min(...allY, metaNota) - 5) / 5) * 5);
-                        const maxY = 100;
-
-                        if (window.chartTmaDispersao) window.chartTmaDispersao.destroy();
-                        window.chartTmaDispersao = new Chart(el, {
-                            type: 'scatter',
+                        if (window.chartQualidadeSatisfacao) window.chartQualidadeSatisfacao.destroy();
+                        window.chartQualidadeSatisfacao = new Chart(elSat, {
+                            type: 'bar',
                             data: {
+                                labels: quadDefs.map((q, i) => `${q.label} (${contagens[i]})`),
                                 datasets: [
                                     {
-                                        label: `Q1 · Benchmark (${q1Pts.length})`,
-                                        data: q1Pts,
-                                        backgroundColor: 'rgba(16, 185, 129, 0.85)',
-                                        borderColor: '#10b981',
-                                        borderWidth: 2,
-                                        pointRadius: 6,
-                                        pointHoverRadius: 9
-                                    },
-                                    {
-                                        label: `Q2 · Prolixo (${q2Pts.length})`,
-                                        data: q2Pts,
-                                        backgroundColor: 'rgba(168, 85, 247, 0.85)',
-                                        borderColor: '#a855f7',
-                                        borderWidth: 2,
-                                        pointRadius: 6,
-                                        pointHoverRadius: 9
-                                    },
-                                    {
-                                        label: `Q3 · Despachador (${q3Pts.length})`,
-                                        data: q3Pts,
+                                        label: 'Nota Qualidade (%)',
+                                        data: mediasNota,
                                         backgroundColor: 'rgba(59, 130, 246, 0.85)',
-                                        borderColor: '#3b82f6',
-                                        borderWidth: 2,
-                                        pointRadius: 6,
-                                        pointHoverRadius: 9
+                                        borderColor: '#2563eb',
+                                        borderWidth: 1,
+                                        borderRadius: 6,
+                                        barPercentage: 0.72
                                     },
                                     {
-                                        label: `Q4 · Atenção Crítica (${q4Pts.length})`,
-                                        data: q4Pts,
-                                        backgroundColor: 'rgba(239, 68, 68, 0.85)',
-                                        borderColor: '#ef4444',
-                                        borderWidth: 2,
-                                        pointRadius: 6,
-                                        pointHoverRadius: 9
+                                        label: satSeriesLabel,
+                                        data: mediasSatNorm,
+                                        backgroundColor: 'rgba(139, 92, 246, 0.85)',
+                                        borderColor: '#7c3aed',
+                                        borderWidth: 1,
+                                        borderRadius: 6,
+                                        barPercentage: 0.72
                                     }
                                 ]
                             },
                             options: {
+                                indexAxis: 'y',
                                 animation: false,
                                 responsive: true,
                                 maintainAspectRatio: false,
-                                onClick: (evt, elements) => {
-                                    if (elements && elements.length > 0) {
-                                        const elIndex = elements[0].index;
-                                        const dsIndex = elements[0].datasetIndex;
-                                        const ds = window.chartTmaDispersao.data.datasets[dsIndex];
-                                        if (ds && ds.data[elIndex]) {
-                                            app.ui.openOperadorAnaliseModal(encodeURIComponent(ds.data[elIndex].nome));
-                                        }
+                                onClick: (evt, els) => {
+                                    if (els && els.length > 0) {
+                                        const qd = quadDefs[els[0].index];
+                                        if (qd) app.ui.openSatisfacaoGrupoModal('quad', qd.id);
                                     }
                                 },
                                 plugins: {
-                                    legend: {
-                                        display: false
-                                    },
+                                    legend: { position: 'bottom', labels: { color: textColor, boxWidth: 12, font: { size: 11, weight: 'bold' } } },
                                     tooltip: {
                                         ...tt,
                                         callbacks: {
-                                            title: items => {
-                                                if (!items.length) return '';
-                                                const pt = items[0].raw;
-                                                return `${pt.nome} (Mat: ${pt.matricula})`;
-                                            },
-                                            label: ctx => {
-                                                const pt = ctx.raw;
-                                                const res = [` Nota: ${pt.y}% · TMA: ${pt.tmaFmt}`, ` ${pt.quadLabel}`];
-                                                if (pt.diasCasa !== null && pt.diasCasa !== undefined) res.push(` Tempo de Casa: ${app.utils.formatTempoCasa(pt.diasCasa)}`);
-                                                return res;
-                                            }
+                                            label: ctx => ` ${ctx.dataset.label}: ${String(ctx.parsed.x).replace('.', ',')}%`
                                         }
                                     }
                                 },
                                 scales: {
-                                    x: {
-                                        title: {
-                                            display: true,
-                                            text: `Tempo Médio de Atendimento (TMA) · Linha de Corte: ${app.utils.formatSecondsToTMA(metaTMA)}`,
-                                            color: textColor,
-                                            font: { size: 11, weight: 'bold' }
-                                        },
-                                        min: minX,
-                                        max: maxX,
-                                        ticks: {
-                                            color: textColor,
-                                            callback: v => app.utils.formatSecondsToTMA(v)
-                                        },
-                                        grid: { color: gridColor }
-                                    },
-                                    y: {
-                                        title: {
-                                            display: true,
-                                            text: `Qualidade Técnica (Nota %) · Linha de Corte: ${metaNota}%`,
-                                            color: textColor,
-                                            font: { size: 11, weight: 'bold' }
-                                        },
-                                        min: minY,
-                                        max: maxY,
-                                        ticks: {
-                                            color: textColor,
-                                            callback: pctTick
-                                        },
-                                        grid: { color: gridColor }
-                                    }
+                                    x: { min: 0, max: 100, ticks: { color: textColor, callback: pctTick }, grid: { color: gridColor } },
+                                    y: { ticks: { color: textColor, font: { size: 11, weight: 'bold' } }, grid: { display: false } }
                                 }
-                            },
-                            plugins: [{
-                                id: 'tmaCrosshairPlugin',
-                                afterDraw(chart) {
-                                    const { ctx, chartArea: { left, top, right, bottom }, scales: { x, y } } = chart;
-                                    const xMeta = x.getPixelForValue(metaTMA);
-                                    const yMeta = y.getPixelForValue(metaNota);
-                                    ctx.save();
-                                    if (xMeta >= left && xMeta <= right) {
-                                        ctx.strokeStyle = 'rgba(6, 182, 212, 0.75)';
-                                        ctx.lineWidth = 1.5;
-                                        ctx.setLineDash([4, 4]);
-                                        ctx.beginPath();
-                                        ctx.moveTo(xMeta, top);
-                                        ctx.lineTo(xMeta, bottom);
-                                        ctx.stroke();
-                                    }
-                                    if (yMeta >= top && yMeta <= bottom) {
-                                        ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)';
-                                        ctx.lineWidth = 1.5;
-                                        ctx.setLineDash([4, 4]);
-                                        ctx.beginPath();
-                                        ctx.moveTo(left, yMeta);
-                                        ctx.lineTo(right, yMeta);
-                                        ctx.stroke();
-                                    }
-                                    ctx.restore();
-                                }
-                            }]
+                            }
                         });
-                    }, 'tmaDispersao');
+
+                        // 9b) Quadro de Dispersão: Nota de Qualidade x Pesquisa (CSAT/NPS)
+                        const elSatDisp = document.getElementById('chart-qualidade-satisfacao-dispersao');
+                        if (elSatDisp && Array.isArray(stats.operadores) && stats.operadores.length > 0) {
+                            if (window.chartQualidadeSatisfacaoDisp) window.chartQualidadeSatisfacaoDisp.destroy();
+                            const xMetaVal = Number(stats.cortePesqExibido);
+                            const yMetaVal = Number(stats.metaNota) || 80;
+                            const isNpsOnly = stats.metricaAtiva === 'nps';
+                            const xTitle = isNpsOnly
+                                ? `Score NPS (Corte: ${stats.metaNPS})`
+                                : (stats.metricaAtiva === 'csat' ? `% CSAT (Corte: ${stats.metaCSAT}%)` : `Satisfação Combinada % (Corte: ${stats.cortePesqExibido}%)`);
+
+                            const colorsSatQ = {
+                                Q1: { bg: 'rgba(16, 185, 129, 0.85)', label: 'Encantador Real' },
+                                Q2: { bg: 'rgba(245, 158, 11, 0.85)', label: 'Falso Positivo' },
+                                Q3: { bg: 'rgba(59, 130, 246, 0.85)', label: 'Técnico Impessoal' },
+                                Q4: { bg: 'rgba(239, 68, 68, 0.85)', label: 'Detrator Crítico' }
+                            };
+                            const dsDisp = ['Q1', 'Q2', 'Q3', 'Q4'].map(qid => {
+                                const listQ = (stats.quadLists && stats.quadLists[qid]) || [];
+                                const ptsQ = listQ.map(o => ({
+                                    x: o.pesqValorExibido,
+                                    y: o.mediaNota,
+                                    r: parseFloat(Math.max(4.5, Math.min(13.5, 3.4 + Math.sqrt(Math.max(1, (o.qtdMonitorias || 1) + (o.pesqAmostra || 1))) * 1.6)).toFixed(1)),
+                                    nome: o.nome,
+                                    matricula: o.matricula,
+                                    perfil: o.quadSatisfacao?.titulo || colorsSatQ[qid].label,
+                                    qtdMon: o.qtdMonitorias || 0,
+                                    pesqAmostra: o.pesqAmostra || 0,
+                                    csatPct: o.csat ? o.csat.pct : null,
+                                    npsScore: o.nps ? o.nps.score : null
+                                }));
+                                return {
+                                    label: `${colorsSatQ[qid].label} (${ptsQ.length})`,
+                                    data: ptsQ,
+                                    backgroundColor: colorsSatQ[qid].bg,
+                                    borderColor: '#ffffff',
+                                    borderWidth: 1.5,
+                                    hoverBorderColor: '#0f172a',
+                                    hoverBorderWidth: 2
+                                };
+                            }).filter(d => d.data.length > 0);
+
+                            const yValsSat = stats.operadores.map(o => o.mediaNota);
+                            const minObsYSat = yValsSat.length ? Math.min(...yValsSat) : 60;
+                            const minYSat = minObsYSat >= 40 ? Math.max(40, Math.floor((minObsYSat - 6) / 10) * 10) : Math.max(0, Math.floor((minObsYSat - 5) / 10) * 10);
+
+                            const xValsSat = stats.operadores.map(o => o.pesqValorExibido);
+                            const minObsXSat = xValsSat.length ? Math.min(...xValsSat, xMetaVal) : (isNpsOnly ? -50 : 0);
+                            const minXSat = isNpsOnly ? Math.max(-100, Math.floor((minObsXSat - 10) / 20) * 20) : Math.max(0, Math.floor((minObsXSat - 10) / 10) * 10);
+                            const maxXSat = 100;
+
+                            window.chartQualidadeSatisfacaoDisp = new Chart(elSatDisp, {
+                                type: 'bubble',
+                                data: { datasets: dsDisp },
+                                options: {
+                                    animation: false,
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    onClick: (evt, elements) => {
+                                        if (elements && elements.length > 0) {
+                                            const ds = window.chartQualidadeSatisfacaoDisp.data.datasets[elements[0].datasetIndex];
+                                            const pt = ds && ds.data[elements[0].index];
+                                            if (pt) app.ui.openOperadorAnaliseModal(encodeURIComponent(pt.nome));
+                                        }
+                                    },
+                                    plugins: {
+                                        legend: { position: 'bottom', labels: { color: textColor, boxWidth: 10, font: { size: 10, weight: 'bold' } } },
+                                        tooltip: {
+                                            ...tt,
+                                            callbacks: {
+                                                title: items => items.length ? `${items[0].raw.nome} (Mat: ${items[0].raw.matricula})` : '',
+                                                label: ctx => {
+                                                    const pt = ctx.raw;
+                                                    const res = [
+                                                        ` ${pt.perfil}`,
+                                                        ` Nota Qualidade: ${String(pt.y).replace('.', ',')}% (${pt.qtdMon} mon.)`
+                                                    ];
+                                                    if (pt.csatPct !== null) res.push(` CSAT: ${String(pt.csatPct).replace('.', ',')}%`);
+                                                    if (pt.npsScore !== null) res.push(` NPS: ${pt.npsScore}`);
+                                                    res.push(` Amostra Pesquisa: ${pt.pesqAmostra} resp.`);
+                                                    return res;
+                                                }
+                                            }
+                                        }
+                                    },
+                                    scales: {
+                                        x: {
+                                            title: { display: true, text: xTitle, color: textColor, font: { size: 11, weight: 'bold' } },
+                                            min: minXSat,
+                                            max: maxXSat,
+                                            ticks: { color: textColor, callback: v => isNpsOnly ? v : v + '%' },
+                                            grid: { color: gridColor }
+                                        },
+                                        y: {
+                                            title: { display: true, text: `Nota Qualidade (Corte: ${yMetaVal}%)`, color: textColor, font: { size: 11, weight: 'bold' } },
+                                            min: Math.min(minYSat, Math.max(0, yMetaVal - 15)),
+                                            max: 100,
+                                            ticks: { color: textColor, callback: pctTick },
+                                            grid: { color: gridColor }
+                                        }
+                                    }
+                                },
+                                plugins: [{
+                                    id: 'satDispCrosshairPlugin',
+                                    afterDraw(chart) {
+                                        const { ctx, chartArea: { left, top, right, bottom }, scales: { x, y } } = chart;
+                                        const xCut = x.getPixelForValue(xMetaVal);
+                                        const yCut = y.getPixelForValue(yMetaVal);
+                                        ctx.save();
+                                        ctx.lineWidth = 1.5;
+                                        ctx.setLineDash([4, 4]);
+                                        if (xCut >= left && xCut <= right) {
+                                            ctx.strokeStyle = 'rgba(139, 92, 246, 0.75)';
+                                            ctx.beginPath(); ctx.moveTo(xCut, top); ctx.lineTo(xCut, bottom); ctx.stroke();
+                                        }
+                                        if (yCut >= top && yCut <= bottom) {
+                                            ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)';
+                                            ctx.beginPath(); ctx.moveTo(left, yCut); ctx.lineTo(right, yCut); ctx.stroke();
+                                        }
+                                        ctx.restore();
+                                    }
+                                }]
+                            });
+                        }
+                    }, 'qualidadeSatisfacao');
 
                     // 8) Cruzamento Home Office vs. Presencial (Chart.js comparativo e quadrantes)
                     safe(() => {
@@ -25256,7 +26110,12 @@ storage: {
                     const existing = document.getElementById('task-reminder-popup-modal');
                     if (existing) existing.remove();
 
-                    try { if (app.utils && typeof app.utils.playCuteSound === 'function') app.utils.playCuteSound(); } catch (e) {}
+                    if (!this._soundedTaskRemIds) this._soundedTaskRemIds = new Set();
+                    const hasNewForSound = reminders.some(r => r && r.id && !this._soundedTaskRemIds.has(r.id));
+                    reminders.forEach(r => { if (r && r.id) this._soundedTaskRemIds.add(r.id); });
+                    if (hasNewForSound) {
+                        try { if (app.utils && typeof app.utils.playCuteSound === 'function') app.utils.playCuteSound(); } catch (e) {}
+                    }
 
                     this._activePopupReminders = reminders.slice();
                     const esc = app.utils.escapeHtml;
@@ -26071,7 +26930,7 @@ storage: {
                             }
                             else if(tabId === 'visao_gerencial_dev') {
                                 if (!app.hasAdminAccess('visao_gerencial_dev')) {
-                                    viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">Esta Visão Gerencial Executiva 360° está em homologação exclusiva para o perfil Desenvolvedor.</p></div>';
+                                    viewDiv.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito a Gerência e Dev</h3><p class="text-xs text-slate-500 mt-1">Esta Visão Gerencial Executiva 360° é exclusiva para os perfis Gerente e Desenvolvedor.</p></div>';
                                 } else if (app.visaoGerencialExec) {
                                     app.visaoGerencialExec.renderView(viewDiv);
                                 }
@@ -45310,28 +46169,28 @@ storage: {
                     const mTma = metaInfo.metaTmaFmt;
                     const defs = {
                         Q1: {
-                            titulo: 'Q1 · Benchmark (Referência)',
+                            titulo: 'Benchmark (Referência)',
                             regra: `Nota >= ${mNota}% e TMA <= ${mTma}`,
                             dotCls: 'bg-emerald-500',
                             motivo: 'Combina qualidade técnica alta com tempo de atendimento dentro ou abaixo da meta.',
                             acao: 'Qualidade & Treinamento — Utilizar ligações como modelo e multiplicar boas práticas.'
                         },
                         Q2: {
-                            titulo: 'Q2 · Prolixo (Cuidado Excessivo)',
+                            titulo: 'Prolixo (Cuidado Excessivo)',
                             regra: `Nota >= ${mNota}% e TMA > ${mTma}`,
                             dotCls: 'bg-purple-500',
                             motivo: 'Aplica bem o procedimento e mantém nota alta, mas demora além da meta por excesso de fala ou lentidão sistêmica.',
                             acao: 'Treinamento — Atuar em objetividade, síntese e agilidade de navegação.'
                         },
                         Q3: {
-                            titulo: 'Q3 · Despachador (Falsa Eficiência)',
+                            titulo: 'Despachador (Falsa Eficiência)',
                             regra: `Nota < ${mNota}% e TMA <= ${mTma}`,
                             dotCls: 'bg-blue-500',
                             motivo: 'Finaliza rápido dentro do TMA, porém perde qualidade técnica por atalhos ou omissões de procedimento.',
                             acao: 'Qualidade — Auditoria dirigida de conformidade e alinhamento processual.'
                         },
                         Q4: {
-                            titulo: 'Q4 · Atenção Crítica (Duplo Ofensor)',
+                            titulo: 'Atenção Crítica (Duplo Ofensor)',
                             regra: `Nota < ${mNota}% e TMA > ${mTma}`,
                             dotCls: 'bg-red-500',
                             motivo: 'Extrapolou o tempo médio e mesmo assim apresentou nota abaixo da meta mínima.',
@@ -45462,6 +46321,555 @@ storage: {
                     if (typeof this.showToast === 'function') {
                         this.showToast(`TMA de corte atualizado para ${app.utils.formatSecondsToTMA(newSec)}.`, 'success');
                     }
+                },
+
+                tmaScatterLente: 'quadrante',
+                tmaMostrarTrajetoria: false,
+                tmaOpSelecionadoTrajetoria: '',
+                pesquisaMetricaModo: '',
+                cap6RaizTab: 'Q3',
+
+                setCap6RaizTab(qid) {
+                    this.cap6RaizTab = qid || 'Q3';
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    if (!data || !app.utils?.computeCap6Analytics) return;
+                    const cap6 = app.utils.computeCap6Analytics(data);
+                    const box = document.getElementById('cap6-raiz-panel-body');
+                    if (box && cap6) {
+                        box.innerHTML = this._buildCap6RaizBodyHtml(cap6, this.cap6RaizTab);
+                    }
+                    document.querySelectorAll('[data-cap6-raiz-tab]').forEach(btn => {
+                        const k = btn.getAttribute('data-cap6-raiz-tab');
+                        const ativo = k === this.cap6RaizTab;
+                        btn.className = ativo
+                            ? 'px-3 py-1.5 rounded-lg text-[11px] font-black bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-2xs transition cursor-pointer whitespace-nowrap'
+                            : 'px-3 py-1.5 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-slate-400 transition cursor-pointer whitespace-nowrap';
+                    });
+                },
+
+                _buildCap6RaizBodyHtml(cap6, qid) {
+                    const rq = cap6?.raizPorQuadrante?.[qid];
+                    if (!rq) return '';
+                    const esc = this._escapeAnaliseModalHtml ? this._escapeAnaliseModalHtml : (v => String(v ?? ''));
+                    const combinedTop = [
+                        ...(rq.topCriticas || []).map(c => ({ ...c, isCrit: true })),
+                        ...(rq.topDesvios || []).map(d => ({ ...d, isCrit: false }))
+                    ].sort((a, b) => (b.isCrit ? 1 : 0) - (a.isCrit ? 1 : 0) || b.qtd - a.qtd);
+                    const top3 = combinedTop.slice(0, 3);
+                    const fbStr = rq.taxaFbPct !== null ? `${rq.taxaFbPct.toFixed(0)}%` : 'N/A';
+
+                    return `
+                        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100 dark:border-slate-800 text-[11px]">
+                            <span class="font-bold text-slate-600 dark:text-slate-300 tabular-nums">${rq.ops} op. &bull; ${rq.totalAval} av. &bull; FB Aplicado: <strong>${fbStr}</strong> &bull; Críticas: <strong>${rq.taxaCritPct.toFixed(1).replace('.', ',')}%</strong></span>
+                            ${combinedTop.length > 3 ? `<button type="button" onclick="app.ui.openCap6RaizAllModal('${qid}')" class="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">Ver todos (${combinedTop.length})</button>` : ''}
+                        </div>
+                        ${top3.length > 0 ? `
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                ${top3.map(it => `
+                                    <div onclick="app.ui.showOperatorsModal('${encodeURIComponent(it.q)}', '${it.isCrit ? 'critica' : 'comum'}')" title="${esc(it.q)} (${it.qtd}x)" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border ${it.isCrit ? 'border-rose-200 dark:border-rose-800/60' : 'border-slate-200 dark:border-slate-700'} cursor-pointer hover:border-indigo-400 transition flex items-center justify-between gap-2 text-[11px] min-w-0">
+                                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                                            ${it.isCrit ? '<span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 shrink-0">Crítica</span>' : ''}
+                                            <span class="text-slate-700 dark:text-slate-200 font-semibold truncate">${esc(it.q)}</span>
+                                        </div>
+                                        <span class="font-black ${it.isCrit ? 'text-rose-600' : 'text-orange-600'} shrink-0 tabular-nums">${it.qtd}x</span>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        ` : '<div class="text-xs text-slate-400 italic py-2">Sem desvios ou falhas críticas neste quadrante.</div>'}
+                    `;
+                },
+
+                openCap6RaizAllModal(qid) {
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    if (!data || !app.utils?.computeCap6Analytics) return;
+                    const cap6 = app.utils.computeCap6Analytics(data);
+                    const rq = cap6?.raizPorQuadrante?.[qid];
+                    if (!rq) return;
+                    const esc = this._escapeAnaliseModalHtml ? this._escapeAnaliseModalHtml : (v => String(v ?? ''));
+                    const nomesQ = { Q1: 'Benchmark', Q2: 'Prolixo', Q3: 'Despachador', Q4: 'Atenção Crítica' };
+                    const allItems = [
+                        ...(rq.topCriticas || []).map(c => ({ ...c, isCrit: true })),
+                        ...(rq.topDesvios || []).map(d => ({ ...d, isCrit: false }))
+                    ].sort((a, b) => (b.isCrit ? 1 : 0) - (a.isCrit ? 1 : 0) || b.qtd - a.qtd);
+
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-list-check text-cyan-500 mr-2"></i> Ofensores &mdash; ${nomesQ[qid] || qid}`;
+                    document.getElementById('modal-content').innerHTML = `
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-3 tabular-nums">${rq.ops} operadores &bull; ${rq.totalAval} monitorias &bull; Taxa de Feedbacks Aplicados: ${rq.taxaFbPct !== null ? rq.taxaFbPct.toFixed(1) + '%' : 'N/A'}</p>
+                        <div class="space-y-1.5 max-h-[55vh] overflow-y-auto custom-scrollbar pr-1">
+                            ${allItems.map(it => `
+                                <div onclick="document.getElementById('global-modal').classList.add('hidden'); setTimeout(() => app.ui.showOperatorsModal('${encodeURIComponent(it.q)}', '${it.isCrit ? 'critica' : 'comum'}'), 180)" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-indigo-400 flex items-center justify-between gap-2 text-xs">
+                                    <span class="text-slate-700 dark:text-slate-200 font-semibold">${it.isCrit ? '<span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 mr-1.5">Crítica</span>' : ''}${esc(it.q)}</span>
+                                    <span class="font-black ${it.isCrit ? 'text-rose-600' : 'text-orange-600'} tabular-nums shrink-0">${it.qtd}x</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `;
+                    document.getElementById('modal-actions').innerHTML = `<button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2.5 bg-slate-800 hover:bg-black text-white rounded-xl font-bold text-xs cursor-pointer">Fechar</button>`;
+                    document.getElementById('global-modal').classList.remove('hidden');
+                },
+
+                setTmaScatterLente(lente) {
+                    this.tmaScatterLente = lente || 'quadrante';
+                    this._refreshTmaScatterOnly();
+                },
+
+                toggleTmaTrajetoria() {
+                    this.tmaMostrarTrajetoria = !this.tmaMostrarTrajetoria;
+                    this._refreshTmaScatterOnly();
+                },
+
+                setTmaOpTrajetoria(opNomeEnc) {
+                    this.tmaOpSelecionadoTrajetoria = opNomeEnc ? decodeURIComponent(opNomeEnc) : '';
+                    this._refreshTmaScatterOnly();
+                },
+
+                _refreshTmaScatterOnly() {
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    if (!data) return;
+                    const isDark = document.documentElement.classList.contains('dark');
+                    const textColor = isDark ? '#94a3b8' : '#64748b';
+                    const gridColor = isDark ? 'rgba(51, 65, 85, 0.55)' : 'rgba(226, 232, 240, 0.8)';
+                    const pctTick = v => v + '%';
+                    const tt = { padding: 10, cornerRadius: 8 };
+                    const sel = document.getElementById('tma-lente-select');
+                    if (sel) sel.value = this.tmaScatterLente || 'quadrante';
+                    const btnTraj = document.getElementById('btn-tma-trajetoria');
+                    if (btnTraj) {
+                        btnTraj.className = this.tmaMostrarTrajetoria
+                            ? 'h-8 px-2.5 rounded-xl text-[11px] font-bold transition-all border bg-cyan-600 text-white border-cyan-600 shadow-xs inline-flex items-center gap-1.5 cursor-pointer'
+                            : 'h-8 px-2.5 rounded-xl text-[11px] font-bold transition-all border bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer';
+                    }
+                    this._renderTmaDispersaoChart(data, { textColor, gridColor, pctTick, tt });
+                },
+
+                _renderTmaDispersaoChart(data, opts = {}) {
+                    const el = document.getElementById('chart-tma-dispersao');
+                    if (!el || !app.utils || typeof app.utils.computeCap6Analytics !== 'function') return;
+                    const cap6 = app.utils.computeCap6Analytics(data);
+                    if (!cap6 || cap6.totalOpsTMA === 0) return;
+
+                    const isDark = document.documentElement.classList.contains('dark');
+                    const textColor = opts.textColor || (isDark ? '#94a3b8' : '#64748b');
+                    const gridColor = opts.gridColor || (isDark ? 'rgba(51, 65, 85, 0.55)' : 'rgba(226, 232, 240, 0.8)');
+                    const pctTick = opts.pctTick || (v => v + '%');
+                    const tt = opts.tt || { padding: 10, cornerRadius: 8 };
+
+                    const lente = this.tmaScatterLente || 'quadrante';
+                    const metaNota = cap6.metaNota;
+                    const metaTMA = cap6.metaTMA;
+                    const showTrajGlobal = Boolean(this.tmaMostrarTrajetoria);
+                    const opTrajFocus = this.tmaOpSelecionadoTrajetoria || '';
+
+                    const palettes = {
+                        quadrante: {
+                            Q1: { bg: 'rgba(16, 185, 129, 0.85)', legendBorder: '#10b981', label: 'Benchmark' },
+                            Q2: { bg: 'rgba(168, 85, 247, 0.85)', legendBorder: '#a855f7', label: 'Prolixo' },
+                            Q3: { bg: 'rgba(59, 130, 246, 0.85)', legendBorder: '#3b82f6', label: 'Despachador' },
+                            Q4: { bg: 'rgba(239, 68, 68, 0.85)', legendBorder: '#ef4444', label: 'Atenção Crítica' }
+                        },
+                        pesquisa: {
+                            'Acima da Meta': { bg: 'rgba(16, 185, 129, 0.85)', legendBorder: '#10b981', label: 'Pesquisa Acima da Meta' },
+                            'Zona Neutra': { bg: 'rgba(245, 158, 11, 0.85)', legendBorder: '#f59e0b', label: 'Pesquisa Zona Neutra' },
+                            'Detrator / Baixa': { bg: 'rgba(239, 68, 68, 0.85)', legendBorder: '#ef4444', label: 'Pesquisa Detratora' },
+                            'Sem Pesquisa': { bg: 'rgba(148, 163, 184, 0.65)', legendBorder: '#64748b', label: 'Sem Pesquisa' }
+                        },
+                        modalidade: {
+                            'Home Office': { bg: 'rgba(14, 165, 233, 0.85)', legendBorder: '#0284c7', label: 'Home Office' },
+                            'Presencial': { bg: 'rgba(245, 158, 11, 0.85)', legendBorder: '#d97706', label: 'Presencial' },
+                            'Não Mapeado': { bg: 'rgba(148, 163, 184, 0.65)', legendBorder: '#64748b', label: 'Não Mapeado' }
+                        },
+                        maturidade: {
+                            'BABY': { bg: 'rgba(249, 115, 22, 0.85)', legendBorder: '#ea580c', label: 'BABY' },
+                            'Júnior': { bg: 'rgba(16, 185, 129, 0.85)', legendBorder: '#059669', label: 'Júnior' },
+                            'Pleno': { bg: 'rgba(59, 130, 246, 0.85)', legendBorder: '#2563eb', label: 'Pleno' },
+                            'Veterano': { bg: 'rgba(168, 85, 247, 0.85)', legendBorder: '#7e22ce', label: 'Veterano' },
+                            'Não Mapeado': { bg: 'rgba(148, 163, 184, 0.65)', legendBorder: '#64748b', label: 'Não Mapeado' }
+                        },
+                        feedback: {
+                            'Aplicado 100%': { bg: 'rgba(16, 185, 129, 0.85)', legendBorder: '#059669', label: 'FB Aplicado (100%)' },
+                            'Parcial / Misto': { bg: 'rgba(245, 158, 11, 0.85)', legendBorder: '#d97706', label: 'FB Parcial / Misto' },
+                            'Remoto / Não Aplic.': { bg: 'rgba(59, 130, 246, 0.85)', legendBorder: '#2563eb', label: 'FB Remoto' },
+                            'Pendente': { bg: 'rgba(239, 68, 68, 0.85)', legendBorder: '#dc2626', label: 'FB Pendente' },
+                            'Sem Registro': { bg: 'rgba(148, 163, 184, 0.65)', legendBorder: '#64748b', label: 'Sem Registro' }
+                        }
+                    };
+
+                    const extraColors = [
+                        { bg: 'rgba(20, 184, 166, 0.85)', legendBorder: '#0d9488' },
+                        { bg: 'rgba(236, 72, 153, 0.85)', legendBorder: '#db2777' }
+                    ];
+
+                    const grouped = new Map();
+                    const allPts = [];
+                    cap6.opsComTMA.forEach(o => {
+                        let key = o.quad.id;
+                        if (lente === 'pesquisa') key = o.pesqLabel || 'Sem Pesquisa';
+                        else if (lente === 'modalidade') key = o.modalidade || 'Não Mapeado';
+                        else if (lente === 'maturidade') key = o.maturidade || 'Não Mapeado';
+                        else if (lente === 'feedback') key = o.feedbackStatus || 'Sem Registro';
+
+                        const pt = {
+                            x: o.tmaSegundos,
+                            y: o.media,
+                            r: o.r,
+                            nome: o.nome,
+                            matricula: o.matricula,
+                            tmaFmt: o.tmaFormatado,
+                            tmaAtipico: Boolean(o.tmaAtipico),
+                            qtdAvals: o.qtdAvals,
+                            quadId: o.quad.id,
+                            quadLabel: o.quad.quadrante,
+                            quadCurto: o.quad.rotuloCurto,
+                            diasCasa: o.diasCasa,
+                            maturidade: o.maturidade,
+                            modalidade: o.modalidade,
+                            feedbackStatus: o.feedbackStatus,
+                            csatPct: o.csatPct,
+                            npsScore: o.npsScore,
+                            ier: o.ier,
+                            arquetipoTitulo: o.arquetipoTitulo,
+                            prevNota: o.prevNota,
+                            prevTmaSeg: o.prevTmaSeg,
+                            prevTmaFmt: o.prevTmaFmt,
+                            prevPeriodoLbl: o.prevPeriodoLbl,
+                            prevQuadLabel: o.prevQuad ? o.prevQuad.rotuloCurto : null
+                        };
+                        if (!grouped.has(key)) grouped.set(key, []);
+                        grouped.get(key).push(pt);
+                        allPts.push(pt);
+                    });
+
+                    // Atualiza faixa de resumo estrutural da lente ativa
+                    const lensSummaryEl = document.getElementById('tma-lente-resumo');
+                    if (lensSummaryEl) {
+                        const escL = this._escapeAnaliseModalHtml ? this._escapeAnaliseModalHtml : (v => String(v ?? ''));
+                        if (lente === 'quadrante') {
+                            lensSummaryEl.innerHTML = '';
+                            lensSummaryEl.classList.add('hidden');
+                        } else {
+                            const arr = lente === 'pesquisa'
+                                ? cap6.lenteResumo.pesquisa
+                                : (lente === 'modalidade'
+                                    ? cap6.lenteResumo.modalidade
+                                    : (lente === 'maturidade' ? cap6.lenteResumo.maturidade : cap6.lenteResumo.feedback));
+                            lensSummaryEl.classList.remove('hidden');
+                            lensSummaryEl.innerHTML = (arr || []).filter(g => g.ops > 0).map(g => {
+                                const pal = (palettes[lente] && palettes[lente][g.label]) || { legendBorder: '#64748b' };
+                                return `
+                                    <div class="px-3 py-1 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-2 text-[11px] tabular-nums">
+                                        <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${pal.legendBorder}"></span>
+                                        <strong class="text-slate-800 dark:text-white">${escL(g.label)}</strong>
+                                        <span class="text-slate-500 dark:text-slate-400">(${g.ops}) &bull; Nota <strong>${g.mediaNota.toFixed(1).replace('.', ',')}%</strong> &bull; TMA <strong>${g.tmaMedioFmt}</strong></span>
+                                    </div>
+                                `;
+                            }).join('');
+                        }
+                    }
+
+                    const palLente = palettes[lente] || palettes.quadrante;
+                    const datasets = [];
+                    let extraIdx = 0;
+                    Array.from(grouped.entries()).forEach(([k, pts]) => {
+                        const st = palLente[k] || { ...extraColors[extraIdx++ % extraColors.length], label: k };
+                        datasets.push({
+                            label: `${st.label || k} (${pts.length})`,
+                            data: pts,
+                            backgroundColor: st.bg,
+                            borderColor: '#ffffff',
+                            borderWidth: 1.5,
+                            hoverBorderColor: '#0f172a',
+                            hoverBorderWidth: 2
+                        });
+                    });
+
+                    // Eixo X em passos fixos de 00:02:00 (120s) sem imprimir o valor máximo absoluto encavalado
+                    const allX = allPts.map(p => p.x).concat(allPts.filter(p => p.prevTmaSeg > 0).map(p => p.prevTmaSeg));
+                    const allY = allPts.map(p => p.y).concat(allPts.filter(p => p.prevNota !== null).map(p => p.prevNota));
+                    const minX = 0;
+                    const maxXRaw = Math.max(...allX, metaTMA);
+                    const maxX = Math.max(240, Math.ceil((maxXRaw + 30) / 120) * 120);
+                    const minObsY = allY.length ? Math.min(...allY) : 60;
+                    const dynFloor = minObsY >= 40 ? Math.max(40, Math.floor((minObsY - 6) / 10) * 10) : Math.max(0, Math.floor((minObsY - 5) / 10) * 10);
+                    const minY = Math.min(dynFloor, Math.max(0, metaNota - 15));
+
+                    const fmtMMSS = (sec) => {
+                        const s = Math.max(0, Math.round(Number(sec) || 0));
+                        const mm = Math.floor(s / 60);
+                        const ss = s % 60;
+                        return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+                    };
+
+                    if (window.chartTmaDispersao) window.chartTmaDispersao.destroy();
+                    window.chartTmaDispersao = new Chart(el, {
+                        type: 'bubble',
+                        data: { datasets },
+                        options: {
+                            animation: false,
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            onClick: (evt, elements) => {
+                                if (elements && elements.length > 0) {
+                                    const ds = window.chartTmaDispersao.data.datasets[elements[0].datasetIndex];
+                                    const pt = ds && ds.data[elements[0].index];
+                                    if (pt) app.ui.openOperadorAnaliseModal(encodeURIComponent(pt.nome));
+                                }
+                            },
+                            plugins: {
+                                legend: {
+                                    display: lente !== 'quadrante',
+                                    position: 'bottom',
+                                    labels: { color: textColor, boxWidth: 10, font: { size: 10, weight: 'bold' } }
+                                },
+                                tooltip: {
+                                    ...tt,
+                                    callbacks: {
+                                        title: items => items.length ? `${items[0].raw.nome} (Mat: ${items[0].raw.matricula})` : '',
+                                        label: ctx => {
+                                            const pt = ctx.raw;
+                                            const res = [
+                                                ` Nota: ${pt.y}% · TMA: ${pt.tmaFmt}${pt.tmaAtipico ? ' (atípico < 01:30)' : ''} · Amostra: ${pt.qtdAvals} lig.`,
+                                                ` ${pt.quadLabel}`
+                                            ];
+                                            if (pt.ier !== null) res.push(` IER: ${pt.ier} (${pt.arquetipoTitulo || ''})`);
+                                            if (pt.csatPct !== null) res.push(` CSAT: ${pt.csatPct}%`);
+                                            if (pt.npsScore !== null) res.push(` NPS: ${pt.npsScore}`);
+                                            if (pt.modalidade && pt.modalidade !== 'Não Mapeado') res.push(` Modalidade: ${pt.modalidade}`);
+                                            if (pt.diasCasa !== null && pt.diasCasa !== undefined) res.push(` Maturidade: ${pt.maturidade}`);
+                                            if (pt.prevNota !== null) {
+                                                const diffN = parseFloat((pt.y - pt.prevNota).toFixed(1));
+                                                const mig = (pt.prevQuadLabel && pt.prevQuadLabel !== pt.quadCurto) ? ` (${pt.prevQuadLabel} -> ${pt.quadCurto})` : '';
+                                                res.push(` Trajetória vs ${pt.prevPeriodoLbl}: ${pt.prevNota}% (${diffN >= 0 ? '+' : ''}${diffN} pts)${mig}`);
+                                            }
+                                            return res;
+                                        }
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: {
+                                    title: { display: true, text: `TMA Médio (Corte: ${fmtMMSS(metaTMA)})`, color: textColor, font: { size: 11, weight: 'bold' } },
+                                    min: minX,
+                                    max: maxX,
+                                    afterBuildTicks: (axis) => {
+                                        const fixedTicks = [];
+                                        for (let v = minX; v <= maxX; v += 120) fixedTicks.push({ value: v });
+                                        axis.ticks = fixedTicks;
+                                    },
+                                    ticks: { color: textColor, autoSkip: false, maxRotation: 0, callback: v => fmtMMSS(v) },
+                                    grid: { color: gridColor }
+                                },
+                                y: {
+                                    title: { display: true, text: `Qualidade Técnica (Nota % · Corte: ${metaNota}%)`, color: textColor, font: { size: 11, weight: 'bold' } },
+                                    min: minY,
+                                    max: 100,
+                                    ticks: { color: textColor, callback: pctTick },
+                                    grid: { color: gridColor }
+                                }
+                            }
+                        },
+                        plugins: [{
+                            id: 'tmaCrosshairAndVectorPlugin',
+                            afterDraw(chart) {
+                                const { ctx, chartArea: { left, top, right, bottom }, scales: { x, y } } = chart;
+                                const xMeta = x.getPixelForValue(metaTMA);
+                                const yMeta = y.getPixelForValue(metaNota);
+                                ctx.save();
+                                if (xMeta >= left && xMeta <= right) {
+                                    ctx.strokeStyle = 'rgba(6, 182, 212, 0.75)';
+                                    ctx.lineWidth = 1.5;
+                                    ctx.setLineDash([4, 4]);
+                                    ctx.beginPath(); ctx.moveTo(xMeta, top); ctx.lineTo(xMeta, bottom); ctx.stroke();
+                                }
+                                if (yMeta >= top && yMeta <= bottom) {
+                                    ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)';
+                                    ctx.lineWidth = 1.5;
+                                    ctx.setLineDash([4, 4]);
+                                    ctx.beginPath(); ctx.moveTo(left, yMeta); ctx.lineTo(right, yMeta); ctx.stroke();
+                                }
+
+                                const activeEls = typeof chart.getActiveElements === 'function' ? chart.getActiveElements() : [];
+                                const activeNames = new Set();
+                                activeEls.forEach(ae => {
+                                    const ds = chart.data.datasets[ae.datasetIndex];
+                                    const pt = ds && ds.data[ae.index];
+                                    if (pt && pt.nome) activeNames.add(pt.nome);
+                                });
+                                if (opTrajFocus) activeNames.add(opTrajFocus);
+
+                                const drawArrow = (x1, y1, x2, y2, highlight) => {
+                                    const dist = Math.hypot(x2 - x1, y2 - y1);
+                                    if (dist < 4) return;
+                                    ctx.save();
+                                    ctx.strokeStyle = highlight ? '#0284c7' : 'rgba(100, 116, 139, 0.55)';
+                                    ctx.fillStyle = highlight ? '#0284c7' : 'rgba(100, 116, 139, 0.7)';
+                                    ctx.lineWidth = highlight ? 2.4 : 1.4;
+                                    ctx.setLineDash([5, 4]);
+                                    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+
+                                    ctx.setLineDash([]);
+                                    ctx.beginPath(); ctx.arc(x1, y1, highlight ? 4.5 : 3, 0, Math.PI * 2);
+                                    ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.stroke();
+
+                                    const angle = Math.atan2(y2 - y1, x2 - x1);
+                                    const headLen = highlight ? 9 : 7;
+                                    ctx.beginPath();
+                                    ctx.moveTo(x2, y2);
+                                    ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+                                    ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+                                    ctx.closePath();
+                                    ctx.fillStyle = highlight ? '#0284c7' : 'rgba(100, 116, 139, 0.75)';
+                                    ctx.fill();
+                                    ctx.restore();
+                                };
+
+                                chart.data.datasets.forEach(ds => {
+                                    (ds.data || []).forEach(pt => {
+                                        if (pt.prevNota === null || pt.prevNota === undefined) return;
+                                        const isHi = activeNames.has(pt.nome);
+                                        if (!showTrajGlobal && !isHi) return;
+                                        drawArrow(x.getPixelForValue(pt.prevTmaSeg || pt.x), y.getPixelForValue(pt.prevNota), x.getPixelForValue(pt.x), y.getPixelForValue(pt.y), isHi);
+                                    });
+                                });
+
+                                ctx.restore();
+                            }
+                        }]
+                    });
+                },
+
+                setPesquisaMetricaModo(modo) {
+                    this.pesquisaMetricaModo = modo || '';
+                    this._refreshComMemoriaDeScroll();
+                },
+
+                openEditarMetasPesquisaModal() {
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    const curCSAT = Number(data?.metaCSAT ?? app.config?.metaCSAT ?? 80);
+                    const curNPS = Number(data?.metaNPS ?? app.config?.metaNPS ?? 50);
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-sliders text-violet-500 mr-2"></i> Configurar Metas de Pesquisa (CSAT &amp; NPS)`;
+                    document.getElementById('modal-content').innerHTML = `
+                        <div class="space-y-4 text-left">
+                            <p class="text-xs text-slate-500 dark:text-slate-400">Defina os pontos de corte usados na Matriz de Entrega (Qualidade x Satisfação) e na classificação dos 8 Arquétipos.</p>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                                    <label for="inp-meta-csat" class="block text-[10px] font-black uppercase text-slate-400 mb-1">Meta % CSAT (0 a 100)</label>
+                                    <input id="inp-meta-csat" type="number" min="0" max="100" step="1" value="${curCSAT}" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-base font-black text-slate-800 dark:text-white outline-none">
+                                </div>
+                                <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                                    <label for="inp-meta-nps" class="block text-[10px] font-black uppercase text-slate-400 mb-1">Meta Score NPS (-100 a 100)</label>
+                                    <input id="inp-meta-nps" type="number" min="-100" max="100" step="1" value="${curNPS}" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-base font-black text-slate-800 dark:text-white outline-none">
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    document.getElementById('modal-actions').innerHTML = `
+                        <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-sm cursor-pointer">Cancelar</button>
+                        <button type="button" onclick="app.ui.saveEditarMetasPesquisa()" class="px-5 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl font-bold text-sm shadow cursor-pointer">Salvar Metas</button>
+                    `;
+                    document.getElementById('global-modal').classList.remove('hidden');
+                },
+
+                saveEditarMetasPesquisa() {
+                    const csatV = parseFloat(document.getElementById('inp-meta-csat')?.value);
+                    const npsV = parseFloat(document.getElementById('inp-meta-nps')?.value);
+                    if (isNaN(csatV) || csatV < 0 || csatV > 100 || isNaN(npsV) || npsV < -100 || npsV > 100) {
+                        return this.showAlert("Valores Inválidos", "Informe % CSAT entre 0 e 100 e Score NPS entre -100 e 100.", "warning");
+                    }
+                    if (!app.config) app.config = {};
+                    app.config.metaCSAT = csatV;
+                    app.config.metaNPS = npsV;
+                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
+                        app.analiseCSVDinamicoData.consolidado.metaCSAT = csatV;
+                        app.analiseCSVDinamicoData.consolidado.metaNPS = npsV;
+                        app.analiseCSVDinamicoData._unsaved = true;
+                        if (typeof localforage !== 'undefined') localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
+                    app.storage.saveConfig().catch(() => {});
+                    document.getElementById('global-modal').classList.add('hidden');
+                    this._refreshComMemoriaDeScroll();
+                },
+
+                openSatisfacaoGrupoModal(tipo, chaveEnc) {
+                    const data = app.analiseCSVDinamicoData?.consolidado;
+                    if (!data || !app.utils) return;
+                    const esc = this._escapeAnaliseModalHtml ? this._escapeAnaliseModalHtml : (v => String(v ?? ''));
+                    const chave = decodeURIComponent(chaveEnc || '');
+                    let titulo = 'Operadores';
+                    let desc = '';
+                    let listaHtml = '';
+
+                    if (tipo === 'divergencias') {
+                        const stats = app.utils.computeQualidadeSatisfacaoStats(data);
+                        const divs = stats ? stats.divergenciasExtremas : [];
+                        titulo = `Auditoria Atômica · Divergências Extremas (${divs.length})`;
+                        desc = 'Ligações exatamente pareadas por Protocolo ou Telefone + Data onde Qualidade Interna e Pesquisa do Cliente divergiram fortemente.';
+                        listaHtml = divs.length ? divs.map(d => `
+                            <div onclick="document.getElementById('global-modal').classList.add('hidden'); setTimeout(() => app.ui.openOperadorAnaliseModal('${encodeURIComponent(d.operador)}'), 200)" class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-rose-200 dark:border-rose-800/60 cursor-pointer hover:border-rose-400 transition flex flex-wrap items-center justify-between gap-3">
+                                <div class="min-w-0">
+                                    <div class="font-black text-slate-800 dark:text-white text-xs">${esc(d.operador)} <span class="text-slate-400 font-bold">(${esc(d.via)})</span></div>
+                                    <div class="text-[11px] text-slate-500 mt-0.5 tabular-nums">${d.protocolo ? `Prot: ${esc(d.protocolo)} &bull; ` : ''}${d.telefone ? `Tel: ${esc(d.telefone)} &bull; ` : ''}${esc(d.data)}</div>
+                                </div>
+                                <div class="flex items-center gap-2 shrink-0 tabular-nums">
+                                    <span class="px-2 py-1 rounded-lg text-[11px] font-black bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">Mon: ${d.notaMonitoria}</span>
+                                    <span class="px-2 py-1 rounded-lg text-[11px] font-black bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">${d.tipoPesquisa}: ${d.valorPesquisa}${d.isAgg ? '%' : ''}</span>
+                                </div>
+                            </div>
+                        `).join('') : '<div class="text-xs text-slate-400 italic py-4 text-center">Nenhuma divergência extrema detectada nas ligações pareadas.</div>';
+                    } else if (tipo === 'arquetipo') {
+                        const tri = app.utils.computeCruzamentoTriploStats(data);
+                        const bucket = tri && tri.arquetipoBuckets ? tri.arquetipoBuckets[chave] : null;
+                        if (!bucket) return;
+                        titulo = `${bucket.titulo} (${bucket.operadores.length} op.)`;
+                        desc = `${bucket.regra} — ${bucket.desc}`;
+                        listaHtml = bucket.operadores.length ? bucket.operadores.map(o => `
+                            <div onclick="document.getElementById('global-modal').classList.add('hidden'); setTimeout(() => app.ui.openOperadorAnaliseModal('${encodeURIComponent(o.nome)}'), 200)" class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-indigo-400 transition flex items-center justify-between gap-3">
+                                <div class="min-w-0">
+                                    <div class="font-black text-slate-800 dark:text-white text-xs truncate">${esc(o.nome)}</div>
+                                    <div class="text-[11px] text-slate-500 tabular-nums">Nota: ${o.mediaNota}% &bull; TMA: ${o.tmaFormatado}${o.csat ? ` &bull; CSAT: ${o.csat.pct}%` : ''}${o.nps ? ` &bull; NPS: ${o.nps.score}` : ''}</div>
+                                </div>
+                                <span class="px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 text-xs font-black tabular-nums shrink-0">IER ${o.ier}</span>
+                            </div>
+                        `).join('') : '<div class="text-xs text-slate-400 italic py-4 text-center">Nenhum operador enquadrado neste arquétipo.</div>';
+                    } else {
+                        const stats = app.utils.computeQualidadeSatisfacaoStats(data);
+                        if (!stats) return;
+                        let ops = [];
+                        if (tipo === 'trein_conduta') {
+                            ops = stats.treinCondutaOps;
+                            titulo = `Foco Treinamento / Conduta (${ops.length} op.)`;
+                            desc = 'Operadores nos perfis Falso Positivo e Detrator Crítico: falhas de segurança/processo que exigem reciclagem ou alinhamento técnico.';
+                        } else if (tipo === 'roteiro_proc') {
+                            ops = stats.roteiroProcessoOps;
+                            titulo = `Foco Roteiro / Processo da Operação (${ops.length} op.)`;
+                            desc = 'Operadores no perfil Técnico Impessoal: cumprem 80%+ do checklist, mas o cliente sai insatisfeito — sinal de roteiro engessado ou falta de conexão.';
+                        } else {
+                            ops = (stats.quadLists && stats.quadLists[chave]) || [];
+                            const sampleDiag = ops[0]?.quadSatisfacao;
+                            titulo = sampleDiag ? `${sampleDiag.titulo} (${ops.length} op.)` : `Quadrante ${chave}`;
+                            desc = sampleDiag ? sampleDiag.diag : '';
+                        }
+                        listaHtml = ops.length ? ops.map(o => `
+                            <div onclick="document.getElementById('global-modal').classList.add('hidden'); setTimeout(() => app.ui.openOperadorAnaliseModal('${encodeURIComponent(o.nome)}'), 200)" class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-violet-400 transition flex items-center justify-between gap-3">
+                                <div class="min-w-0">
+                                    <div class="font-black text-slate-800 dark:text-white text-xs truncate">${esc(o.nome)}</div>
+                                    <div class="text-[11px] text-slate-500 tabular-nums">${o.qtdMonitorias} mon. &bull; ${o.pesqAmostra} resp.</div>
+                                </div>
+                                <div class="flex items-center gap-2 shrink-0 tabular-nums">
+                                    <span class="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-xs font-black text-slate-700 dark:text-slate-200">Nota ${o.mediaNota}%</span>
+                                    ${o.csat ? `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300 text-xs font-black">CSAT ${o.csat.pct}%</span>` : ''}
+                                    ${o.nps ? `<span class="px-2 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300 text-xs font-black">NPS ${o.nps.score}</span>` : ''}
+                                </div>
+                            </div>
+                        `).join('') : '<div class="text-xs text-slate-400 italic py-4 text-center">Nenhum operador neste agrupamento.</div>';
+                    }
+
+                    document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-layer-group text-violet-500 mr-2"></i> ${esc(titulo)}`;
+                    document.getElementById('modal-content').innerHTML = `
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">${esc(desc)}</p>
+                        <div class="space-y-2 max-h-[55vh] overflow-y-auto custom-scrollbar pr-1">${listaHtml}</div>
+                    `;
+                    document.getElementById('modal-actions').innerHTML = `<button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-5 py-2.5 bg-slate-800 hover:bg-black text-white rounded-xl font-bold text-xs cursor-pointer">Fechar</button>`;
+                    document.getElementById('global-modal').classList.remove('hidden');
                 },
 
                 analiseAssuntoSort: 'risco',
@@ -46341,6 +47749,58 @@ storage: {
                         }
 
                         let miniResumoHtml = '';
+                        const satStatsOpModal = (app.utils && typeof app.utils.computeQualidadeSatisfacaoStats === 'function')
+                            ? app.utils.computeQualidadeSatisfacaoStats(data)
+                            : null;
+                        const triStatsOpModal = (app.utils && typeof app.utils.computeCruzamentoTriploStats === 'function')
+                            ? app.utils.computeCruzamentoTriploStats(data)
+                            : null;
+                        const satOpModal = satStatsOpModal && satStatsOpModal.opByNome ? satStatsOpModal.opByNome[nome] : null;
+                        const triOpModal = triStatsOpModal && triStatsOpModal.opTriploMap ? triStatsOpModal.opTriploMap[nome] : null;
+                        const atomicMatchesOp = (satStatsOpModal && Array.isArray(satStatsOpModal.atomicMatches))
+                            ? satStatsOpModal.atomicMatches.filter(m => m.operador === nome)
+                            : [];
+                        const divsOpModal = atomicMatchesOp.filter(m => m.divergencia);
+                        const escMod = app.ui._escapeAnaliseModalHtml ? app.ui._escapeAnaliseModalHtml : (v => String(v ?? ''));
+
+                        let satisfacaoAlertHtml = '';
+                        if (satOpModal || divsOpModal.length > 0) {
+                            satisfacaoAlertHtml = `
+                                <div class="mb-4 space-y-3">
+                                    ${satOpModal ? `
+                                    <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+                                        <div class="flex flex-wrap items-center gap-2 text-xs">
+                                            <span class="px-2.5 py-1 rounded-lg bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300 font-black">${escMod(satOpModal.quadSatisfacao.titulo)}</span>
+                                            ${satOpModal.csat ? `<span class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-bold tabular-nums">CSAT: ${satOpModal.csat.pct}% (${satOpModal.csat.total} resp.)</span>` : ''}
+                                            ${satOpModal.nps ? `<span class="px-2.5 py-1 rounded-lg bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 font-bold tabular-nums">NPS: ${satOpModal.nps.score} (${satOpModal.nps.total} resp.)</span>` : ''}
+                                            ${triOpModal ? `<span class="px-2.5 py-1 rounded-lg border text-[11px] font-bold ${triOpModal.arquetipo.badge}">${escMod(triOpModal.arquetipo.titulo)}</span>` : ''}
+                                        </div>
+                                        ${triOpModal ? `<div class="text-xs font-black text-indigo-600 dark:text-indigo-400 tabular-nums">IER: ${triOpModal.ier} pts</div>` : ''}
+                                    </div>` : ''}
+                                    ${divsOpModal.length > 0 ? `
+                                    <div class="p-3.5 rounded-2xl bg-rose-50/90 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 space-y-2">
+                                        <div class="flex items-center gap-2 text-xs font-black text-rose-700 dark:text-rose-300 uppercase tracking-wider">
+                                            <i class="fa-solid fa-triangle-exclamation"></i> Alerta de Auditoria Atômica &bull; ${divsOpModal.length} Divergência(s) Extrema(s)
+                                        </div>
+                                        <p class="text-[11px] text-rose-800/90 dark:text-rose-200 leading-snug">Mesma ligação monitorada internamente e avaliada pelo cliente com notas opostas (Chave Atômica):</p>
+                                        <div class="space-y-1.5">
+                                            ${divsOpModal.map(dv => `
+                                                <div class="bg-white/90 dark:bg-slate-900/80 px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-800/50 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                                    <div class="text-slate-700 dark:text-slate-200">
+                                                        <strong>${escMod(dv.via)}</strong> ${dv.protocolo ? `(${escMod(dv.protocolo)})` : (dv.telefone ? `(${escMod(dv.telefone)})` : '')} &bull; ${escMod(dv.data)}
+                                                    </div>
+                                                    <div class="flex items-center gap-2 tabular-nums">
+                                                        <span class="px-2 py-0.5 rounded bg-blue-100 text-blue-700 font-black">Monitoria: ${dv.notaMonitoria}</span>
+                                                        <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-black">${dv.tipoPesquisa}: ${dv.valorPesquisa}${dv.isAgg ? '%' : ''}</span>
+                                                    </div>
+                                                </div>
+                                            `).join('')}
+                                        </div>
+                                    </div>` : ''}
+                                </div>
+                            `;
+                        }
+
                         if (chartData.length > 1 || topErros.length > 0 || topCriticos.length > 0 || diasCasa !== null) {
                             miniResumoHtml = `
                                 <div class="space-y-4 mb-5 border-b border-slate-200 dark:border-slate-700 pb-5">
@@ -46394,7 +47854,7 @@ storage: {
                         }
                     }, 250);
 
-                    let htmlList = `${miniResumoHtml}<div class="space-y-4 max-h-[45vh] overflow-y-auto custom-scrollbar pr-2 pb-4">`;
+                    let htmlList = `${miniResumoHtml}${satisfacaoAlertHtml}<div class="space-y-4 max-h-[45vh] overflow-y-auto custom-scrollbar pr-2 pb-4">`;
                     
                     opData.avaliacoes.forEach((aval, idx) => {
                         
@@ -46649,7 +48109,7 @@ storage: {
                 },
 
                 selectGuiaArquivoTab(tabKey) {
-                    const tabs = ['csv_unico', 'triplo', 'rh', 'tma', 'local'];
+                    const tabs = ['csv_unico', 'triplo', 'rh', 'tma', 'local', 'nps', 'csat'];
                     const ativo = tabs.includes(tabKey) ? tabKey : 'csv_unico';
                     tabs.forEach(k => {
                         const btn = document.getElementById('guia-tab-btn-' + k);
@@ -46756,6 +48216,34 @@ storage: {
                                     `<strong>Exibição Condicional:</strong> o filtro <strong>Local de Trabalho</strong> e o capítulo <strong>Modalidade: Home Office vs. Presencial</strong> só aparecem quando esta base estiver carregada na apresentação aberta. Ao remover em <strong>Gerenciar Bases</strong>, ambos são ocultados.`
                                 ])}
                             </div>
+                        `,
+                        nps: `
+                            <div class="space-y-3">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                    ${rowItem('Matrícula (Obrigatória)', `${badge('MATRICULA')} ${badge('CHAPA')} ${badge('RE')} ${badge('LOGIN')} ${badge('CODIGO')} ${badge('ID')}`, 'Funciona com apenas 2 colunas (Matrícula + NPS). Se vier Nome opcional, também é cruzado com a Base de RH.')}
+                                    ${rowItem('Coluna de NPS', `${badge('NPS')} ${badge('NOTA NPS')} ${badge('SCORE')} ${badge('PESQUISA')}`, 'Aceita notas individuais de 0 a 10 (Promotor 9-10, Neutro 7-8, Detrator 0-6 -> Score = %Prom - %Det) ou Score agregado (-100 a 100 / %).')}
+                                    ${rowItem('Data / Mês / Semana (Opc.)', `${badge('DATA')} ${badge('PERIODO')} ${badge('MES')} ${badge('SEMANA')}`, 'Habilita filtro temporal sincronizado com os meses e ciclos selecionados na apresentação.')}
+                                    ${rowItem('Protocolo / Telefone (Opc.)', `${badge('PROTOCOLO')} ${badge('ID_LIGACAO')} &bull; ${badge('TELEFONE')} ${badge('CELULAR')}`, 'Habilita a Chave Atômica linha a linha e alertas de divergência extrema no Detalhar do operador.')}
+                                </div>
+                                ${ruleBox('Regras de Cruzamento NPS', [
+                                    `<strong>Chave Agregada:</strong> cruza a Média de Qualidade do colaborador no período com seu Score NPS.`,
+                                    `<strong>Cruzamento Triplo:</strong> combinando Base NPS com Base TMA, libera a Matriz de 8 Arquétipos e o Índice de Eficiência Real (IER).`
+                                ])}
+                            </div>
+                        `,
+                        csat: `
+                            <div class="space-y-3">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                    ${rowItem('Matrícula (Obrigatória)', `${badge('MATRICULA')} ${badge('CHAPA')} ${badge('RE')} ${badge('LOGIN')} ${badge('CODIGO')} ${badge('ID')}`, 'Funciona com apenas 2 colunas (Matrícula + CSAT). Nome é resolvido automaticamente pelo RH ou monitoria.')}
+                                    ${rowItem('Coluna de CSAT', `${badge('CSAT')} ${badge('NOTA CSAT')} ${badge('SATISFACAO')} ${badge('PESQUISA')}`, 'Aceita avaliações individuais (escala 1-5 onde 4-5 = Satisfeito, ou 1-10 onde 8-10 = Satisfeito) ou % CSAT direto (ex: 88%).')}
+                                    ${rowItem('Data / Mês / Semana (Opc.)', `${badge('DATA')} ${badge('PERIODO')} ${badge('MES')} ${badge('SEMANA')}`, 'Sincroniza a janela da pesquisa com os filtros de Mês e Ciclo ativos.')}
+                                    ${rowItem('Protocolo / Telefone (Opc.)', `${badge('PROTOCOLO')} ${badge('ID_LIGACAO')} &bull; ${badge('TELEFONE')} ${badge('CELULAR')}`, 'Cruza exatamente a mesma ligação avaliada pela Qualidade com a nota do cliente no modal Detalhar.')}
+                                </div>
+                                ${ruleBox('Regras de Cruzamento CSAT', [
+                                    `<strong>Matriz de Entrega:</strong> separa falhas de Treinamento/Conduta (Falso Positivo e Detrator Crítico) de falhas de Roteiro/Processo (Técnico Impessoal).`,
+                                    `<strong>Ranking IER:</strong> pondera 40% Nota Qualidade + 40% CSAT/NPS + 20% Aderência TMA.`
+                                ])}
+                            </div>
                         `
                     };
 
@@ -46764,7 +48252,9 @@ storage: {
                         { id: 'triplo', label: 'Unir 3 Arquivos', icon: 'fa-cubes-stacked text-teal-500' },
                         { id: 'rh', label: 'Base de RH (Dias)', icon: 'fa-user-clock text-emerald-500' },
                         { id: 'tma', label: 'Base TMA', icon: 'fa-stopwatch text-amber-500' },
-                        { id: 'local', label: 'Base Local (HO/Pres.)', icon: 'fa-house-laptop text-sky-500' }
+                        { id: 'local', label: 'Base Local (HO/Pres.)', icon: 'fa-house-laptop text-sky-500' },
+                        { id: 'nps', label: 'Base NPS', icon: 'fa-face-smile text-violet-500' },
+                        { id: 'csat', label: 'Base CSAT', icon: 'fa-star text-rose-500' }
                     ];
 
                     document.getElementById('modal-title').innerHTML = `<i class="fa-regular fa-circle-question text-blue-500"></i> Guia de Leitura &amp; Colunas dos Arquivos`;
@@ -46805,9 +48295,17 @@ storage: {
 
                     const localSnap = cons && cons.localSnapshot && Object.keys(cons.localSnapshot).length > 0 ? cons.localSnapshot : null;
                     const hasLocalSnap = Boolean(localSnap);
+                    const npsSnap = (cons && cons.npsSnapshot && cons.npsSnapshot.items && Object.keys(cons.npsSnapshot.items).length > 0)
+                        ? cons.npsSnapshot
+                        : ((app.config?.npsData && app.config.npsData.items && Object.keys(app.config.npsData.items).length > 0) ? app.config.npsData : null);
+                    const hasNpsSnap = Boolean(npsSnap);
+                    const csatSnap = (cons && cons.csatSnapshot && cons.csatSnapshot.items && Object.keys(cons.csatSnapshot.items).length > 0)
+                        ? cons.csatSnapshot
+                        : ((app.config?.csatData && app.config.csatData.items && Object.keys(app.config.csatData.items).length > 0) ? app.config.csatData : null);
+                    const hasCsatSnap = Boolean(csatSnap);
 
                     const relatorios = (data && Array.isArray(data.relatorios)) ? data.relatorios : [];
-                    if (relatorios.length === 0 && !hasRh && !hasTma && !hasLocalSnap) {
+                    if (relatorios.length === 0 && !hasRh && !hasTma && !hasLocalSnap && !hasNpsSnap && !hasCsatSnap) {
                         return app.ui.showAlert("Aviso", "Nenhuma base importada no momento.", "info");
                     }
 
@@ -46919,6 +48417,22 @@ storage: {
                             hasLocalSnap,
                             'app.admin.processarArquivoLocalTrabalho(this)',
                             'app.admin.removerBaseLocalAnalise()'
+                        ),
+                        auxCard(
+                            'Base NPS (Matrícula x NPS)',
+                            'fa-face-smile text-violet-500',
+                            hasNpsSnap ? `${npsSnap.totalRegistros || 0} registro(s) &bull; ${npsSnap.opsMapeados || 0} matrículas únicas (${npsSnap.modo || 'unitario'})` : 'Nenhuma Base NPS vinculada nesta apresentação',
+                            hasNpsSnap,
+                            'app.admin.processarArquivoNPS(this)',
+                            'app.admin.removerBaseNPSAnalise()'
+                        ),
+                        auxCard(
+                            'Base CSAT (Matrícula x CSAT)',
+                            'fa-star text-rose-500',
+                            hasCsatSnap ? `${csatSnap.totalRegistros || 0} registro(s) &bull; ${csatSnap.opsMapeados || 0} matrículas únicas (${csatSnap.modo || 'unitario'})` : 'Nenhuma Base CSAT vinculada nesta apresentação',
+                            hasCsatSnap,
+                            'app.admin.processarArquivoCSAT(this)',
+                            'app.admin.removerBaseCSATAnalise()'
                         )
                     ].join('');
 
@@ -47290,6 +48804,12 @@ storage: {
                     const lista = [];
                     let desligadosExcluidos = 0;
                     const todosOperadores = Object.values(data.operadores || {});
+                    const satPresc = (app.utils && typeof app.utils.computeQualidadeSatisfacaoStats === 'function')
+                        ? app.utils.computeQualidadeSatisfacaoStats(data)
+                        : null;
+                    const triPresc = (app.utils && typeof app.utils.computeCruzamentoTriploStats === 'function')
+                        ? app.utils.computeCruzamentoTriploStats(data)
+                        : null;
 
                     todosOperadores.forEach(op => {
                         const nome = op.nome;
@@ -47497,6 +49017,20 @@ storage: {
                         if (quadTMA && pauta.length > 0) {
                             pauta.push(`[Métrica TMA] ${quadTMA.rotuloCurto} (${app.utils.formatSecondsToTMA(tmaObj.tmaSegundos)}): ${quadTMA.acao}`);
                         }
+                        const satOpP = satPresc && satPresc.opByNome ? satPresc.opByNome[nome] : null;
+                        const triOpP = triPresc && triPresc.opTriploMap ? triPresc.opTriploMap[nome] : null;
+                        let ierScore = triOpP ? triOpP.ier : null;
+                        if (ierScore === null && satOpP) {
+                            ierScore = parseFloat((0.50 * nota + 0.50 * satOpP.scorePesqNorm).toFixed(1));
+                        } else if (ierScore === null && tmaObj && tmaObj.tmaSegundos > 0) {
+                            const tmaAdh = tmaObj.tmaSegundos <= metaTMAPresc ? 100 : Math.max(0, 100 - ((tmaObj.tmaSegundos - metaTMAPresc) / Math.max(1, metaTMAPresc)) * 100);
+                            ierScore = parseFloat((0.70 * nota + 0.30 * tmaAdh).toFixed(1));
+                        }
+                        if (triOpP && pauta.length > 0) {
+                            pauta.push(`[Matriz Tripla • IER ${triOpP.ier}] ${triOpP.arquetipo.titulo}: ${triOpP.arquetipo.desc}`);
+                        } else if (satOpP && pauta.length > 0) {
+                            pauta.push(`[Satisfação] ${satOpP.quadSatisfacao.titulo}: ${satOpP.quadSatisfacao.diag}`);
+                        }
 
                         lista.push({
                             entrada: {
@@ -47515,7 +49049,12 @@ storage: {
                                 tma_segundos: tmaObj ? tmaObj.tmaSegundos : null,
                                 tma_formatado: tmaObj ? app.utils.formatSecondsToTMA(tmaObj.tmaSegundos) : null,
                                 tma_quadrante: quadTMA ? quadTMA.id : null,
-                                tma_info: quadTMA
+                                tma_info: quadTMA,
+                                csat_pct: satOpP && satOpP.csat ? satOpP.csat.pct : null,
+                                nps_score: satOpP && satOpP.nps ? satOpP.nps.score : null,
+                                satisfacao_quad: satOpP ? satOpP.quadSatisfacao.titulo : null,
+                                arquetipo_triplo: triOpP ? triOpP.arquetipo : null,
+                                ier_score: ierScore
                             },
                             diagnostico: {
                                 operador: nome,
@@ -47536,7 +49075,18 @@ storage: {
                     });
 
                     const rank = { CRITICO: 0, ALTO: 1, MEDIO: 2, BAIXO: 3, NENHUMA: 4 };
-                    lista.sort((a, b) => (rank[a.diagnostico.gravidade] - rank[b.diagnostico.gravidade]) || ((a.diagnostico.sla_resolucao_horas || 999) - (b.diagnostico.sla_resolucao_horas || 999)) || (a.entrada.nota_atual - b.entrada.nota_atual));
+                    lista.sort((a, b) => {
+                        const rDiff = rank[a.diagnostico.gravidade] - rank[b.diagnostico.gravidade];
+                        if (rDiff !== 0) return rDiff;
+                        const slaDiff = (a.diagnostico.sla_resolucao_horas || 999) - (b.diagnostico.sla_resolucao_horas || 999);
+                        if (slaDiff !== 0) return slaDiff;
+                        const ia = a.entrada.ier_score;
+                        const ib = b.entrada.ier_score;
+                        if (ia !== null && ib !== null && ia !== ib) {
+                            return a.diagnostico.perfil_identificado === 'REFERENCIA_BOAS_PRATICAS' ? (ib - ia) : (ia - ib);
+                        }
+                        return a.entrada.nota_atual - b.entrada.nota_atual;
+                    });
                     this._prescStats = {
                         totalBase: todosOperadores.length,
                         ativosRH: lista.length,
@@ -48112,6 +49662,10 @@ storage: {
                                 <span class="text-[10px] font-black px-2 py-0.5 rounded ${quadCor[e.quadrante]}">${e.quadrante} &bull; ${e.nota_atual}</span>
                                 <span class="text-xs font-black ${varCor} tabular-nums">${e.variacao_percentual > 0 ? '+' : ''}${e.variacao_percentual.toFixed(1)}%</span>
                                 ${e.tma_formatado ? `<span class="text-[10px] font-black px-2 py-0.5 rounded ${e.tma_info?.badgeBg || 'bg-cyan-600'} text-white shadow-2xs" title="${e.tma_info?.quadrante || 'TMA'}"><i class="fa-solid fa-stopwatch mr-1"></i>${e.tma_formatado} &bull; ${e.tma_info?.rotuloCurto || 'TMA'}</span>` : ''}
+                                ${e.csat_pct !== null && e.csat_pct !== undefined ? `<span class="text-[10px] font-black px-2 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300 border border-rose-200 dark:border-rose-800">CSAT ${e.csat_pct}%</span>` : ''}
+                                ${e.nps_score !== null && e.nps_score !== undefined ? `<span class="text-[10px] font-black px-2 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300 border border-violet-200 dark:border-violet-800">NPS ${e.nps_score}</span>` : ''}
+                                ${e.arquetipo_triplo ? `<span class="text-[10px] font-black px-2 py-0.5 rounded border ${e.arquetipo_triplo.badge}">${esc(e.arquetipo_triplo.titulo)}</span>` : ''}
+                                ${e.ier_score !== null && e.ier_score !== undefined ? `<span class="text-[10px] font-black px-2 py-0.5 rounded bg-indigo-600 text-white tabular-nums" title="Índice de Eficiência Real">IER ${e.ier_score}</span>` : ''}
                                 <i class="fa-solid fa-chevron-down text-xs text-slate-400 group-open:rotate-180 transition-transform"></i>
                             </summary>
                             <div class="p-4 md:p-5 border-t border-slate-100 dark:border-slate-700/60 bg-slate-50/50 dark:bg-slate-900/30 grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
@@ -49365,7 +50919,11 @@ storage: {
                             const rhSnapSave = parsed.consolidado ? parsed.consolidado.rhSnapshot : null;
                             const tmaSnapSave = parsed.consolidado ? parsed.consolidado.tmaSnapshot : null;
                             const localSnapSave = parsed.consolidado ? parsed.consolidado.localSnapshot : null;
+                            const npsSnapSave = parsed.consolidado ? parsed.consolidado.npsSnapshot : null;
+                            const csatSnapSave = parsed.consolidado ? parsed.consolidado.csatSnapshot : null;
                             const metaTMASave = parsed.consolidado ? parsed.consolidado.metaTMA : null;
+                            const metaCSATSave = parsed.consolidado ? parsed.consolidado.metaCSAT : null;
+                            const metaNPSSave = parsed.consolidado ? parsed.consolidado.metaNPS : null;
                             try { app.admin.gerarInteligenciaCSV(); } catch (errGen) {}
                             if (rhSnapSave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.rhSnapshot) {
                                 app.analiseCSVDinamicoData.consolidado.rhSnapshot = rhSnapSave;
@@ -49376,8 +50934,20 @@ storage: {
                             if (localSnapSave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.localSnapshot) {
                                 app.analiseCSVDinamicoData.consolidado.localSnapshot = localSnapSave;
                             }
+                            if (npsSnapSave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.npsSnapshot) {
+                                app.analiseCSVDinamicoData.consolidado.npsSnapshot = npsSnapSave;
+                            }
+                            if (csatSnapSave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.csatSnapshot) {
+                                app.analiseCSVDinamicoData.consolidado.csatSnapshot = csatSnapSave;
+                            }
                             if (metaTMASave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.metaTMA) {
                                 app.analiseCSVDinamicoData.consolidado.metaTMA = metaTMASave;
+                            }
+                            if (metaCSATSave != null && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && app.analiseCSVDinamicoData.consolidado.metaCSAT == null) {
+                                app.analiseCSVDinamicoData.consolidado.metaCSAT = metaCSATSave;
+                            }
+                            if (metaNPSSave != null && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && app.analiseCSVDinamicoData.consolidado.metaNPS == null) {
+                                app.analiseCSVDinamicoData.consolidado.metaNPS = metaNPSSave;
                             }
                         }
                         if (app.analiseCSVDinamicoData && typeof app.analiseCSVDinamicoData === 'object') {
@@ -51839,7 +53409,8 @@ storage: {
                         { id: 'evolucaohistorica', nome: 'Evolução Histórica', icon: 'fa-arrow-trend-up', desc: 'Linha temporal, melhoras e maiores quedas' },
                         { id: 'matrizdedesempenho', nome: 'Matriz de Desempenho', icon: 'fa-border-all', desc: '4 Quadrantes operacionais de nota' },
                         { id: 'ciclodematuridade', nome: 'Ciclo de Maturidade', icon: 'fa-seedling', desc: 'Curva de aprendizado x tempo de casa' },
-                        { id: 'eficienciaoperacionalnotavstma', nome: 'Eficiência Operacional (TMA)', icon: 'fa-stopwatch', desc: 'Dispersão estratégica Nota x TMA' },
+                        { id: 'eficienciaoperacionalnotavstma', nome: 'Eficiência & Experiência (TMA × Nota)', icon: 'fa-stopwatch', desc: 'Dispersão TMA × Nota, camadas de pesquisa, causas raiz e ranking IER' },
+                        { id: 'qualidadexsatisfacao', nome: 'Qualidade vs. Voz do Cliente (CSAT & NPS)', icon: 'fa-face-smile', desc: 'Matriz de Entrega e comparativo de satisfação por faixa' },
                         { id: 'localdetrabalho', nome: 'Modalidade: Home Office vs. Presencial', icon: 'fa-house-laptop', desc: 'Comparativo e cruzamento por local de atuação' },
                         { id: 'motivosdecontato', nome: 'Motivos de Contato', icon: 'fa-tags', desc: 'Distribuição volumétrica por assunto/tema' },
                         { id: 'distribuicaodenotas', nome: 'Distribuição de Notas', icon: 'fa-ranking-star', desc: 'Histograma quantitativo de todas as notas' },
@@ -51911,7 +53482,7 @@ storage: {
                     if (!app.analiseCSVDinamicoData || !app.analiseCSVDinamicoData.consolidado) return;
                     const data = app.analiseCSVDinamicoData.consolidado;
                     if (!data.capitulosOcultos) data.capitulosOcultos = {};
-                    const ids = ['visaoexecutiva', 'engajamentoqualidade', 'evolucaohistorica', 'matrizdedesempenho', 'ciclodematuridade', 'eficienciaoperacionalnotavstma', 'localdetrabalho', 'motivosdecontato', 'distribuicaodenotas', 'auditoriaindividual', 'evidenciasfechamento'];
+                    const ids = ['visaoexecutiva', 'engajamentoqualidade', 'evolucaohistorica', 'matrizdedesempenho', 'ciclodematuridade', 'eficienciaoperacionalnotavstma', 'qualidadexsatisfacao', 'localdetrabalho', 'motivosdecontato', 'distribuicaodenotas', 'auditoriaindividual', 'evidenciasfechamento'];
                     ids.forEach(id => {
                         data.capitulosOcultos[id] = !!ocultar;
                     });
@@ -52570,12 +54141,20 @@ storage: {
                     if (mainData && Array.isArray(mainData.relatorios) && mainData.relatorios.length > 0 && (!mainData.consolidado || !Array.isArray(mainData.consolidado.evolutivoMesLabels))) {
                         const rhSnapBackup = mainData.consolidado ? mainData.consolidado.rhSnapshot : null;
                         const localSnapBackup = mainData.consolidado ? mainData.consolidado.localSnapshot : null;
+                        const npsSnapBackup = mainData.consolidado ? mainData.consolidado.npsSnapshot : null;
+                        const csatSnapBackup = mainData.consolidado ? mainData.consolidado.csatSnapshot : null;
                         try { app.admin.gerarInteligenciaCSV(); } catch (eGen) { console.warn('Aviso ao atualizar consolidado:', eGen); }
                         if (rhSnapBackup && mainData.consolidado && !mainData.consolidado.rhSnapshot) {
                             mainData.consolidado.rhSnapshot = rhSnapBackup;
                         }
                         if (localSnapBackup && mainData.consolidado && !mainData.consolidado.localSnapshot) {
                             mainData.consolidado.localSnapshot = localSnapBackup;
+                        }
+                        if (npsSnapBackup && mainData.consolidado && !mainData.consolidado.npsSnapshot) {
+                            mainData.consolidado.npsSnapshot = npsSnapBackup;
+                        }
+                        if (csatSnapBackup && mainData.consolidado && !mainData.consolidado.csatSnapshot) {
+                            mainData.consolidado.csatSnapshot = csatSnapBackup;
                         }
                     }
                     let data = (mainData && mainData.consolidado && typeof mainData.consolidado === 'object') ? mainData.consolidado : null;
@@ -52912,9 +54491,17 @@ storage: {
                                                 <i class="fa-solid fa-stopwatch text-amber-500 w-4 text-center"></i> <span>Base TMA (Opcional)</span>
                                                 <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.processarArquivoTMA(this)" onclick="this.value = null">
                                             </label>
-                                            <label class="px-4 py-3 hover:bg-sky-50 dark:hover:bg-sky-900/20 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-3 transition-colors">
+                                            <label class="px-4 py-3 hover:bg-sky-50 dark:hover:bg-sky-900/20 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-3 transition-colors border-b border-slate-100 dark:border-slate-700/50">
                                                 <i class="fa-solid fa-house-laptop text-sky-500 w-4 text-center"></i> <span>Base Local (HO / Presencial)</span>
                                                 <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.processarArquivoLocalTrabalho(this)" onclick="this.value = null">
+                                            </label>
+                                            <label class="px-4 py-3 hover:bg-violet-50 dark:hover:bg-violet-900/20 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-3 transition-colors border-b border-slate-100 dark:border-slate-700/50">
+                                                <i class="fa-solid fa-face-smile text-violet-500 w-4 text-center"></i> <span>Base NPS (Matrícula x NPS)</span>
+                                                <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.processarArquivoNPS(this)" onclick="this.value = null">
+                                            </label>
+                                            <label class="px-4 py-3 hover:bg-rose-50 dark:hover:bg-rose-900/20 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-3 transition-colors">
+                                                <i class="fa-solid fa-star text-rose-500 w-4 text-center"></i> <span>Base CSAT (Matrícula x CSAT)</span>
+                                                <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.processarArquivoCSAT(this)" onclick="this.value = null">
                                             </label>
                                         </div>
                                     </div>
@@ -53813,122 +55400,188 @@ storage: {
                         `);
                     }
                     
-                    // --- CAPÍTULO OPCIONAL: EFICIÊNCIA OPERACIONAL (NOTA vs. TMA) ---
+                    // --- CAPÍTULO 6 CLEAN: EFICIÊNCIA & EXPERIÊNCIA (TMA × NOTA + PESQUISA + ARQUÉTIPOS > 0 + IER) ---
                     try { app.utils.reconciliarBaseTMAComRH(); } catch(e) {}
-                    const tmaSnapshotConsolidado = data ? (data.tmaSnapshot || (app.config.tmaData && Object.keys(app.config.tmaData).length > 0 ? app.config.tmaData : null)) : null;
-                    if (tmaSnapshotConsolidado && Object.keys(tmaSnapshotConsolidado).length > 0) {
-                        const metaNota = app.ui.getQuadCfg ? app.ui.getQuadCfg().q2 : 80;
-                        const metaTMA = (data && data.metaTMA) || app.config?.metaTMA || 360;
+                    const cap6Data = app.utils.computeCap6Analytics ? app.utils.computeCap6Analytics(data) : null;
+                    const satStats = app.utils.computeQualidadeSatisfacaoStats ? app.utils.computeQualidadeSatisfacaoStats(data) : null;
+                    const triStats = (cap6Data && satStats && satStats.totalOps > 0 && app.utils.computeCruzamentoTriploStats)
+                        ? app.utils.computeCruzamentoTriploStats(data)
+                        : null;
 
-                        const opsComTMA = [];
-                        let somaTMA = 0;
-                        let somaNota = 0;
+                    if (cap6Data && cap6Data.totalOpsTMA > 0) {
+                        const { opsComTMA, totalOpsTMA, mediaGeralTMA, metaNota, metaTmaFmt, raizPorQuadrante, deltaPP, hasTrajetoria, hasLocal, hasPesquisa, mediaIER } = cap6Data;
+                        const totalOpsBaseQual = (Array.isArray(data.rankOperadores) && data.rankOperadores.length) || Object.keys(data.operadores || {}).length || totalOpsTMA;
+                        const pct = (cnt) => ((cnt / totalOpsTMA) * 100).toFixed(1);
+                        app.ui._tmaQuadInfoAtivo = null;
+                        app.ui._tmaQuadMetaInfo = { metaNota, metaTmaFmt };
+                        const escC6 = app.ui._escapeAnaliseModalHtml ? app.ui._escapeAnaliseModalHtml : (v => String(v ?? ''));
+                        const lenteAtiva = app.ui.tmaScatterLente || 'quadrante';
+                        const trajAtiva = Boolean(app.ui.tmaMostrarTrajetoria);
 
-                        Object.values(data.operadores || {}).forEach(op => {
-                            const tmaObj = app.utils.getTMADoOperador(op.nome, tmaSnapshotConsolidado);
-                            if (tmaObj && tmaObj.tmaSegundos > 0) {
-                                const media = typeof op.media === 'number' ? op.media : (op.notas && op.notas.length ? op.notas.reduce((a, b) => a + b, 0) / op.notas.length : 0);
-                                const quad = app.utils.classificarQuadranteTMA(media, tmaObj.tmaSegundos, metaNota, metaTMA);
-                                opsComTMA.push({
-                                    nome: op.nome,
-                                    matricula: tmaObj.mat || app.utils.getMatriculaDoOperador(op.nome) || '-',
-                                    media: parseFloat(media.toFixed(2)),
-                                    tmaSegundos: tmaObj.tmaSegundos,
-                                    tmaFormatado: app.utils.formatSecondsToTMA(tmaObj.tmaSegundos),
-                                    quad,
-                                    diasCasa: app.utils.getTempoCasaDoOperador(op.nome)
-                                });
-                                somaTMA += tmaObj.tmaSegundos;
-                                somaNota += media;
-                            }
-                        });
+                        const quadCardsTma = [
+                            { id: 'Q1', titulo: 'Benchmark', count: opsComTMA.filter(o => o.quad.id === 'Q1').length, dot: 'bg-emerald-500', txt: 'text-emerald-600 dark:text-emerald-400', tip: `Nota >= ${metaNota}% e TMA <= ${metaTmaFmt}: alta qualidade dentro do tempo.` },
+                            { id: 'Q2', titulo: 'Prolixo', count: opsComTMA.filter(o => o.quad.id === 'Q2').length, dot: 'bg-purple-500', txt: 'text-purple-600 dark:text-purple-400', tip: `Nota >= ${metaNota}% e TMA > ${metaTmaFmt}: entrega qualidade, mas excede o tempo.` },
+                            { id: 'Q3', titulo: 'Despachador', count: opsComTMA.filter(o => o.quad.id === 'Q3').length, dot: 'bg-blue-500', txt: 'text-blue-600 dark:text-blue-400', tip: `Nota < ${metaNota}% e TMA <= ${metaTmaFmt}: atende rápido, mas com desvios de nota.` },
+                            { id: 'Q4', titulo: 'Atenção Crítica', count: opsComTMA.filter(o => o.quad.id === 'Q4').length, dot: 'bg-red-500', txt: 'text-red-600 dark:text-red-400', tip: `Nota < ${metaNota}% e TMA > ${metaTmaFmt}: duplo ofensor (nota e tempo fora da meta).` }
+                        ];
 
-                        if (opsComTMA.length > 0) {
-                            const totalOpsTMA = opsComTMA.length;
-                            const mediaGeralTMA = Math.round(somaTMA / totalOpsTMA);
-                            const mediaGeralNota = parseFloat((somaNota / totalOpsTMA).toFixed(1));
+                        const renderDeltaQ = (qid) => {
+                            const d = deltaPP ? deltaPP[qid] : null;
+                            if (d === null || d === undefined) return '';
+                            const sinal = d > 0 ? '+' : '';
+                            const arrow = Math.abs(d) < 0.05 ? '&bull;' : (d > 0 ? '&#9650;' : '&#9660;');
+                            return `<div class="text-[10px] font-bold text-slate-500 dark:text-slate-400 mt-1 tabular-nums">${arrow} ${sinal}${fmtDecBr(d, 1)} p.p. vs ant.</div>`;
+                        };
 
-                            const q1List = opsComTMA.filter(o => o.quad && o.quad.id === 'Q1');
-                            const q2List = opsComTMA.filter(o => o.quad && o.quad.id === 'Q2');
-                            const q3List = opsComTMA.filter(o => o.quad && o.quad.id === 'Q3');
-                            const q4List = opsComTMA.filter(o => o.quad && o.quad.id === 'Q4');
+                        const opsTrajList = opsComTMA.filter(o => o.prevNota !== null).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+                        if (!raizPorQuadrante[app.ui.cap6RaizTab] || raizPorQuadrante[app.ui.cap6RaizTab].ops === 0) {
+                            const firstNonZero = ['Q3', 'Q2', 'Q4', 'Q1'].find(k => raizPorQuadrante[k] && raizPorQuadrante[k].ops > 0) || 'Q3';
+                            app.ui.cap6RaizTab = firstNonZero;
+                        }
+                        const raizTabAtiva = app.ui.cap6RaizTab || 'Q3';
+                        const arqComOperadores = triStats ? triStats.arquetiposDefs.filter(a => (triStats.arquetipoBuckets[a.id]?.operadores?.length || 0) > 0) : [];
 
-                            const pct = (cnt) => ((cnt / totalOpsTMA) * 100).toFixed(1);
-                            const metaTmaFmt = app.utils.formatSecondsToTMA(metaTMA);
-                            app.ui._tmaQuadInfoAtivo = null;
-                            app.ui._tmaQuadMetaInfo = { metaNota, metaTmaFmt };
+                        html += wrapCapitulo('eficienciaoperacionalnotavstma', `
+                            ${renderChapterTitle('Eficiência & Experiência (TMA × Nota)', 'Equilíbrio entre agilidade no atendimento, qualidade técnica e percepção do cliente.', 'fa-stopwatch', 'cyan')}
+                            ${renderAlertaSutilInativos('Eficiência & Experiência')}
 
-                            const quadCardsTma = [
-                                { id: 'Q1', titulo: 'Q1 · Benchmark', count: q1List.length, dot: 'bg-emerald-500', txt: 'text-emerald-600 dark:text-emerald-400', tip: `Nota >= ${metaNota}% e TMA <= ${metaTmaFmt}: alta qualidade dentro do tempo.` },
-                                { id: 'Q2', titulo: 'Q2 · Prolixo', count: q2List.length, dot: 'bg-purple-500', txt: 'text-purple-600 dark:text-purple-400', tip: `Nota >= ${metaNota}% e TMA > ${metaTmaFmt}: entrega qualidade, mas excede o tempo.` },
-                                { id: 'Q3', titulo: 'Q3 · Despachador', count: q3List.length, dot: 'bg-blue-500', txt: 'text-blue-600 dark:text-blue-400', tip: `Nota < ${metaNota}% e TMA <= ${metaTmaFmt}: atende rápido, mas com desvios de nota.` },
-                                { id: 'Q4', titulo: 'Q4 · Atenção Crítica', count: q4List.length, dot: 'bg-red-500', txt: 'text-red-600 dark:text-red-400', tip: `Nota < ${metaNota}% e TMA > ${metaTmaFmt}: duplo ofensor (nota e tempo fora da meta).` }
-                            ];
-
-                            html += wrapCapitulo('eficienciaoperacionalnotavstma', `
-                                ${renderChapterTitle('Eficiência Operacional: Nota vs. TMA', 'Dispersão estratégica entre Qualidade Técnica (Nota) e Tempo Médio de Atendimento (TMA) nos 4 Quadrantes.', 'fa-stopwatch', 'cyan')}
-                                ${renderAlertaSutilInativos('Eficiência Operacional: Nota vs. TMA')}
-
-                                <div class="hideable-box relative mb-8 animate-fade-in">
-                                    ${btnHideCode}
-                                    <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 md:p-6 shadow-sm space-y-4">
-                                        <!-- Cabeçalho limpo -->
-                                        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-                                            <div class="flex items-center gap-3">
-                                                <div class="w-10 h-10 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center text-base border border-slate-200/80 dark:border-slate-700">
-                                                    <i class="fa-solid fa-chart-line"></i>
-                                                </div>
-                                                <div>
-                                                    <h3 class="text-sm md:text-base font-black text-slate-800 dark:text-white">
-                                                        Mapa de Dispersão: Qualidade Técnica x Tempo Médio (TMA)
-                                                    </h3>
-                                                    <p class="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                                                        ${totalOpsTMA} colaboradores &bull; TMA Médio: <strong class="text-slate-700 dark:text-slate-200">${app.utils.formatSecondsToTMA(mediaGeralTMA)}</strong> (Meta ${metaTmaFmt}) &bull; Meta Nota: <strong class="text-slate-700 dark:text-slate-200">${metaNota}%</strong>
-                                                    </p>
-                                                </div>
-                                            </div>
-                                            <div class="flex flex-wrap items-center gap-2">
-                                                <button type="button" onclick="app.ui.openEditarTMACorteModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all border border-slate-200/80 dark:border-slate-700 flex items-center gap-1.5 cursor-pointer tabular-nums" title="Alterar o TMA de corte da matriz Nota x TMA">
-                                                    <i class="fa-solid fa-pen-to-square text-[11px]"></i> TMA de Corte: ${metaTmaFmt}
-                                                </button>
-                                                <button type="button" onclick="app.ui.renderTab('qualidade_treinamento')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all border border-slate-200/80 dark:border-slate-700 flex items-center gap-1.5 cursor-pointer" title="Ir para a aba Qualidade & Treinamento">
-                                                    <i class="fa-solid fa-arrow-up-right-from-square text-[11px]"></i> Prescrições Q&amp;T
-                                                </button>
-                                            </div>
+                            <div class="hideable-box relative mb-8 animate-fade-in">
+                                ${btnHideCode}
+                                <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 md:p-6 shadow-sm space-y-4">
+                                    <!-- Toolbar Única Horizontal + Título & ? Discreto -->
+                                    <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                            <h3 class="text-sm md:text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5 truncate">
+                                                <span>TMA × Nota</span>
+                                                <span class="w-4 h-4 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 inline-flex items-center justify-center text-[10px] cursor-help shrink-0" title="Bolhas proporcionais às ligações avaliadas. Passe o mouse sobre um ponto para ver a seta de evolução e clique para abrir o perfil.">
+                                                    <i class="fa-regular fa-circle-question"></i>
+                                                </span>
+                                            </h3>
+                                            <span class="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap" title="Operadores da base de Qualidade (${totalOpsBaseQual}) que também possuem TMA cruzado (${totalOpsTMA})">
+                                                Base cruzada: ${totalOpsTMA} de ${totalOpsBaseQual} op.
+                                            </span>
+                                            <span class="text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap hidden sm:inline">
+                                                TMA Médio: <strong class="text-slate-700 dark:text-slate-200">${app.utils.formatSecondsToTMA(mediaGeralTMA)}</strong>
+                                            </span>
+                                            ${mediaIER !== null ? `<span class="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[11px] font-black text-indigo-700 dark:text-indigo-300 tabular-nums whitespace-nowrap" title="Índice de Eficiência Real (40% Nota + 40% Pesquisa + 20% TMA com trava de elegibilidade Q&T e piso 01:30)">IER Médio: ${fmtDecBr(mediaIER, 1)}</span>` : ''}
                                         </div>
 
-                                        <!-- 4 Cards Corporativos dos Quadrantes com ícone ? explicativo -->
-                                        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                                            ${quadCardsTma.map(q => `
-                                                <div class="rounded-2xl bg-slate-50/75 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-700/80 p-3 flex items-center justify-between gap-2">
-                                                    <div class="min-w-0">
-                                                        <div class="flex items-center gap-1.5">
-                                                            <span class="w-2 h-2 rounded-full ${q.dot} shrink-0"></span>
-                                                            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">${q.titulo}</span>
-                                                            <button type="button" onclick="app.ui.toggleQuadranteInfoTMA('${q.id}')" title="${q.tip} Clique para detalhar." aria-label="Explicar ${q.titulo}" class="w-4 h-4 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-700 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0">
-                                                                <i class="fa-regular fa-circle-question text-[11px]"></i>
-                                                            </button>
-                                                        </div>
-                                                        <div class="text-lg font-black ${q.txt} tabular-nums mt-1">${q.count} <span class="text-[11px] font-semibold text-slate-400">(${pct(q.count)}%)</span></div>
-                                                    </div>
-                                                </div>
-                                            `).join('')}
-                                        </div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <select id="tma-lente-select" onchange="app.ui.setTmaScatterLente(this.value)" class="h-8 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Colorir bolhas por camada analítica">
+                                                <option value="quadrante" ${lenteAtiva === 'quadrante' ? 'selected' : ''}>Colorir: Quadrante</option>
+                                                ${hasPesquisa ? `<option value="pesquisa" ${lenteAtiva === 'pesquisa' ? 'selected' : ''}>Colorir: Pesquisa (CSAT/NPS)</option>` : ''}
+                                                ${hasLocal ? `<option value="modalidade" ${lenteAtiva === 'modalidade' ? 'selected' : ''}>Colorir: Modalidade (HO/Pres.)</option>` : ''}
+                                                <option value="maturidade" ${lenteAtiva === 'maturidade' ? 'selected' : ''}>Colorir: Maturidade</option>
+                                                <option value="feedback" ${lenteAtiva === 'feedback' ? 'selected' : ''}>Colorir: Status Feedback</option>
+                                            </select>
 
-                                        <!-- Painel expansível ao clicar no ícone ? de qualquer quadrante -->
-                                        <div id="tma-quad-help-panel" class="hidden"></div>
+                                            ${hasTrajetoria ? `
+                                            <select onchange="app.ui.setTmaOpTrajetoria(this.value)" class="h-8 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 outline-none max-w-[175px] cursor-pointer" title="Destacar trajetória de um colaborador">
+                                                <option value="">Destacar Operador...</option>
+                                                ${opsTrajList.map(op => `<option value="${encodeURIComponent(op.nome)}" ${app.ui.tmaOpSelecionadoTrajetoria === op.nome ? 'selected' : ''}>${escC6(op.nome)}</option>`).join('')}
+                                            </select>
+                                            <button type="button" id="btn-tma-trajetoria" onclick="app.ui.toggleTmaTrajetoria()" class="${trajAtiva ? 'h-8 px-2.5 rounded-xl text-[11px] font-bold transition-all border bg-cyan-600 text-white border-cyan-600 shadow-xs inline-flex items-center gap-1.5 cursor-pointer' : 'h-8 px-2.5 rounded-xl text-[11px] font-bold transition-all border bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer'}" title="Mostrar todas as setas de evolução">
+                                                <i class="fa-solid fa-route text-[10px]"></i> Trajetória
+                                            </button>` : ''}
 
-                                        <!-- Gráfico de Dispersão Único (Chart.js) -->
-                                        <div class="w-full h-80 md:h-[420px] relative pt-1">
-                                            <canvas id="chart-tma-dispersao" class="w-full h-full"></canvas>
-                                        </div>
-                                        <div class="text-[11px] text-slate-400 text-right">
-                                            Clique em qualquer ponto do gráfico para abrir o perfil do colaborador.
+                                            <button type="button" onclick="app.ui.openEditarTMACorteModal()" class="h-8 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold border border-slate-200/80 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer tabular-nums" title="Editar meta de corte de TMA">
+                                                <i class="fa-solid fa-stopwatch text-[10px]"></i> Meta TMA: ${metaTmaFmt.slice(3)}
+                                            </button>
                                         </div>
                                     </div>
+
+                                    <!-- 4 Cards Minimalistas (Regra dos 3 Dados: Título, Número+%, Variação) -->
+                                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                                        ${quadCardsTma.map(q => `
+                                            <div title="${q.tip}" onclick="app.ui.setCap6RaizTab('${q.id}')" class="rounded-2xl bg-slate-50/75 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-700/80 p-3 cursor-pointer hover:border-slate-400 transition">
+                                                <div class="flex items-center gap-1.5">
+                                                    <span class="w-2 h-2 rounded-full ${q.dot} shrink-0"></span>
+                                                    <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">${q.titulo}</span>
+                                                </div>
+                                                <div class="text-xl font-black ${q.txt} tabular-nums mt-1">${q.count} <span class="text-xs font-semibold text-slate-400">(${pct(q.count)}%)</span></div>
+                                                ${renderDeltaQ(q.id)}
+                                            </div>
+                                        `).join('')}
+                                    </div>
+
+                                    <!-- Resumo compacto da camada ativa -->
+                                    <div id="tma-lente-resumo" class="${lenteAtiva === 'quadrante' ? 'hidden' : 'flex flex-wrap gap-2'}"></div>
+
+                                    <!-- Scatter/Bubble TMA x Nota -->
+                                    <div class="w-full h-80 md:h-[420px] relative pt-1">
+                                        <canvas id="chart-tma-dispersao" class="w-full h-full"></canvas>
+                                    </div>
+
+                                    <!-- Causa Raiz por Quadrante: Abas Compactas de 1 Linha + Top 3 Desvios -->
+                                    <div class="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <span class="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">Causa Raiz:</span>
+                                                ${['Q1', 'Q2', 'Q3', 'Q4'].map(qid => {
+                                                    const lblsQ = { Q1: 'Benchmark', Q2: 'Prolixo', Q3: 'Despachador', Q4: 'Atenção Crítica' };
+                                                    const rqCnt = raizPorQuadrante[qid]?.ops || 0;
+                                                    return `<button type="button" data-cap6-raiz-tab="${qid}" onclick="app.ui.setCap6RaizTab('${qid}')" class="${raizTabAtiva === qid ? 'px-3 py-1.5 rounded-lg text-[11px] font-black bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-2xs transition cursor-pointer whitespace-nowrap' : 'px-3 py-1.5 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-slate-400 transition cursor-pointer whitespace-nowrap'}">${lblsQ[qid]} (${rqCnt})</button>`;
+                                                }).join('')}
+                                            </div>
+                                        </div>
+                                        <div id="cap6-raiz-panel-body" class="rounded-2xl bg-slate-50/50 dark:bg-slate-800/30 border border-slate-200/70 dark:border-slate-700/70 p-3">
+                                            ${app.ui._buildCap6RaizBodyHtml(cap6Data, raizTabAtiva)}
+                                        </div>
+                                    </div>
+
+                                    ${triStats && triStats.operadores.length > 0 ? `
+                                    <!-- Gaveta Única Recolhida por Padrão: Matriz Tripla & Ranking IER -->
+                                    <div class="pt-3 border-t border-slate-100 dark:border-slate-800">
+                                        <details class="group rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 overflow-hidden">
+                                            <summary class="px-4 py-2.5 cursor-pointer list-none [&::-webkit-details-marker]:hidden flex flex-wrap items-center justify-between gap-2 text-xs font-black text-slate-700 dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800 transition">
+                                                <span class="flex items-center gap-2"><i class="fa-solid fa-chevron-down text-[10px] text-slate-400 group-open:rotate-180 transition-transform"></i> Matriz Tripla &amp; Ranking IER (${triStats.operadores.length} colaboradores)</span>
+                                                <span class="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">40% Nota &bull; 40% Pesquisa &bull; 20% TMA (trava Q&amp;T e piso 01:30)</span>
+                                            </summary>
+                                            <div class="p-4 pt-3 border-t border-slate-200/70 dark:border-slate-700/70 bg-white dark:bg-slate-900 space-y-3">
+                                                ${arqComOperadores.length > 0 ? `
+                                                <div class="flex flex-wrap items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                                                    <span class="text-[10px] font-black uppercase tracking-wider text-slate-400">Arquétipos Ativos:</span>
+                                                    ${arqComOperadores.map(arq => {
+                                                        const cnt = triStats.arquetipoBuckets[arq.id].operadores.length;
+                                                        return `<button type="button" onclick="app.ui.openSatisfacaoGrupoModal('arquetipo', '${arq.id}')" title="${arq.regra} — ${arq.desc}" class="px-2.5 py-1 rounded-full border text-[11px] font-bold ${arq.badge} inline-flex items-center gap-1.5 cursor-pointer hover:brightness-95 transition tabular-nums"><span class="w-2 h-2 rounded-full ${arq.dot}"></span>${arq.titulo}: <strong>${cnt}</strong></button>`;
+                                                    }).join('')}
+                                                </div>` : ''}
+                                                <div class="overflow-x-auto max-h-96 custom-scrollbar">
+                                                    <table class="w-full text-left text-xs border-collapse">
+                                                        <thead>
+                                                            <tr class="text-[10px] font-black uppercase text-slate-400 border-b border-slate-200 dark:border-slate-700">
+                                                                <th class="py-2 pr-3">#</th>
+                                                                <th class="py-2 pr-3">Operador</th>
+                                                                <th class="py-2 px-2 text-right">Nota</th>
+                                                                <th class="py-2 px-2 text-right">TMA</th>
+                                                                <th class="py-2 px-2 text-right">CSAT</th>
+                                                                <th class="py-2 px-2 text-right">NPS</th>
+                                                                <th class="py-2 px-3">Arquétipo</th>
+                                                                <th class="py-2 pl-2 text-right">IER</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                                            ${triStats.operadores.map((o, idx) => `
+                                                                <tr onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(o.nome)}')" class="hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors ${o.tmaAtipico ? 'opacity-70' : ''}">
+                                                                    <td class="py-2 pr-3 font-bold text-slate-400 tabular-nums">${o.tmaAtipico ? '—' : (idx + 1)}</td>
+                                                                    <td class="py-2 pr-3 font-bold text-slate-800 dark:text-white">${escC6(o.nome)}</td>
+                                                                    <td class="py-2 px-2 text-right font-bold tabular-nums">${fmtDecBr(o.mediaNota, 1)}%</td>
+                                                                    <td class="py-2 px-2 text-right font-bold tabular-nums ${o.tmaAtipico ? 'text-amber-600' : ''}" title="${o.tmaAtipico ? 'Amostra atípica (< 01:30)' : (!o.elegivelBonusTma ? 'Bônus de 20% do TMA travado: Nota ou Pesquisa abaixo da meta' : 'TMA elegível ao bônus no IER')}">${o.tmaFormatado}${o.tmaAtipico ? ' *' : ''}</td>
+                                                                    <td class="py-2 px-2 text-right tabular-nums">${o.csat ? `${fmtDecBr(o.csat.pct, 1)}%` : '<span class="text-slate-400">N/A</span>'}</td>
+                                                                    <td class="py-2 px-2 text-right tabular-nums">${o.nps ? `${fmtDecBr(o.nps.score, 0)}` : '<span class="text-slate-400">N/A</span>'}</td>
+                                                                    <td class="py-2 px-3"><span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${o.arquetipo.badge}">${o.arquetipo.titulo}</span></td>
+                                                                    <td class="py-2 pl-2 text-right font-black text-indigo-600 dark:text-indigo-400 tabular-nums" title="${!o.elegivelBonusTma ? 'Sem bônus de TMA (trava de elegibilidade)' : ''}">${fmtDecBr(o.ier, 1)}</td>
+                                                                </tr>
+                                                            `).join('')}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        </details>
+                                    </div>` : ''}
                                 </div>
-                            `);
-                        }
+                            </div>
+                        `);
                     }
 
                     // --- CAPÍTULO OPCIONAL: MODALIDADE DE TRABALHO (HOME OFFICE vs. PRESENCIAL) ---
@@ -54080,6 +55733,115 @@ storage: {
                                 ${renderChapterTitle('Modalidade: Home Office vs. Presencial', 'Base Local carregada na sessão, aguardando vínculo de matrícula para cruzamento.', 'fa-house-laptop', 'cyan')}
                                 <div class="hideable-box relative mb-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                                     Nenhuma matrícula da Base Local coincidiu com os operadores filtrados neste recorte. Caso o relatório principal contenha apenas nomes, importe também a <strong>Base de RH (Dias)</strong> para vincular Matrícula e Nome.
+                                </div>
+                            `);
+                        }
+                    }
+
+                    // --- CAPÍTULO 7 CLEAN: QUALIDADE vs. VOZ DO CLIENTE (CSAT & NPS — 2 COLUNAS + BARRAS HORIZONTAIS) ---
+                    if (satStats) {
+                        if (satStats.totalOps > 0) {
+                            const tSatOps = Math.max(1, satStats.totalOps);
+                            const totalOpsBaseSat = (Array.isArray(data.rankOperadores) && data.rankOperadores.length) || Object.keys(data.operadores || {}).length || satStats.totalOps;
+                            const qMatrixCards = [
+                                { id: 'Q1', titulo: 'Encantador Real', diag: 'Nota >= 80% e Pesquisa Alta: fluxo cumprido e cliente satisfeito.', foco: 'Referência', count: satStats.quadCounts.Q1, dot: 'bg-emerald-500', txt: 'text-emerald-600 dark:text-emerald-400' },
+                                { id: 'Q2', titulo: 'Falso Positivo', diag: 'Nota < 80% e Pesquisa Alta: agrada o cliente, mas quebra regras críticas.', foco: 'Trein./Conduta', count: satStats.quadCounts.Q2, dot: 'bg-amber-500', txt: 'text-amber-600 dark:text-amber-400' },
+                                { id: 'Q3', titulo: 'Técnico Impessoal', diag: 'Nota >= 80% e Pesquisa Baixa: cumpre checklist, falta conexão/empatia.', foco: 'Roteiro/Proc.', count: satStats.quadCounts.Q3, dot: 'bg-blue-500', txt: 'text-blue-600 dark:text-blue-400' },
+                                { id: 'Q4', titulo: 'Detrator Crítico', diag: 'Nota < 80% e Pesquisa Baixa: falha técnica e relacional simultânea.', foco: 'Prioridade Q&T', count: satStats.quadCounts.Q4, dot: 'bg-red-500', txt: 'text-red-600 dark:text-red-400' }
+                            ];
+
+                            html += wrapCapitulo('qualidadexsatisfacao', `
+                                ${renderChapterTitle('Qualidade vs. Voz do Cliente (CSAT & NPS)', 'Confronto entre conformidade técnica interna e satisfação real percebida pelo cliente.', 'fa-face-smile', 'purple')}
+                                <div class="hideable-box relative mb-8 animate-fade-in">
+                                    ${btnHideCode}
+                                    <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 md:p-6 shadow-sm space-y-5">
+                                        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                ${satStats.mediaCSAT !== null ? `<span class="px-3 py-1 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs font-black text-rose-700 dark:text-rose-300 tabular-nums">CSAT Médio: ${fmtDecBr(satStats.mediaCSAT, 1)}%</span>` : ''}
+                                                ${satStats.mediaNPS !== null ? `<span class="px-3 py-1 rounded-xl bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800 text-xs font-black text-violet-700 dark:text-violet-300 tabular-nums">NPS Médio: ${fmtDecBr(satStats.mediaNPS, 1)}</span>` : ''}
+                                                <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums" title="Operadores da base de Qualidade (${totalOpsBaseSat}) com Pesquisa CSAT/NPS cruzada (${satStats.totalOps})">Base cruzada: ${satStats.totalOps} de ${totalOpsBaseSat} op.</span>
+                                            </div>
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                ${(satStats.hasCSAT && satStats.hasNPS) ? `
+                                                    <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                                                        ${[
+                                                            { id: 'combinado', lbl: 'Combinado' },
+                                                            { id: 'csat', lbl: 'CSAT' },
+                                                            { id: 'nps', lbl: 'NPS' }
+                                                        ].map(mOpt => `<button type="button" onclick="app.ui.setPesquisaMetricaModo('${mOpt.id}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${satStats.metricaAtiva === mOpt.id ? 'bg-violet-600 text-white shadow-2xs' : 'text-slate-600 dark:text-slate-300'}">${mOpt.lbl}</button>`).join('')}
+                                                    </div>
+                                                ` : ''}
+                                                <button type="button" onclick="app.ui.openEditarMetasPesquisaModal()" class="h-8 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold border border-slate-200 dark:border-slate-700 cursor-pointer tabular-nums">
+                                                    <i class="fa-solid fa-sliders mr-1"></i> Metas: CSAT ${satStats.metaCSAT}% &bull; NPS ${satStats.metaNPS}
+                                                </button>
+                                                ${satStats.atomicMatches.length > 0 ? `
+                                                    <button type="button" onclick="app.ui.openSatisfacaoGrupoModal('divergencias', '')" class="h-8 px-3 rounded-xl ${satStats.divergenciasExtremas.length > 0 ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200'} text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5 shadow-xs tabular-nums">
+                                                        <i class="fa-solid fa-magnifying-glass text-[10px]"></i> Auditar Divergências${satStats.divergenciasExtremas.length > 0 ? ` (${satStats.divergenciasExtremas.length})` : ''}
+                                                    </button>
+                                                ` : ''}
+                                            </div>
+                                        </div>
+
+                                        <!-- Layout Executivo 2 Colunas -->
+                                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                                            <!-- Esquerda: 4 Cards Minimalistas + Separação Prática -->
+                                            <div class="lg:col-span-5 flex flex-col justify-between gap-3">
+                                                <div class="grid grid-cols-2 gap-3">
+                                                    ${qMatrixCards.map(qm => `
+                                                        <div title="${qm.diag}" onclick="app.ui.openSatisfacaoGrupoModal('quad', '${qm.id}')" class="rounded-2xl bg-slate-50/75 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-700/80 p-3.5 cursor-pointer hover:border-violet-400 transition">
+                                                            <div class="flex items-center gap-1.5 min-w-0">
+                                                                <span class="w-2.5 h-2.5 rounded-full ${qm.dot} shrink-0"></span>
+                                                                <span class="text-xs font-black text-slate-800 dark:text-white truncate">${qm.titulo}</span>
+                                                            </div>
+                                                            <div class="text-2xl font-black ${qm.txt} tabular-nums mt-1.5">${qm.count} <span class="text-xs font-semibold text-slate-400">(${((qm.count / tSatOps) * 100).toFixed(0)}%)</span></div>
+                                                            <div class="text-[10px] font-bold text-slate-400 uppercase mt-1">${qm.foco}</div>
+                                                        </div>
+                                                    `).join('')}
+                                                </div>
+                                                <div class="grid grid-cols-2 gap-2.5">
+                                                    <button type="button" onclick="app.ui.openSatisfacaoGrupoModal('trein_conduta', '')" class="p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/60 hover:border-amber-400 transition text-left cursor-pointer flex items-center justify-between gap-2">
+                                                        <span class="text-[10px] font-black uppercase text-amber-700 dark:text-amber-400 leading-tight">Treinamento / Conduta (Falso Pos. + Detr.)</span>
+                                                        <span class="text-lg font-black text-amber-600 dark:text-amber-400 tabular-nums shrink-0">${satStats.treinCondutaOps.length}</span>
+                                                    </button>
+                                                    <button type="button" onclick="app.ui.openSatisfacaoGrupoModal('roteiro_proc', '')" class="p-3 rounded-2xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200/80 dark:border-blue-800/60 hover:border-blue-400 transition text-left cursor-pointer flex items-center justify-between gap-2">
+                                                        <span class="text-[10px] font-black uppercase text-blue-700 dark:text-blue-400 leading-tight">Roteiro / Processo (Técnico Imp.)</span>
+                                                        <span class="text-lg font-black text-blue-600 dark:text-blue-400 tabular-nums shrink-0">${satStats.roteiroProcessoOps.length}</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <!-- Direita: Gráfico de Barras Horizontais Agrupadas (Qualidade vs Satisfação) -->
+                                            <div class="lg:col-span-7 rounded-2xl bg-slate-50/60 dark:bg-slate-800/35 border border-slate-200/70 dark:border-slate-700/70 p-4 flex flex-col">
+                                                <div class="text-[11px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 mb-2">Nota de Qualidade vs. Satisfação Média por Faixa</div>
+                                                <div class="relative w-full flex-1 min-h-[250px]">
+                                                    <canvas id="chart-qualidade-satisfacao" class="w-full h-full"></canvas>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Quadro de Dispersão: Nota de Qualidade x Pesquisa -->
+                                        <div class="rounded-2xl bg-slate-50/60 dark:bg-slate-800/35 border border-slate-200/70 dark:border-slate-700/70 p-4 space-y-2">
+                                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                                <div class="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400">
+                                                    <span>Dispersão: Nota de Qualidade &times; ${satStats.metricaAtiva === 'nps' ? 'NPS' : (satStats.metricaAtiva === 'csat' ? 'CSAT (%)' : 'Satisfação Combinada (%)')}</span>
+                                                    <span class="w-4 h-4 rounded-full bg-slate-200/80 dark:bg-slate-700 text-slate-500 dark:text-slate-300 inline-flex items-center justify-center text-[10px] cursor-help normal-case" title="Tamanho da bolha proporcional ao volume (monitorias + pesquisas). Clique em um operador para abrir o detalhamento.">
+                                                        <i class="fa-regular fa-circle-question"></i>
+                                                    </span>
+                                                </div>
+                                                <span class="text-[11px] text-slate-400 tabular-nums">Cortes: Nota ${satStats.metaNota}% &bull; ${satStats.metricaAtiva === 'nps' ? `NPS ${satStats.metaNPS}` : (satStats.metricaAtiva === 'csat' ? `CSAT ${satStats.metaCSAT}%` : `${satStats.cortePesqExibido}%`)}</span>
+                                            </div>
+                                            <div class="relative w-full h-72 md:h-80">
+                                                <canvas id="chart-qualidade-satisfacao-dispersao" class="w-full h-full"></canvas>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            `);
+                        } else {
+                            html += wrapCapitulo('qualidadexsatisfacao', `
+                                ${renderChapterTitle('Qualidade vs. Voz do Cliente (CSAT & NPS)', 'Base de pesquisa carregada na sessão, aguardando vínculo de matrícula.', 'fa-face-smile', 'purple')}
+                                <div class="hideable-box relative mb-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                                    Nenhuma matrícula da Base NPS/CSAT coincidiu com os operadores filtrados neste recorte. Caso o relatório principal contenha apenas nomes, importe também a <strong>Base de RH (Dias)</strong>.
                                 </div>
                             `);
                         }
@@ -56906,8 +58668,42 @@ storage: {
                     
                     const totalMonitoriasRealizadas = totalEscuta + totalNovasCanc;
                     const pctComCanceladas = totalRealizadas > 0 ? ((totalMonitoriasRealizadas / totalRealizadas) * 100).toFixed(1) : 0;
-                    
-                    const textoPronto = `${selectedCamp ? `Projeto: ${projeto.nome} | Campanha: ${selectedCamp}` : `Projeto: ${projeto.nome}`}\nAtualmente temos ${totalRealizadas} pesquisas realizadas e ${totalMonitoriasRealizadas} monitorias, representando ${pctComCanceladas}% do total de pesquisas.\n${totalEscuta} validadas pelo portal HSR e ${totalNovasCanc} canceladas, impossibilitando a validação.`;
+
+                    // Resumo consolidado e objetivo de todos os projetos ativos (Nome, Meta, Atingido e Quanto Falta)
+                    const projsResumo = Object.values(app.anatelData?.projetos || {})
+                        .map(p => {
+                            let qReals = 0, qEscuta = 0, qCanc = 0;
+                            (p.registros || []).forEach(r => { qReals += (r.realizadas || 0); qEscuta += (r.escuta || 0); });
+                            (p.canceladasNovas || []).forEach(c => { qCanc += (c.qtd || 0); });
+                            const qAudit = qEscuta + qCanc;
+                            const metaP = Number(p.meta) || 10;
+                            const pctN = qReals > 0 ? (qAudit / qReals) * 100 : 0;
+                            const metaAbs = Math.ceil(qReals * (metaP / 100));
+                            const faltaQtd = Math.max(0, metaAbs - qAudit);
+                            return {
+                                id: p.id,
+                                nome: String(p.nome || 'Projeto').trim(),
+                                isAtual: String(p.id) === String(projeto.id),
+                                meta: metaP,
+                                realizadas: qReals,
+                                auditado: qAudit,
+                                pctNum: pctN,
+                                pctStr: `${pctN.toFixed(1).replace('.', ',')}%`,
+                                falta: faltaQtd,
+                                atingiu: pctN >= metaP && faltaQtd === 0
+                            };
+                        })
+                        .filter(pr => pr.realizadas > 0 || pr.auditado > 0 || pr.isAtual)
+                        .sort((a, b) => String(b.id || '').localeCompare(String(a.id || '')));
+
+                    const agoraResumoDt = new Date();
+                    const agoraResumoTitulo = `${agoraResumoDt.toLocaleDateString('pt-BR')} às ${agoraResumoDt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+
+                    app.ui._kantarResumoTextoCopiar = [
+                        `*RESUMO — RELATÓRIO DE PESQUISAS (${agoraResumoTitulo})*`,
+                        '',
+                        ...projsResumo.map(pr => `• *${pr.nome}* — Meta: *${pr.meta}%* | Atingido: *${pr.pctStr}* | ${pr.falta > 0 ? `Falta: *${pr.falta}*` : '*Meta atingida*'}`)
+                    ].join('\n');
                     
                     const projAtualizadoLabel = (() => {
                         let raw = projeto?.atualizadoEm || '';
@@ -57015,11 +58811,33 @@ storage: {
                             </div>
                         </div>
                         
-                        <!-- Resumo Textual -->
+                        <!-- Resumo Objetivo de Todos os Projetos Ativos -->
                         <div class="bg-white dark:bg-slate-800 p-6 rounded-3xl mb-10 relative border border-slate-200 dark:border-slate-700 shadow-sm">
-                            <button onclick="navigator.clipboard.writeText(document.getElementById('kantar-copy-text').innerText); app.ui.showAlert('Copiado', 'Texto copiado para a área de transferência.', 'success')" class="absolute top-4 right-4 bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm"><i class="fa-regular fa-copy mr-1"></i> Copiar Texto</button>
-                            <h3 class="font-extrabold text-sm text-slate-800 dark:text-white mb-3 uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-align-left text-slate-400"></i> Resumo para Relatório</h3>
-                            <div id="kantar-copy-text" class="text-sm font-medium text-slate-600 dark:text-slate-400 whitespace-pre-wrap leading-relaxed">${textoPronto}</div>
+                            <button type="button" onclick="navigator.clipboard?.writeText(app.ui._kantarResumoTextoCopiar || ''); (app.ui.showToast ? app.ui.showToast('Resumo copiado em negrito!', 'success') : app.ui.showAlert('Copiado', 'Resumo copiado para a área de transferência.', 'success'))" class="absolute top-4 right-4 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm cursor-pointer"><i class="fa-regular fa-copy mr-1"></i> Copiar Texto</button>
+                            <div class="flex flex-wrap items-center gap-2 mb-3 pr-28">
+                                <h3 class="font-extrabold text-sm text-slate-800 dark:text-white uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-align-left text-blue-500"></i> Resumo para Relatório <span class="text-xs font-bold text-slate-500 dark:text-slate-400 normal-case tabular-nums">&bull; ${agoraResumoTitulo}</span></h3>
+                                <span class="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">${projsResumo.length} projeto${projsResumo.length === 1 ? '' : 's'} ativo${projsResumo.length === 1 ? '' : 's'}</span>
+                            </div>
+                            <div id="kantar-copy-text" class="divide-y divide-slate-100 dark:divide-slate-700/70 rounded-2xl border border-slate-100 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-900/40 px-4">
+                                ${projsResumo.map(pr => `
+                                    <div class="py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+                                        <div class="flex items-center gap-2 min-w-0">
+                                            <span class="w-2 h-2 rounded-full ${pr.atingiu ? 'bg-emerald-500' : 'bg-amber-500'} shrink-0"></span>
+                                            <strong class="font-black text-slate-900 dark:text-white truncate">${app.utils.escapeHtml(pr.nome)}</strong>
+                                            ${pr.isAtual ? '<span class="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300 text-[10px] font-black uppercase shrink-0">Aberto</span>' : ''}
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-3 text-xs sm:text-sm tabular-nums">
+                                            <span class="text-slate-500 dark:text-slate-400">Meta: <strong class="font-black text-slate-800 dark:text-white">${pr.meta}%</strong></span>
+                                            <span class="text-slate-300 dark:text-slate-600">|</span>
+                                            <span class="text-slate-500 dark:text-slate-400">Atingido: <strong class="font-black ${pr.atingiu ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${pr.pctStr}</strong></span>
+                                            <span class="text-slate-300 dark:text-slate-600">|</span>
+                                            ${pr.falta > 0
+                                                ? `<span class="text-slate-500 dark:text-slate-400">Falta: <strong class="font-black text-amber-600 dark:text-amber-400">${pr.falta}</strong></span>`
+                                                : `<strong class="font-black text-emerald-600 dark:text-emerald-400">Meta atingida</strong>`}
+                                        </div>
+                                    </div>
+                                `).join('')}
+                            </div>
                         </div>
                         
                         <!-- TABELA POR CAMPANHA COM AÇÕES -->
@@ -58192,37 +60010,41 @@ storage: {
 
                     const topCampsCriticas = campanhasList.filter(c => c.falta > 0).slice(0, 3);
                     const topMotivos = motivosList.slice(0, 3);
-                    const agoraStr = new Date().toLocaleString('pt-BR');
+                    const nowExp = new Date();
+                    const agoraStr = nowExp.toLocaleString('pt-BR');
+                    const agoraTituloExp = `${nowExp.toLocaleDateString('pt-BR')} às ${nowExp.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+
+                    const projsAllTexto = Object.values(app.anatelData?.projetos || {})
+                        .map(p => {
+                            let qR = 0, qE = 0, qC = 0;
+                            (p.registros || []).forEach(r => { qR += (r.realizadas || 0); qE += (r.escuta || 0); });
+                            (p.canceladasNovas || []).forEach(c => { qC += (c.qtd || 0); });
+                            const qA = qE + qC;
+                            const mP = Number(p.meta) || 10;
+                            const pctN = qR > 0 ? (qA / qR) * 100 : 0;
+                            const falt = Math.max(0, Math.ceil(qR * (mP / 100)) - qA);
+                            return { id: p.id, nome: p.nome || 'Projeto', meta: mP, reais: qR, pctStr: `${pctN.toFixed(1).replace('.', ',')}%`, falta: falt };
+                        })
+                        .filter(pr => pr.reais > 0 || String(pr.id) === String(proj.id || targetId))
+                        .sort((a, b) => String(b.id || '').localeCompare(String(a.id || '')));
 
                     const linhasTexto = [
-                        `📊 *KANTAR — POSIÇÃO EXECUTIVA PARA GESTORES*`,
-                        `📁 *Projeto:* ${proj.nome}`,
-                        `🔎 *Escopo:* ${escopoLabel}`,
-                        `🕒 *Atualizado em:* ${agoraStr}`,
-                        ``,
-                        `*1. Indicadores Principais:*`,
-                        `• Pesquisas Realizadas (Base): *${totalRealizadas}*`,
-                        `• Monitorias Totais (Escuta + Canc. S/ Valid.): *${totalMonitoriasRealizadas}* (${escopoLabel ? `${totalEscuta} escutas + ${totalNovasCanc} canc. s/ valid.` : ''})`,
-                        `• % Monitorado Geral: *${pctMonitorado}%* (Meta: *${metaProj}%* | Meta absoluta: *${metaAbsoluta}*)`,
-                        `• Status Geral: *${statusGeral}*`,
-                        `• Cancelamentos Totais (FOR + CQ): *${totalCancGeral}* (${totalCancFor} FOR / ${totalCancCq} CQ)`,
-                        ``,
-                        `*2. Cobertura da Equipe (${operadoresList.length} entrevistadores):*`,
-                        `• Na Meta (>= ${metaProj}%): *${opsAtingidos}*`,
-                        `• Abaixo da Meta: *${opsAbaixo}*`,
-                        `• Zerados (0%): *${opsZerados}*`
+                        `*RESUMO — RELATÓRIO DE PESQUISAS (${agoraTituloExp})*`,
+                        ``
                     ];
-                    if (topCampsCriticas.length > 0) {
-                        linhasTexto.push(``, `*3. Campanhas com Maior Gap p/ Meta:*`);
-                        topCampsCriticas.forEach((c, idx) => {
-                            linhasTexto.push(`${idx + 1}. ${c.campanha}: *${c.pctMonitorado}%* (${c.monitoriasTotais}/${c.realizadas}) — faltam *${c.falta}*`);
+                    if (projsAllTexto.length > 1 && !selectedCamp) {
+                        projsAllTexto.forEach(pr => {
+                            linhasTexto.push(`• *${pr.nome}* — Meta: *${pr.meta}%* | Atingido: *${pr.pctStr}* | ${pr.falta > 0 ? `Falta: *${pr.falta}*` : `*Meta atingida*`}`);
                         });
-                    }
-                    if (topMotivos.length > 0) {
-                        linhasTexto.push(``, `*4. Principais Motivos de Cancelamento S/ Validação:*`);
-                        topMotivos.forEach((m, idx) => {
-                            linhasTexto.push(`${idx + 1}. ${m.motivo} (${m.campanha}): *${m.qtd}* (${m.pctSobreCanc}%)`);
-                        });
+                    } else {
+                        const pctFmtG = `${pctMonitorado.toFixed(1).replace('.', ',')}%`;
+                        linhasTexto.push(`• *${proj.nome}*${selectedCamp ? ` (*${selectedCamp}*)` : ''} — Meta: *${metaProj}%* | Atingido: *${pctFmtG}* | ${faltaTotal > 0 ? `Falta: *${faltaTotal}*` : `*Meta atingida*`}`);
+                        if (topCampsCriticas.length > 0 && !selectedCamp) {
+                            linhasTexto.push(``, `*Campanhas com gap:*`);
+                            topCampsCriticas.forEach(c => {
+                                linhasTexto.push(`• *${c.campanha}* — Meta: *${metaProj}%* | Atingido: *${c.pctMonitorado.toFixed(1).replace('.', ',')}%* | Falta: *${c.falta}*`);
+                            });
+                        }
                     }
 
                     return {
@@ -61952,6 +63774,368 @@ storage: {
                     app.ui?.showToast?.("Base de RH removida da apresentação.", "info");
                 },
 
+                processarArquivoNPS(input) {
+                    return this.processarArquivoPesquisa(input, 'NPS');
+                },
+
+                processarArquivoCSAT(input) {
+                    return this.processarArquivoPesquisa(input, 'CSAT');
+                },
+
+                processarArquivoPesquisa(input, tipoPesquisa = 'NPS') {
+                    const tipo = String(tipoPesquisa || 'NPS').toUpperCase() === 'CSAT' ? 'CSAT' : 'NPS';
+                    const file = input && input.files ? input.files[0] : null;
+                    if (!file) return;
+                    const fromBasesModal = Boolean(input && input.dataset && input.dataset.fromBasesModal === '1');
+                    const notifyPesq = (title, html, type) => {
+                        if (fromBasesModal && app.ui && typeof app.ui.showToast === 'function') {
+                            app.ui.showToast(String(html || title).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), type);
+                        } else {
+                            app.ui.showAlert(title, html, type);
+                        }
+                    };
+
+                    if (fromBasesModal) app.ui?.showToast?.(`Lendo Base ${tipo}...`, "info");
+                    else app.ui.showAlert(`Lendo Base ${tipo}...`, `Cruzando Matrícula e ${tipo} na base da apresentação...`, "info");
+
+                    const reader = new FileReader();
+                    reader.onerror = () => {
+                        notifyPesq("Erro de Leitura", `Não foi possível ler o arquivo de ${tipo}. Verifique se não está aberto no Excel.`, "error");
+                    };
+                    reader.onload = (e) => {
+                        setTimeout(() => {
+                            try {
+                                const workbook = this._readMonitoriaWorkbook(e.target.result, file.name);
+                                const firstSheet = workbook.SheetNames[0];
+                                const worksheet = workbook.Sheets[firstSheet];
+                                if (!worksheet) return notifyPesq("Erro", "A planilha anexada não possui abas válidas.", "error");
+
+                                if (worksheet['!ref'] && XLSX.utils && typeof XLSX.utils.decode_range === 'function') {
+                                    try {
+                                        const rng = XLSX.utils.decode_range(worksheet['!ref']);
+                                        if ((rng.e.r - rng.s.r) > 50000 || (rng.e.c - rng.s.c) > 80) {
+                                            let maxR = rng.s.r, maxC = rng.s.c;
+                                            const wsKeys = Object.keys(worksheet);
+                                            for (let i = 0; i < wsKeys.length; i++) {
+                                                const k = wsKeys[i];
+                                                if (k.charCodeAt(0) === 33) continue;
+                                                const cell = worksheet[k];
+                                                if (!cell || cell.v === undefined || cell.v === '') continue;
+                                                const pos = XLSX.utils.decode_cell(k);
+                                                if (pos.r > maxR) maxR = pos.r;
+                                                if (pos.c > maxC && pos.c <= 100) maxC = pos.c;
+                                            }
+                                            worksheet['!ref'] = XLSX.utils.encode_range({ s: rng.s, e: { r: maxR, c: maxC } });
+                                        }
+                                    } catch (eRef) {}
+                                }
+
+                                const rawMatrix = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: "", sheetRows: 15 });
+                                if (!rawMatrix || rawMatrix.length === 0) return notifyPesq("Erro", "A planilha anexada está vazia.", "error");
+
+                                let headerRowIndex = 0;
+                                for (let r = 0; r < Math.min(15, rawMatrix.length); r++) {
+                                    const rowVals = (rawMatrix[r] || []).map(c => app.utils.fixEncoding(String(c || ''))
+                                        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                                    const temScore = tipo === 'NPS'
+                                        ? rowVals.some(v => v.includes('NPS') || v === 'SCORE' || v.includes('PROMOT'))
+                                        : rowVals.some(v => v.includes('CSAT') || v.includes('SATISF') || v === 'NOTA');
+                                    const temMat = rowVals.some(v => v.includes('MATRICULA') || v.includes('MATR') || v.includes('CHAPA') || v === 'RE' || v.includes('LOGIN') || v.includes('CODIGO') || v === 'ID');
+                                    const preenchidas = rowVals.filter(v => v.length > 0).length;
+                                    if (preenchidas >= 2 && (temScore || temMat)) {
+                                        headerRowIndex = r;
+                                        break;
+                                    }
+                                }
+
+                                const rows = XLSX.utils.sheet_to_json(worksheet, { range: headerRowIndex, defval: "", blankrows: false });
+                                if (!rows || rows.length === 0) return notifyPesq("Erro", "Nenhuma linha de dados encontrada após o cabeçalho.", "error");
+
+                                const headers = Object.keys(rows[0] || {});
+                                const normHeaderStr = (k) => app.utils.fixEncoding(String(k || '').replace(/[\r\n]+/g, ' ').trim())
+                                    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                                const headerPairs = headers.map(k => ({ raw: k, norm: normHeaderStr(k) }));
+                                const findColKey = (keywords, exclude = []) => {
+                                    for (const kw of keywords) {
+                                        const exact = headerPairs.find(hp => !exclude.some(ex => hp.norm.includes(ex)) && (hp.norm === kw || (kw.length > 2 && hp.norm.startsWith(kw))));
+                                        if (exact) return exact.raw;
+                                    }
+                                    for (const kw of keywords) {
+                                        if (kw.length <= 2) continue;
+                                        const part = headerPairs.find(hp => !exclude.some(ex => hp.norm.includes(ex)) && hp.norm.includes(kw));
+                                        if (part) return part.raw;
+                                    }
+                                    return null;
+                                };
+
+                                const colMat = findColKey(['MATRICULA', 'MATRCULA', 'CHAPA', 'RE', 'LOGIN', 'IDOPERADOR', 'CODIGO', 'MATR', 'ID', 'REGISTRO', 'CADASTRO'], ['CIDADE', 'ATIVIDADE', 'VALIDADE', 'DIVISAO', 'SUPERVISOR', 'MONITOR', 'PROTOCOLO', 'ATENDIMENTO', 'LIGACAO', 'CHAMADA', 'PESQUISA']);
+                                const colNome = findColKey(['NOME', 'COLABORADOR', 'OPERADOR', 'ATENDENTE', 'AGENTE', 'FUNCIONARIO'], ['SUPERVISOR', 'MONITOR', 'COORDENADOR', 'GESTOR', 'CLIENTE']);
+                                const colValor = tipo === 'NPS'
+                                    ? findColKey(['NPS', 'NOTANPS', 'SCORENPS', 'SCORE', 'AVALIACAONPS', 'PESQUISA', 'NOTA'], ['MONITOR', 'QUALIDADE', 'DATA', 'MES', 'SEMANA', 'PROTOCOLO', 'OBSERVA', 'COMENT'])
+                                    : findColKey(['CSAT', 'NOTACSAT', 'SATISFACAO', 'PESQUISA', 'NOTA', 'AVALIACAO'], ['MONITOR', 'QUALIDADE', 'DATA', 'MES', 'SEMANA', 'PROTOCOLO', 'OBSERVA', 'COMENT']);
+                                const colData = findColKey(['DATAATENDIMENTO', 'DATAPESQUISA', 'DTATENDIMENTO', 'DTPESQUISA', 'DTLIGACAO', 'DATA', 'PERIODO', 'MES', 'COMPETENCIA'], ['ADMISSAO', 'NASCIMENTO']);
+                                const colSemana = findColKey(['SEMANA', 'CICLO', 'WEEK'], []);
+                                const colProtocolo = findColKey(['PROTOCOLO', 'IDLIGACAO', 'CALLID', 'IDATENDIMENTO', 'NUMEROPROTOCOLO', 'CHAMADA'], ['OPERADOR', 'ATENDENTE', 'MATRICULA']);
+                                const colTelefone = findColKey(['TELEFONE', 'CELULAR', 'FONE', 'ANI', 'MSISDN', 'DDDTELEFONE', 'CONTATO'], ['TIPO']);
+
+                                if (!colValor || (!colMat && !colNome)) {
+                                    return notifyPesq("Colunas Não Encontradas", `Verifique se a planilha possui uma coluna de <b>Matrícula</b> (ou Nome) e uma coluna de <b>${tipo}</b>.`, "warning");
+                                }
+
+                                const cleanKey = (str) => app.utils.fixEncoding(String(str || ''))
+                                    .toUpperCase()
+                                    .replace(/\//g, ' - ')
+                                    .replace(/[.#$\[\]]/g, '')
+                                    .replace(/\s+/g, ' ')
+                                    .trim();
+
+                                const parseNumScore = (rawV) => {
+                                    if (rawV === undefined || rawV === null || rawV === '') return null;
+                                    const s = String(rawV).trim();
+                                    if (!s || /^(-|N\/A|NA|S\/D|SEM\s*RESPOSTA|#DIV\/0!|#N\/A|#VALUE!)$/i.test(s)) return null;
+                                    const hadPct = s.includes('%');
+                                    const cleaned = s.replace(/%/g, '').replace(/\s+/g, '').replace(',', '.');
+                                    let num = parseFloat(cleaned);
+                                    if (isNaN(num) || !isFinite(num)) return null;
+                                    if (!hadPct && typeof rawV === 'number' && rawV > 0 && rawV < 1 && colValor && /PCT|PORCENT|TAXA|%/.test(normHeaderStr(colValor))) {
+                                        num = num * 100;
+                                    }
+                                    return { num, hadPct };
+                                };
+
+                                const colQtdPesq = findColKey(['QTDPESQUISA', 'QTDRESPOSTAS', 'RESPOSTAS', 'AMOSTRA', 'QUANTIDADE', 'QTD'], ['MONITORIA']);
+                                const mapaSessao = app.utils.mapearMatriculasDaSessao();
+                                const rawParsedRows = [];
+                                let maxVal = -Infinity;
+                                let minVal = Infinity;
+                                let anyPctSign = false;
+
+                                for (let i = 0; i < rows.length; i++) {
+                                    const row = rows[i];
+                                    if (colQtdPesq && row[colQtdPesq] !== undefined && row[colQtdPesq] !== '') {
+                                        const qVal = parseFloat(String(row[colQtdPesq]).replace(',', '.'));
+                                        if (!isNaN(qVal) && qVal <= 0) continue;
+                                    }
+                                    const pScore = parseNumScore(row[colValor]);
+                                    if (!pScore) continue;
+                                    const mat = colMat ? row[colMat] : undefined;
+                                    const nome = colNome ? row[colNome] : undefined;
+                                    let matLimpa = (mat !== undefined && mat !== '') ? cleanKey(mat) : '';
+                                    let nomeLimpo = (nome !== undefined && nome !== '') ? cleanKey(nome) : '';
+
+                                    if (matLimpa && !nomeLimpo) {
+                                        const matNoZero = matLimpa.replace(/^0+/, '');
+                                        if (app.config.rhNomePorMatricula) {
+                                            nomeLimpo = app.config.rhNomePorMatricula[matLimpa] || (matNoZero && app.config.rhNomePorMatricula[matNoZero]) || '';
+                                        }
+                                        if (!nomeLimpo && mapaSessao && mapaSessao.matParaNome) {
+                                            nomeLimpo = mapaSessao.matParaNome[matLimpa] || (matNoZero && mapaSessao.matParaNome[matNoZero]) || '';
+                                        }
+                                    }
+                                    if (nomeLimpo && !matLimpa) {
+                                        if (app.config.rhMatriculaPorNome && app.config.rhMatriculaPorNome[nomeLimpo]) {
+                                            matLimpa = app.config.rhMatriculaPorNome[nomeLimpo];
+                                        } else if (mapaSessao && mapaSessao.nomeParaMat && mapaSessao.nomeParaMat[nomeLimpo]) {
+                                            matLimpa = mapaSessao.nomeParaMat[nomeLimpo];
+                                        }
+                                    }
+                                    if (!matLimpa && !nomeLimpo) continue;
+
+                                    if (pScore.hadPct) anyPctSign = true;
+                                    if (pScore.num > maxVal) maxVal = pScore.num;
+                                    if (pScore.num < minVal) minVal = pScore.num;
+
+                                    const dtMeta = colData ? app.utils.parseDataPesquisaMeta(row[colData]) : null;
+                                    let weekStr = dtMeta ? dtMeta.weekStr : '';
+                                    if (!weekStr && colSemana && row[colSemana] !== undefined && row[colSemana] !== '') {
+                                        weekStr = String(row[colSemana]).replace(/[^0-9]/g, '');
+                                    }
+                                    const protoRaw = colProtocolo ? String(row[colProtocolo] || '').trim() : '';
+                                    const telRaw = colTelefone ? String(row[colTelefone] || '').trim() : '';
+
+                                    rawParsedRows.push({
+                                        mat: matLimpa,
+                                        nome: nomeLimpo,
+                                        valor: pScore.num,
+                                        hadPct: pScore.hadPct,
+                                        mesRef: dtMeta ? dtMeta.mesRef : '',
+                                        weekStr,
+                                        dataFmt: dtMeta ? dtMeta.dataFmt : '',
+                                        protocoloRaw: protoRaw,
+                                        protocoloNorm: app.utils.normalizarProtocoloKey(protoRaw),
+                                        telefoneRaw: telRaw,
+                                        telefoneNorm: app.utils.normalizarTelefoneKey(telRaw)
+                                    });
+                                }
+
+                                if (rawParsedRows.length === 0) {
+                                    return notifyPesq("Aviso", `Não foram encontradas linhas válidas com Matrícula e ${tipo}.`, "warning");
+                                }
+
+                                // Se o Excel trouxe percentuais como fração decimal (ex: 0.85 = 85%), converte toda a coluna para 0..100%
+                                const hasExcelRatioPct = !anyPctSign && maxVal <= 1.0001 && rawParsedRows.some(r => r.valor > 0 && r.valor < 1);
+                                if (hasExcelRatioPct) {
+                                    anyPctSign = true;
+                                    maxVal = -Infinity;
+                                    minVal = Infinity;
+                                    rawParsedRows.forEach(r => {
+                                        r.valor = parseFloat((r.valor * 100).toFixed(1));
+                                        r.hadPct = true;
+                                        if (r.valor > maxVal) maxVal = r.valor;
+                                        if (r.valor < minVal) minVal = r.valor;
+                                    });
+                                }
+
+                                const modoAgregado = tipo === 'NPS'
+                                    ? (anyPctSign || maxVal > 10 || minVal < 0)
+                                    : (anyPctSign || maxVal > 10);
+                                const escalaMax = modoAgregado ? 100 : (maxVal <= 1 ? 1 : (maxVal <= 5 ? 5 : 10));
+
+                                // Na escala CSAT 1..5 ou 1..10, valor 0 significa resposta ausente
+                                const validRows = (tipo === 'CSAT' && !modoAgregado && escalaMax > 1)
+                                    ? rawParsedRows.filter(r => r.valor > 0)
+                                    : rawParsedRows;
+                                if (validRows.length === 0) {
+                                    return notifyPesq("Aviso", `Não foram encontradas notas válidas de ${tipo}.`, "warning");
+                                }
+
+                                const items = {};
+                                const index = {};
+                                validRows.forEach(r => {
+                                    const canonId = r.mat || r.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+                                    if (!items[canonId]) {
+                                        items[canonId] = {
+                                            mat: r.mat,
+                                            nome: r.nome,
+                                            registros: []
+                                        };
+                                    }
+                                    if (!items[canonId].nome && r.nome) items[canonId].nome = r.nome;
+                                    if (!items[canonId].mat && r.mat) items[canonId].mat = r.mat;
+
+                                    items[canonId].registros.push({
+                                        valor: r.valor,
+                                        isAgg: modoAgregado,
+                                        mesRef: r.mesRef,
+                                        weekStr: r.weekStr,
+                                        dataFmt: r.dataFmt,
+                                        protocoloRaw: r.protocoloRaw,
+                                        protocoloNorm: r.protocoloNorm,
+                                        telefoneRaw: r.telefoneRaw,
+                                        telefoneNorm: r.telefoneNorm
+                                    });
+
+                                    if (r.mat) {
+                                        index[r.mat] = canonId;
+                                        const mZero = r.mat.replace(/^0+/, '');
+                                        if (mZero) index[mZero] = canonId;
+                                        index[r.mat.padStart(6, '0')] = canonId;
+                                    }
+                                    if (r.nome) {
+                                        index[r.nome] = canonId;
+                                        const normN = r.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+                                        index[normN] = canonId;
+                                    }
+                                });
+
+                                const snapObj = {
+                                    tipo,
+                                    modo: modoAgregado ? 'agregado' : 'unitario',
+                                    escalaMax,
+                                    totalRegistros: validRows.length,
+                                    opsMapeados: Object.keys(items).length,
+                                    updatedAt: Date.now(),
+                                    items,
+                                    index
+                                };
+
+                                if (!app.config) app.config = {};
+                                if (tipo === 'NPS') app.config.npsData = snapObj;
+                                else app.config.csatData = snapObj;
+
+                                if (app.analiseCSVDinamicoData) {
+                                    if (!app.analiseCSVDinamicoData.consolidado) app.analiseCSVDinamicoData.consolidado = {};
+                                    if (tipo === 'NPS') app.analiseCSVDinamicoData.consolidado.npsSnapshot = snapObj;
+                                    else app.analiseCSVDinamicoData.consolidado.csatSnapshot = snapObj;
+                                    app.analiseCSVDinamicoData._unsaved = true;
+                                    try { app.admin.gerarInteligenciaCSV(); } catch (errG) {}
+                                    if (typeof localforage !== 'undefined') {
+                                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                                    }
+                                }
+                                if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
+                                    if (tipo === 'NPS') app.ui._cachedQTPayload.data.npsSnapshot = snapObj;
+                                    else app.ui._cachedQTPayload.data.csatSnapshot = snapObj;
+                                }
+                                if (typeof localforage !== 'undefined') {
+                                    localforage.setItem(tipo === 'NPS' ? 'soft_nps_data' : 'soft_csat_data', snapObj).catch(() => {});
+                                }
+
+                                const statsCruz = app.analiseCSVDinamicoData?.consolidado
+                                    ? app.utils.computeQualidadeSatisfacaoStats(app.analiseCSVDinamicoData.consolidado)
+                                    : null;
+                                const vincMsg = statsCruz && statsCruz.totalOps > 0
+                                    ? `<br><br><b>${statsCruz.totalOps} colaboradores</b> da apresentação atual vinculados (${statsCruz.atomicMatches.length} matches atômicos por Protocolo/Tel+Data).`
+                                    : '';
+
+                                if (fromBasesModal) {
+                                    app.ui.openGerenciarBasesModal();
+                                    app.ui._refreshComMemoriaDeScroll();
+                                    notifyPesq(`Base ${tipo} Atualizada`, `${tipo} atualizado (${validRows.length} registros · ${Object.keys(items).length} operadores)!`, "success");
+                                } else {
+                                    notifyPesq(`Base ${tipo} Integrada!`, `Lidos <b>${validRows.length} registros</b> (${Object.keys(items).length} matrículas únicas · modo ${modoAgregado ? 'score direto' : `escala até ${escalaMax}`}).${vincMsg}`, "success");
+                                    const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
+                                    app.ui.renderTab(targetTab, true);
+                                }
+                            } catch (error) {
+                                console.error(`Erro ao ler Base ${tipo}:`, error);
+                                notifyPesq("Erro de Leitura", `Falha ao processar planilha de ${tipo}. Verifique as colunas Matrícula e ${tipo}.`, "error");
+                            }
+                        }, 20);
+                    };
+                    reader.readAsArrayBuffer(file);
+                },
+
+                removerBaseNPSAnalise() {
+                    if (!app.config) app.config = {};
+                    app.config.npsData = null;
+                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
+                        app.analiseCSVDinamicoData.consolidado.npsSnapshot = null;
+                        app.analiseCSVDinamicoData._unsaved = true;
+                        try { this.gerarInteligenciaCSV(); } catch (e) {}
+                    }
+                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
+                        app.ui._cachedQTPayload.data.npsSnapshot = null;
+                    }
+                    if (typeof localforage !== 'undefined') {
+                        localforage.removeItem('soft_nps_data').catch(() => {});
+                        if (app.analiseCSVDinamicoData) localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
+                    app.ui.openGerenciarBasesModal();
+                    app.ui._refreshComMemoriaDeScroll();
+                    app.ui?.showToast?.("Base NPS removida da apresentação.", "info");
+                },
+
+                removerBaseCSATAnalise() {
+                    if (!app.config) app.config = {};
+                    app.config.csatData = null;
+                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
+                        app.analiseCSVDinamicoData.consolidado.csatSnapshot = null;
+                        app.analiseCSVDinamicoData._unsaved = true;
+                        try { this.gerarInteligenciaCSV(); } catch (e) {}
+                    }
+                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
+                        app.ui._cachedQTPayload.data.csatSnapshot = null;
+                    }
+                    if (typeof localforage !== 'undefined') {
+                        localforage.removeItem('soft_csat_data').catch(() => {});
+                        if (app.analiseCSVDinamicoData) localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
+                    app.ui.openGerenciarBasesModal();
+                    app.ui._refreshComMemoriaDeScroll();
+                    app.ui?.showToast?.("Base CSAT removida da apresentação.", "info");
+                },
+
                 substituirBaseRelatorio(input, relId) {
                     const file = input && input.files ? input.files[0] : null;
                     if (!file || !app.analiseCSVDinamicoData || !Array.isArray(app.analiseCSVDinamicoData.relatorios)) return;
@@ -63310,6 +65494,18 @@ storage: {
                                 }
                                 if (app.config.localTrabalhoData && Object.keys(app.config.localTrabalhoData).length > 0 && !app.analiseCSVDinamicoData.consolidado.localSnapshot) {
                                     app.analiseCSVDinamicoData.consolidado.localSnapshot = { ...app.config.localTrabalhoData };
+                                }
+                                if (app.config.npsData && app.config.npsData.items && !app.analiseCSVDinamicoData.consolidado.npsSnapshot) {
+                                    app.analiseCSVDinamicoData.consolidado.npsSnapshot = app.config.npsData;
+                                }
+                                if (app.config.csatData && app.config.csatData.items && !app.analiseCSVDinamicoData.consolidado.csatSnapshot) {
+                                    app.analiseCSVDinamicoData.consolidado.csatSnapshot = app.config.csatData;
+                                }
+                                if (app.config.metaCSAT != null && app.analiseCSVDinamicoData.consolidado.metaCSAT == null) {
+                                    app.analiseCSVDinamicoData.consolidado.metaCSAT = app.config.metaCSAT;
+                                }
+                                if (app.config.metaNPS != null && app.analiseCSVDinamicoData.consolidado.metaNPS == null) {
+                                    app.analiseCSVDinamicoData.consolidado.metaNPS = app.config.metaNPS;
                                 }
                                 if (app.config.metaTMA) {
                                     app.analiseCSVDinamicoData.consolidado.metaTMA = app.config.metaTMA;
@@ -64790,7 +66986,11 @@ storage: {
                     let oldRhSnapshot = null;
                     let oldTmaSnapshot = null;
                     let oldLocalSnapshot = null;
+                    let oldNpsSnapshot = null;
+                    let oldCsatSnapshot = null;
                     let oldMetaTMA = null;
+                    let oldMetaCSAT = null;
+                    let oldMetaNPS = null;
                     let oldChapterCustomData = {}; // <--- SALVA VIDAS DOS CAPÍTULOS
 
                     if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
@@ -64806,7 +67006,19 @@ storage: {
                         } else if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.localTrabalhoData && Object.keys(app.config.localTrabalhoData).length > 0) {
                             oldLocalSnapshot = { ...app.config.localTrabalhoData };
                         }
+                        if (app.analiseCSVDinamicoData.consolidado.npsSnapshot !== undefined) {
+                            oldNpsSnapshot = app.analiseCSVDinamicoData.consolidado.npsSnapshot;
+                        } else if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.npsData && app.config.npsData.items) {
+                            oldNpsSnapshot = app.config.npsData;
+                        }
+                        if (app.analiseCSVDinamicoData.consolidado.csatSnapshot !== undefined) {
+                            oldCsatSnapshot = app.analiseCSVDinamicoData.consolidado.csatSnapshot;
+                        } else if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.csatData && app.config.csatData.items) {
+                            oldCsatSnapshot = app.config.csatData;
+                        }
                         oldMetaTMA = app.analiseCSVDinamicoData.consolidado.metaTMA || app.config.metaTMA || null;
+                        oldMetaCSAT = app.analiseCSVDinamicoData.consolidado.metaCSAT ?? app.config.metaCSAT ?? null;
+                        oldMetaNPS = app.analiseCSVDinamicoData.consolidado.metaNPS ?? app.config.metaNPS ?? null;
                         oldChapterCustomData = app.analiseCSVDinamicoData.consolidado.chapterCustomData || {}; // <--- RESGATA DA MEMÓRIA ANTERIOR
                     } else {
                         if (app.config.tmaData && Object.keys(app.config.tmaData).length > 0) {
@@ -64815,6 +67027,12 @@ storage: {
                         }
                         if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.localTrabalhoData && Object.keys(app.config.localTrabalhoData).length > 0) {
                             oldLocalSnapshot = { ...app.config.localTrabalhoData };
+                        }
+                        if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.npsData && app.config.npsData.items) {
+                            oldNpsSnapshot = app.config.npsData;
+                        }
+                        if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.csatData && app.config.csatData.items) {
+                            oldCsatSnapshot = app.config.csatData;
                         }
                     }
 
@@ -64843,7 +67061,11 @@ storage: {
                         rhSnapshot: oldRhSnapshot,
                         tmaSnapshot: oldTmaSnapshot,
                         localSnapshot: oldLocalSnapshot,
+                        npsSnapshot: oldNpsSnapshot,
+                        csatSnapshot: oldCsatSnapshot,
                         metaTMA: oldMetaTMA,
+                        metaCSAT: oldMetaCSAT,
+                        metaNPS: oldMetaNPS,
                         chapterCustomData: oldChapterCustomData, // <--- DEVOLVE PRA ESTRUTURA BLINDADA
                         notasDistribuicao: {}, // <--- NOVO: Armazena a contagem exata de cada nota
                         assuntosDistribuicao: {} // <--- CORREÇÃO: A "estante" mestra que estava faltando para as caixinhas!
@@ -65006,6 +67228,16 @@ storage: {
                         const colNota = chaves.find(k => ['NOTA', 'PONTUACAO', 'PONTUAÇÃO', 'RESULTADO', 'NOTA FINAL'].includes(k.trim().toUpperCase())) || chaves.find(k => k.trim().toUpperCase().includes('NOTA') && !k.trim().toUpperCase().includes('CLIENTE') && !k.trim().toUpperCase().includes('MAX')) || 'NOTA';
                         const colStatus = chaves.find(k => k.trim().toUpperCase().includes('STATUS') || k.trim().toUpperCase().includes('SITUA')) || 'STATUS';
                         const colAssunto = chaves.find(k => ['ASSUNTO', 'TEMA', 'MOTIVO', 'SERVICO'].some(kw => k.trim().toUpperCase().includes(kw)));
+                        const colProtocolo = chaves.find(k => ['PROTOCOLO', 'ID_LIGACAO', 'ID LIGACAO', 'IDLIGACAO', 'CALLID', 'CALL_ID', 'ID ATENDIMENTO', 'ID_ATENDIMENTO', 'ID MONITORIA', 'ID_MONITORIA'].includes(k.trim().toUpperCase())) || chaves.find(k => {
+                            const u = k.trim().toUpperCase();
+                            return (u.includes('PROTOCOLO') || u.includes('CALLID') || u.includes('LIGACAO')) && !u.includes('DATA') && !u.includes('HORA') && !u.includes('TEMPO');
+                        });
+                        const colTelefone = chaves.find(k => ['TELEFONE', 'CELULAR', 'FONE', 'ANI', 'MSISDN', 'NUMERO TELEFONE', 'DDD_TELEFONE'].includes(k.trim().toUpperCase())) || chaves.find(k => {
+                            const u = k.trim().toUpperCase();
+                            return (u.includes('TELEFONE') || u.includes('CELULAR') || u === 'FONE') && !u.includes('TIPO');
+                        });
+                        const colMatriculaRow = chaves.find(k => ['MATRICULA', 'MATRÍCULA', 'CHAPA', 'RE', 'LOGIN_OPERADOR', 'ID_OPERADOR', 'ID OPERADOR'].includes(k.trim().toUpperCase()));
+                        const colDataLig = chaves.find(k => ['DATA DA LIGACAO', 'DATA LIGACAO', 'DATA DA LIGAÇÃO', 'DT_LIGACAO', 'DATA ATENDIMENTO', 'DATA DO ATENDIMENTO'].includes(k.trim().toUpperCase()));
 
                         const colunasAvaliacao = chaves.filter(k => k.toUpperCase().includes('PESO'));
                         const colAvalMeta = colunasAvaliacao.map(col => {
@@ -65173,7 +67405,10 @@ storage: {
                                 data.mesesEvolutivo[mesRef].notas[strNotaKey]++;
                             }
 
-                            if (!data.operadores[op]) data.operadores[op] = { nome: op, notas: [], min: 100, max: 0, avaliacoes: [], feedbacks: { aplicado: 0, nao_aplicado: 0, monitorado: 0 } };
+                            if (!data.operadores[op]) {
+                                const matRowVal = colMatriculaRow && row[colMatriculaRow] ? String(row[colMatriculaRow]).trim() : '';
+                                data.operadores[op] = { nome: op, matricula: matRowVal || app.utils.getMatriculaDoOperador(op) || '', notas: [], min: 100, max: 0, avaliacoes: [], feedbacks: { aplicado: 0, nao_aplicado: 0, monitorado: 0 } };
+                            }
                             data.operadores[op].notas.push(nota);
                             if (nota < data.operadores[op].min) data.operadores[op].min = nota;
                             if (nota > data.operadores[op].max) data.operadores[op].max = nota;
@@ -65195,10 +67430,20 @@ storage: {
                                 const cm = colAvalMeta[qi];
                                 questionsArray[qi] = { q: cm.cleanQ, p: cm.peso, a: (row[cm.col] || '').toString().trim() };
                             }
-                            
+
+                            const dtLigMeta = colDataLig && row[colDataLig] ? getParsedDateMeta(row[colDataLig]) : null;
+                            const protoVal = colProtocolo && row[colProtocolo] !== undefined ? String(row[colProtocolo] || '').trim() : '';
+                            const telVal = colTelefone && row[colTelefone] !== undefined ? String(row[colTelefone] || '').trim() : '';
+
                             data.operadores[op].avaliacoes.push({
                                 monitor: monitor,
                                 data: dataFmt,
+                                dataLigacao: dtLigMeta ? dtLigMeta.dataFmt : dataFmt,
+                                mesRef: mesRef || '',
+                                weekStr: weekStr || '',
+                                protocolo: protoVal,
+                                telefone: telVal,
+                                status: sFb,
                                 nota: nota,
                                 formName: formNameDisplay,
                                 perguntas: questionsArray
@@ -75223,9 +77468,29 @@ Object.assign(app.ui, {
 
                     _playGtdCompleteSound() {
                         try {
+                            const nowMs = Date.now();
+                            if (this._lastGtdCompleteSoundTs && (nowMs - this._lastGtdCompleteSoundTs) < 800) return;
+                            this._lastGtdCompleteSoundTs = nowMs;
                             const Ctx = window.AudioContext || window.webkitAudioContext;
                             if (!Ctx) return;
-                            const ctx = new Ctx();
+                            const ctx = (app.utils && app.utils._cuteAudioCtx && app.utils._cuteAudioCtx.state !== 'closed')
+                                ? app.utils._cuteAudioCtx
+                                : (app.utils ? (app.utils._cuteAudioCtx = new Ctx()) : new Ctx());
+                            if (ctx.state === 'suspended') {
+                                if (typeof ctx.resume === 'function') {
+                                    ctx.resume().then(() => {
+                                        this._playGtdCompleteSoundNotes(ctx);
+                                    }).catch(() => {});
+                                }
+                                return;
+                            }
+                            this._playGtdCompleteSoundNotes(ctx);
+                        } catch (e) {}
+                    },
+
+                    _playGtdCompleteSoundNotes(ctx) {
+                        try {
+                            if (!ctx || ctx.state !== 'running') return;
                             const notes = [523.25, 659.25, 783.99, 1046.5];
                             notes.forEach((freq, idx) => {
                                 const startAt = ctx.currentTime + (idx * 0.045);
@@ -75238,10 +77503,10 @@ Object.assign(app.ui, {
                                 gain.gain.exponentialRampToValueAtTime(0.0008, startAt + 0.24);
                                 osc.connect(gain);
                                 gain.connect(ctx.destination);
+                                osc.onended = () => { try { osc.disconnect(); gain.disconnect(); } catch (e) {} };
                                 osc.start(startAt);
                                 osc.stop(startAt + 0.26);
                             });
-                            setTimeout(() => { try { ctx.close(); } catch (e) {} }, 600);
                         } catch (e) {}
                     },
 
@@ -75950,9 +78215,18 @@ Object.assign(app.ui, {
 
                     _playGtdChime() {
                         try {
+                            const nowMs = Date.now();
+                            if (this._lastGtdChimeTs && (nowMs - this._lastGtdChimeTs) < 3000) return;
+                            this._lastGtdChimeTs = nowMs;
                             const Ctx = window.AudioContext || window.webkitAudioContext;
                             if (!Ctx) return;
-                            const ctx = new Ctx();
+                            const ctx = (app.utils && app.utils._cuteAudioCtx && app.utils._cuteAudioCtx.state !== 'closed')
+                                ? app.utils._cuteAudioCtx
+                                : (app.utils ? (app.utils._cuteAudioCtx = new Ctx()) : new Ctx());
+                            if (ctx.state === 'suspended') {
+                                if (typeof ctx.resume === 'function') ctx.resume().catch(() => {});
+                                return;
+                            }
                             const playTone = (freq, startOffset, dur) => {
                                 const osc = ctx.createOscillator();
                                 const gain = ctx.createGain();
@@ -75962,12 +78236,12 @@ Object.assign(app.ui, {
                                 gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + dur);
                                 osc.connect(gain);
                                 gain.connect(ctx.destination);
+                                osc.onended = () => { try { osc.disconnect(); gain.disconnect(); } catch (e) {} };
                                 osc.start(ctx.currentTime + startOffset);
                                 osc.stop(ctx.currentTime + startOffset + dur);
                             };
                             playTone(660, 0, 0.18);
                             playTone(880, 0.2, 0.28);
-                            setTimeout(() => { try { ctx.close(); } catch (e) {} }, 700);
                         } catch (e) {}
                     },
 
@@ -78609,14 +80883,15 @@ app.recurringReminders = {
                         }
                     }
                     this._updateHeaderBadge();
-                    this.checkAndPing(true);
+                    this.checkAndPing(false);
                 }).catch(err => console.warn('Aviso ao carregar demandas recorrentes da nuvem:', err));
             }
         }
 
         if (this._tickerId) clearInterval(this._tickerId);
         this._tickerId = setInterval(() => this.checkAndPing(false), 30000);
-        setTimeout(() => this.checkAndPing(true), 1200);
+        if (this._bootPingTimeout) clearTimeout(this._bootPingTimeout);
+        this._bootPingTimeout = setTimeout(() => this.checkAndPing(false), 1200);
     },
 
     destroy() {
@@ -78865,7 +81140,11 @@ app.recurringReminders = {
         });
 
         if (playSound) {
-            try { if (app.utils && typeof app.utils.playCuteSound === 'function') app.utils.playCuteSound(); } catch (e) {}
+            const lastRecSound = Number(this._lastAutoSoundAt || 0);
+            if (forceImmediate || (nowMs - lastRecSound) >= 45000) {
+                this._lastAutoSoundAt = nowMs;
+                try { if (app.utils && typeof app.utils.playCuteSound === 'function') app.utils.playCuteSound({ force: forceImmediate }); } catch (e) {}
+            }
         }
         this._renderFloatingPingCard(due);
     },
@@ -78875,7 +81154,7 @@ app.recurringReminders = {
         if (!r) return;
         this._minimizedUntilTs = 0;
         const ev = this._evalReminder(r);
-        try { if (app.utils && typeof app.utils.playCuteSound === 'function') app.utils.playCuteSound(); } catch (e) {}
+        try { if (app.utils && typeof app.utils.playCuteSound === 'function') app.utils.playCuteSound({ force: true }); } catch (e) {}
         this._renderFloatingPingCard([{ r, ev: { ...ev, isDue: true } }], true);
     },
 
@@ -80693,6 +82972,20 @@ app.duolingo = {
         const eng = this._getAudioEngine();
         if (!eng) return;
         const { ctx, out } = eng;
+        if (ctx.state === 'suspended') {
+            if (typeof ctx.resume === 'function') {
+                ctx.resume().then(() => {
+                    if (ctx.state === 'running') {
+                        this._scheduleWarmToneNodes(ctx, out, { freq, freqEnd, start, duration, vol, type, overtone });
+                    }
+                }).catch(() => {});
+            }
+            return;
+        }
+        this._scheduleWarmToneNodes(ctx, out, { freq, freqEnd, start, duration, vol, type, overtone });
+    },
+
+    _scheduleWarmToneNodes(ctx, out, { freq, freqEnd, start, duration, vol, type, overtone }) {
         const t0 = ctx.currentTime + start;
         const tEnd = t0 + duration;
 
@@ -80712,6 +83005,7 @@ app.duolingo = {
 
         osc1.connect(gain1);
         gain1.connect(out);
+        osc1.onended = () => { try { osc1.disconnect(); gain1.disconnect(); } catch (e) {} };
         osc1.start(t0);
         osc1.stop(tEnd + 0.01);
 
@@ -80730,6 +83024,7 @@ app.duolingo = {
 
             osc2.connect(gain2);
             gain2.connect(out);
+            osc2.onended = () => { try { osc2.disconnect(); gain2.disconnect(); } catch (e) {} };
             osc2.start(t0);
             osc2.stop(tEnd + 0.01);
         }
@@ -80737,6 +83032,11 @@ app.duolingo = {
 
     playSound(effect = 'tap', extra = 0) {
         if (!this.soundEnabled) return;
+        const nowMs = Date.now();
+        if (this._lastEffectAt && this._lastEffectAt.effect === effect && (nowMs - this._lastEffectAt.ts) < 90) {
+            return;
+        }
+        this._lastEffectAt = { effect, ts: nowMs };
         switch (effect) {
             case 'tap':
                 // Clique tátil suave de madeira/bolha
@@ -96414,9 +98714,10 @@ app.visaoGerencialExec = {
     renderView(container, opts = {}) {
         const target = container || document.getElementById('view-container-visao_gerencial_dev');
         if (!target) return;
-        const isDev = app.isAdmin || (app.currentUser && app.currentUser.tipoAcesso === 'Dev');
-        if (!isDev) {
-            target.innerHTML = `<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito ao perfil Dev</h3><p class="text-xs text-slate-500 mt-1">Em homologação interna antes da liberação para Gerência.</p></div>`;
+        const tipoAcessoAtual = app.currentUser && app.currentUser.tipoAcesso ? String(app.currentUser.tipoAcesso).trim() : '';
+        const hasExecAccess = app.isAdmin || tipoAcessoAtual === 'Dev' || tipoAcessoAtual === 'Gerente';
+        if (!hasExecAccess) {
+            target.innerHTML = `<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito a Gerência e Dev</h3><p class="text-xs text-slate-500 mt-1">Esta Visão Gerencial Executiva 360° é exclusiva para os perfis Gerente e Desenvolvedor.</p></div>`;
             return;
         }
 
@@ -96441,7 +98742,7 @@ app.visaoGerencialExec = {
                     <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
                         <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                             <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight truncate">Visão Gerencial 360°</h2>
-                            <span class="px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 text-[10px] font-semibold uppercase tracking-wider">Dev</span>
+                            <span class="px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 text-[10px] font-semibold uppercase tracking-wider">Executivo</span>
                             <span class="text-[11px] font-medium text-slate-400">${e(monthLabel)}${this._lastSyncLabel ? ` &bull; ${e(this._lastSyncLabel)}` : ''}</span>
                         </div>
 
