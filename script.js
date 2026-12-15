@@ -860,7 +860,7 @@ storage: {
                     if (window.__TEST_MODE__ || this._syncingCloudNow || this._userSaveInFlight) return Promise.resolve();
                     this._syncingCloudNow = true;
                     const syncStartedTs = Date.now();
-                    const syncKeys = ['config', 'users', 'operacoes', 'notifications', 'diario_bordo', 'turmas_treinamento', 'harmonyDeploy', 'harmonyChecklist', 'apresentacoes', 'ata_diaria'];
+                    const syncKeys = ['config', 'users', 'operacoes', 'notifications', 'diario_bordo', 'turmas_treinamento', 'harmonyDeploy', 'harmonyChecklist', 'apresentacoes', 'ata_diaria', 'estoque', 'estoqueLogs'];
                     return Promise.all(
                         syncKeys.map(k =>
                             this._fetchFirebaseNodeFast('sistema_bonificacao/' + k, 400, 15000).then(res => ({
@@ -901,6 +901,10 @@ storage: {
                                 app.gtd.syncFromUser({ forceFetch: loaded.includes('users') || app.currentTab === 'produtividade_gtd' });
                             }
                             if (typeof app.syncOperacoesFromSetorial === 'function') app.syncOperacoesFromSetorial();
+                            if (typeof this._flushPendingAtas === 'function') this._flushPendingAtas();
+                            if (app.ataDiariaDev && typeof app.ataDiariaDev.flushPendingEntries === 'function') {
+                                app.ataDiariaDev.flushPendingEntries({ retryPending: true });
+                            }
                             if (app.faltasIntegracao && typeof app.faltasIntegracao.updateHeaderPill === 'function') app.faltasIntegracao.updateHeaderPill();
                             if (app.currentTab === 'dashboard_adm' || !silent) {
                                 Promise.all([
@@ -1106,16 +1110,20 @@ storage: {
                     if (has('notifications')) app.notificationsList = data.notifications || {};
                     if (has('events')) app.eventsList = data.events || {};
                     if (has('atas')) {
+                        const prevAtasMem = (app.atasList && typeof app.atasList === 'object') ? app.atasList : {};
+                        let mergedAtas = {};
                         if (data.atas) {
                             if (Array.isArray(data.atas)) {
-                                app.atasList = {};
-                                data.atas.forEach((a, idx) => { if (a) app.atasList[a.id || ('ata_' + idx)] = a; });
+                                data.atas.forEach((a, idx) => { if (a) mergedAtas[a.id || ('ata_' + idx)] = a; });
                             } else if (typeof data.atas === 'object') {
-                                app.atasList = data.atas;
-                            } else {
-                                app.atasList = {};
+                                mergedAtas = { ...data.atas };
                             }
+                            if (typeof this._mergePendingAtasIntoMap === 'function') {
+                                mergedAtas = this._mergePendingAtasIntoMap(mergedAtas, prevAtasMem);
+                            }
+                            app.atasList = mergedAtas;
                             app._atasLoadedFromCloud = true;
+                            app._atasLastCloudTs = Date.now();
                             try { localStorage.setItem('soft_atas_backup', JSON.stringify(app.atasList)); } catch (e) {}
                             if (typeof localforage !== 'undefined') localforage.setItem('soft_atas_hd', app.atasList).catch(() => {});
                         } else {
@@ -1123,12 +1131,38 @@ storage: {
                             try {
                                 const localAtasRaw = localStorage.getItem('soft_atas_backup');
                                 const localAtas = localAtasRaw ? JSON.parse(localAtasRaw) : null;
-                                app.atasList = (localAtas && typeof localAtas === 'object') ? localAtas : {};
-                            } catch (e) { app.atasList = {}; }
+                                mergedAtas = (localAtas && typeof localAtas === 'object') ? localAtas : {};
+                            } catch (e) { mergedAtas = {}; }
+                            if (typeof this._mergePendingAtasIntoMap === 'function') {
+                                mergedAtas = this._mergePendingAtasIntoMap(mergedAtas, prevAtasMem);
+                            }
+                            app.atasList = mergedAtas;
                         }
                     }
                     if (has('apresentacoes')) app.apresentacoesList = data.apresentacoes || {};
-                    if (has('estoque')) app.estoqueItems = data.estoque || {};
+                    if (has('estoque')) {
+                        const rawEst = data.estoque;
+                        const normEst = {};
+                        if (Array.isArray(rawEst)) {
+                            rawEst.forEach((it, idx) => {
+                                if (it && typeof it === 'object' && (it.nome || it.name)) {
+                                    const id = String(it.id || ('item_' + idx));
+                                    normEst[id] = { ...it, id, nome: String(it.nome || it.name || 'Insumo'), qtd: parseInt(it.qtd) || 0 };
+                                }
+                            });
+                        } else if (rawEst && typeof rawEst === 'object') {
+                            Object.entries(rawEst).forEach(([k, it]) => {
+                                if (it && typeof it === 'object' && (it.nome || it.name)) {
+                                    const id = String(it.id || k);
+                                    normEst[id] = { ...it, id, nome: String(it.nome || it.name || 'Insumo'), qtd: parseInt(it.qtd) || 0 };
+                                }
+                            });
+                        }
+                        app.estoqueItems = normEst;
+                        app._estoqueLoadedFromCloud = true;
+                        app._estoqueLastCloudTs = Date.now();
+                        try { localStorage.setItem('soft_estoque_backup', JSON.stringify(normEst)); } catch (e) {}
+                    }
                     if (has('estoqueLogs')) app.estoqueLogs = data.estoqueLogs || {};
                     if (has('impressoes')) app.impressoesList = data.impressoes || {};
                     if (has('impressoesStats')) app.impressoesStats = data.impressoesStats || { arquivos: 0, folhas: 0 };
@@ -1416,11 +1450,15 @@ storage: {
                     if (has('ata_diaria')) {
                         const rawAta = data.ata_diaria && typeof data.ata_diaria === 'object' ? data.ata_diaria : null;
                         if (rawAta) {
-                            app.ataDiariaData = {
-                                extras: (rawAta.extras && typeof rawAta.extras === 'object') ? rawAta.extras : {},
-                                hiddenMembers: (rawAta.hiddenMembers && typeof rawAta.hiddenMembers === 'object') ? rawAta.hiddenMembers : {},
-                                registros: (rawAta.registros && typeof rawAta.registros === 'object') ? rawAta.registros : {}
+                            const nextStore = {
+                                extras: (rawAta.extras && typeof rawAta.extras === 'object') ? { ...rawAta.extras } : {},
+                                hiddenMembers: (rawAta.hiddenMembers && typeof rawAta.hiddenMembers === 'object') ? { ...rawAta.hiddenMembers } : {},
+                                registros: (rawAta.registros && typeof rawAta.registros === 'object') ? { ...rawAta.registros } : {}
                             };
+                            if (app.ataDiariaDev && typeof app.ataDiariaDev._mergePendingIntoStore === 'function') {
+                                app.ataDiariaDev._mergePendingIntoStore(nextStore);
+                            }
+                            app.ataDiariaData = nextStore;
                             try { localStorage.setItem('soft_ata_diaria_backup', JSON.stringify(app.ataDiariaData)); } catch (e) {}
                         } else if (!app.ataDiariaData) {
                             try {
@@ -1429,6 +1467,11 @@ storage: {
                             } catch (e) {
                                 app.ataDiariaData = { extras: {}, hiddenMembers: {}, registros: {} };
                             }
+                            if (app.ataDiariaDev && typeof app.ataDiariaDev._mergePendingIntoStore === 'function') {
+                                app.ataDiariaDev._mergePendingIntoStore(app.ataDiariaData);
+                            }
+                        } else if (app.ataDiariaDev && typeof app.ataDiariaDev._mergePendingIntoStore === 'function') {
+                            app.ataDiariaDev._mergePendingIntoStore(app.ataDiariaData);
                         }
                     }
                 },
@@ -1505,10 +1548,20 @@ storage: {
                         'ata_diaria_dev': ['users', 'ata_diaria'],
                         'treinamentos': ['softlingo', 'softlingo_temas', 'csatNpsProvas', 'fcrProvas'],
                         'pesquisa_treinamento': ['turmas_treinamento', 'csatNpsProvas'],
-                        'produtividade_gtd': ['users']
+                        'produtividade_gtd': ['users'],
+                        'registrar_acao': ['estoque', 'actions']
                     };
                     const deps = tabDependsOn[tab];
                     if (deps && deps.some(k => loadedKeys.includes(k)) && app.ui?.renderTab) {
+                        if (tab === 'registrar_acao') {
+                            if (loadedKeys.includes('estoque') && typeof app.ui._refreshRegistrarAcaoEstoqueSelect === 'function') {
+                                app.ui._refreshRegistrarAcaoEstoqueSelect();
+                            }
+                            if (loadedKeys.includes('actions') && typeof app.ui._refreshRegistrarAcaoHistoryOnly === 'function') {
+                                app.ui._refreshRegistrarAcaoHistoryOnly();
+                            }
+                            return;
+                        }
                         if (!this._bgSyncPendingTabs) this._bgSyncPendingTabs = new Set();
                         this._bgSyncPendingTabs.add(tab);
                         if (this._bgSyncRefreshTimer) clearTimeout(this._bgSyncRefreshTimer);
@@ -1569,6 +1622,11 @@ storage: {
                         if (localHc) app.harmonyChecklistList = JSON.parse(localHc) || {};
                         const localAta = localStorage.getItem('soft_ata_diaria_backup');
                         if (localAta) app.ataDiariaData = JSON.parse(localAta) || { extras: {}, hiddenMembers: {}, registros: {} };
+                        const localEst = localStorage.getItem('soft_estoque_backup');
+                        if (localEst && !app._estoqueLoadedFromCloud) {
+                            const parsedEst = JSON.parse(localEst);
+                            if (parsedEst && typeof parsedEst === 'object') app.estoqueItems = parsedEst;
+                        }
                     } catch (e) {}
 
                     if (typeof localforage !== 'undefined') {
@@ -2459,6 +2517,40 @@ storage: {
                         return app.actionsList;
                     });
                 },
+                ensureEstoqueLoaded(callback, opts = {}) {
+                    const options = (opts && typeof opts === 'object') ? opts : {};
+                    const force = options === true || Boolean(options.force);
+                    const maxAgeMs = Number(options.maxAgeMs || 0);
+                    const isStale = maxAgeMs > 0 && ((Date.now() - Number(app._estoqueLastCloudTs || 0)) > maxAgeMs);
+
+                    if (app._estoqueLoadedFromCloud && !force && !isStale) {
+                        if (typeof callback === 'function') callback();
+                        return Promise.resolve(app.estoqueItems);
+                    }
+                    if (app._estoqueLoadingPromise) {
+                        return app._estoqueLoadingPromise.then(() => {
+                            if (typeof callback === 'function') callback();
+                            return app.estoqueItems;
+                        });
+                    }
+                    app._estoqueLoadingPromise = (async () => {
+                        try {
+                            const res = await this._fetchFirebaseNodeFast('sistema_bonificacao/estoque', 400, 18000);
+                            if (res && res.ok) {
+                                this._applyHydratedData({ estoque: res.val || {} });
+                            }
+                        } catch (e) {
+                            console.warn("Aviso ao carregar insumos/estoque sob demanda:", e);
+                        } finally {
+                            app._estoqueLoadingPromise = null;
+                        }
+                        return app.estoqueItems;
+                    })();
+                    return app._estoqueLoadingPromise.then(() => {
+                        if (typeof callback === 'function') callback();
+                        return app.estoqueItems;
+                    });
+                },
                 ensureAtasLoaded(callback, opts = {}) {
                     const options = (opts && typeof opts === 'object') ? opts : {};
                     const force = options === true || Boolean(options.force);
@@ -2493,17 +2585,21 @@ storage: {
                             : firebase.database().ref('sistema_bonificacao/atas').once('value').then(snap => snap.val());
                         this._atasLoadingPromise = fetchAtasP.then(val => {
                             if (val !== undefined) {
-                                const remoteMap = {};
+                                let remoteMap = {};
                                 if (Array.isArray(val)) {
                                     val.forEach((a, idx) => { if (a) remoteMap[a.id || ('ata_' + idx)] = a; });
                                 } else if (val && typeof val === 'object') {
                                     Object.assign(remoteMap, val);
+                                }
+                                if (typeof this._mergePendingAtasIntoMap === 'function') {
+                                    remoteMap = this._mergePendingAtasIntoMap(remoteMap, app.atasList || {});
                                 }
                                 app.atasList = remoteMap;
                                 try { localStorage.setItem('soft_atas_backup', JSON.stringify(app.atasList)); } catch(e) {}
                                 if (typeof localforage !== 'undefined') localforage.setItem('soft_atas_hd', app.atasList).catch(() => {});
                                 app._atasLoadedFromCloud = true;
                                 app._atasLastCloudTs = Date.now();
+                                if (typeof this._flushPendingAtas === 'function') this._flushPendingAtas();
                             }
                             this._atasLoadingPromise = null;
                             if (typeof callback === 'function') callback();
@@ -2635,6 +2731,71 @@ storage: {
                 },
                 saveEvents() { this.invalidateCoreCache(); return this._writeFirebaseNodeFast('sistema_bonificacao/events', app.eventsList || {}, 'PUT'); },
                 saveOperacoes() { this.invalidateCoreCache(); return this._writeFirebaseNodeFast('sistema_bonificacao/operacoes', app.operacoesList || {}, 'PUT'); },
+                _getPendingAtasMap() {
+                    try {
+                        const raw = localStorage.getItem('soft_atas_pending_v1');
+                        const parsed = raw ? JSON.parse(raw) : {};
+                        return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+                    } catch (e) { return {}; }
+                },
+                _markAtaPending(ataId, ataObj) {
+                    if (!ataId || !ataObj || typeof ataObj !== 'object') return;
+                    try {
+                        const q = this._getPendingAtasMap();
+                        q[ataId] = ataObj;
+                        localStorage.setItem('soft_atas_pending_v1', JSON.stringify(q));
+                    } catch (e) {}
+                },
+                _clearAtaPending(ataId, savedTs = null) {
+                    if (!ataId) return;
+                    try {
+                        const q = this._getPendingAtasMap();
+                        if (!q[ataId]) return;
+                        if (savedTs && Number(q[ataId].timestamp || 0) > Number(savedTs)) return;
+                        delete q[ataId];
+                        if (Object.keys(q).length === 0) localStorage.removeItem('soft_atas_pending_v1');
+                        else localStorage.setItem('soft_atas_pending_v1', JSON.stringify(q));
+                    } catch (e) {}
+                },
+                _mergePendingAtasIntoMap(baseMap, memMap = {}) {
+                    const merged = (baseMap && typeof baseMap === 'object') ? { ...baseMap } : {};
+                    const pend = this._getPendingAtasMap();
+                    Object.entries(pend).forEach(([id, item]) => {
+                        if (item && typeof item === 'object') {
+                            const cur = merged[id];
+                            if (!cur || Number(item.timestamp || 0) >= Number(cur.timestamp || 0)) {
+                                merged[id] = item;
+                            }
+                        }
+                    });
+                    if (this._atasSaveInFlight > 0 && memMap && typeof memMap === 'object') {
+                        Object.entries(memMap).forEach(([id, item]) => {
+                            if (item && typeof item === 'object') {
+                                const cur = merged[id];
+                                if (!cur || Number(item.timestamp || 0) >= Number(cur.timestamp || 0)) {
+                                    merged[id] = item;
+                                }
+                            }
+                        });
+                    }
+                    return merged;
+                },
+                _flushPendingAtas() {
+                    if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__) return Promise.resolve();
+                    const pend = this._getPendingAtasMap();
+                    const entries = Object.entries(pend);
+                    if (entries.length === 0) return Promise.resolve();
+                    return Promise.all(entries.map(([id, item]) => {
+                        if (!app.atasList || typeof app.atasList !== 'object') app.atasList = {};
+                        if (!app.atasList[id]) app.atasList[id] = item;
+                        const sanitizedItem = this.sanitizeFirebaseObject(item);
+                        this._atasSaveInFlight = (this._atasSaveInFlight || 0) + 1;
+                        return this._writeFirebaseNodeFast('sistema_bonificacao/atas/' + id, sanitizedItem, 'PUT')
+                            .then(() => { this._clearAtaPending(id, item.timestamp); })
+                            .catch(() => {})
+                            .finally(() => { this._atasSaveInFlight = Math.max(0, (this._atasSaveInFlight || 1) - 1); });
+                    }));
+                },
                 saveAtas(singleId = null) {
                     this.invalidateCoreCache();
                     
@@ -2650,8 +2811,17 @@ storage: {
                     }
 
                     if (singleId && app.atasList && app.atasList[singleId]) {
-                        const sanitizedItem = this.sanitizeFirebaseObject(app.atasList[singleId]);
-                        return this._writeFirebaseNodeFast('sistema_bonificacao/atas/' + singleId, sanitizedItem, 'PUT');
+                        const targetObj = app.atasList[singleId];
+                        this._markAtaPending(singleId, targetObj);
+                        const sanitizedItem = this.sanitizeFirebaseObject(targetObj);
+                        this._atasSaveInFlight = (this._atasSaveInFlight || 0) + 1;
+                        return this._writeFirebaseNodeFast('sistema_bonificacao/atas/' + singleId, sanitizedItem, 'PUT')
+                            .then(() => {
+                                this._clearAtaPending(singleId, targetObj.timestamp);
+                            })
+                            .finally(() => {
+                                this._atasSaveInFlight = Math.max(0, (this._atasSaveInFlight || 1) - 1);
+                            });
                     }
                     
                     // Trava de integridade: nunca apagar o banco se app.atasList estiver vazio
@@ -2661,7 +2831,11 @@ storage: {
                     }
                     
                     const sanitizedObj = this.sanitizeFirebaseObject(app.atasList || {});
-                    return this._writeFirebaseNodeFast('sistema_bonificacao/atas', sanitizedObj, 'PUT');
+                    this._atasSaveInFlight = (this._atasSaveInFlight || 0) + 1;
+                    return this._writeFirebaseNodeFast('sistema_bonificacao/atas', sanitizedObj, 'PUT')
+                        .finally(() => {
+                            this._atasSaveInFlight = Math.max(0, (this._atasSaveInFlight || 1) - 1);
+                        });
                 },
                 saveApresentacoes(singleId = null) {
                     this.invalidateCoreCache();
@@ -2726,7 +2900,11 @@ storage: {
                         this._refreshingAprNow = false;
                     });
                 },
-                saveEstoque() { this.invalidateCoreCache(); return this._writeFirebaseNodeFast('sistema_bonificacao/estoque', app.estoqueItems || {}, 'PUT'); },
+                saveEstoque() {
+                    this.invalidateCoreCache();
+                    try { localStorage.setItem('soft_estoque_backup', JSON.stringify(app.estoqueItems || {})); } catch (e) {}
+                    return this._writeFirebaseNodeFast('sistema_bonificacao/estoque', app.estoqueItems || {}, 'PUT');
+                },
                 saveEstoqueLogs() { this.invalidateCoreCache(); return this._writeFirebaseNodeFast('sistema_bonificacao/estoqueLogs', app.estoqueLogs || {}, 'PUT'); },
                 saveImpressoes(singleId = null) {
                     this.invalidateCoreCache();
@@ -7299,7 +7477,18 @@ storage: {
                     const q = document.getElementById('ata-qualidade')?.value || '';
                     
                     if(!d || !t || !o || !q || !h) {
-                        if(!isAuto) app.ui.showAlert("Aviso", "Preencha Data, Hora de Início, Operação, Tema e Qualidade 1.", "error");
+                        if(!isAuto) {
+                            const faltam = [];
+                            if (!d) faltam.push('Data da Ata');
+                            if (!h) faltam.push('Hora Início');
+                            if (!o) faltam.push('Operação');
+                            if (!t) faltam.push('Tema Principal');
+                            if (!q) faltam.push('Qualidade 1');
+                            app.ui.showAlert("Campos Obrigatórios", `Preencha os campos obrigatórios antes de salvar: <strong>${faltam.join(', ')}</strong>.`, "error");
+                            const firstMissingId = !d ? 'ata-data' : (!h ? 'ata-hora' : (!o ? 'ata-op' : (!t ? 'ata-tema' : 'ata-qualidade')));
+                            const elMissing = document.getElementById(firstMissingId);
+                            if (elMissing && typeof elMissing.focus === 'function') elMissing.focus();
+                        }
                         return false; 
                     }
 
@@ -7361,36 +7550,42 @@ storage: {
                         return payload;
                     }).catch(err => {
                         console.error("Erro ao gravar Ata no Firebase:", err);
-                        app.ui.showAlert("Erro ao Salvar Ata", "A ata foi mantida no backup local, mas falhou ao sincronizar com o servidor. Tente novamente.", "error");
-                        return Promise.reject(err);
+                        app.ui.showAlert("Salva Localmente (Falha na Nuvem)", "Sua ata foi guardada no backup local para não ser perdida e tentaremos reenviar automaticamente. Recarregue quando a conexão normalizar.", "warning");
+                        return { ...payload, _localPending: true };
                     });
 
                     if (editIdEl) editIdEl.value = '';
                     return true;
                 },
                 salvarApenas() {
-                    const ok = this.saveAtaToDB(true);
+                    const ok = this.saveAtaToDB(false);
                     if (!ok) return;
+                    const savedMonth = this._lastSavedAta?.month;
                     const p = this._lastSavedAtaPromise || Promise.resolve();
-                    p.then(() => {
-                        if (!app.isAdmin) app.ui.minhasAtasFiltroMes = app.ui.minhasAtasFiltroMes || 'todos';
-                        app.ui.showAlert("Sucesso", "Ata salva no seu histórico e enviada para acompanhamento.", "success");
+                    p.then((res) => {
+                        if (!app.isAdmin) app.ui.minhasAtasFiltroMes = savedMonth || 'todos';
+                        if (!res || !res._localPending) {
+                            app.ui.showAlert("Sucesso", "Ata salva no seu histórico e enviada para acompanhamento.", "success");
+                        }
                         app.ui.renderTab(app.isAdmin ? 'gestao_atas' : 'ata_reuniao', true);
                     }).catch(() => {});
                 },
                 gerarWord() {
+                    const valid = this.saveAtaToDB(false);
+                    if(!valid) return;
                     const html = this.gerarTemplateHTML();
-                    const valid = this.saveAtaToDB(true);
-                    if(!valid) return app.ui.showAlert("Campos Obrigatórios", "Para salvar e gerar a Ata, preencha Data, Hora, Operação, Tema e Qualidade.", "error");
+                    const savedMonth = this._lastSavedAta?.month;
                     
                     const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
                     const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `Ata_${Date.now()}.doc`;
                     document.body.appendChild(link); link.click(); document.body.removeChild(link);
 
                     const p = this._lastSavedAtaPromise || Promise.resolve();
-                    p.then(() => {
-                        if (!app.isAdmin) app.ui.minhasAtasFiltroMes = app.ui.minhasAtasFiltroMes || 'todos';
-                        app.ui.showAlert("Concluído", "O Download começou e a ata já consta no seu histórico.", "success");
+                    p.then((res) => {
+                        if (!app.isAdmin) app.ui.minhasAtasFiltroMes = savedMonth || 'todos';
+                        if (!res || !res._localPending) {
+                            app.ui.showAlert("Concluído", "O Download começou e a ata já consta no seu histórico.", "success");
+                        }
                         app.ui.renderTab(app.isAdmin ? 'gestao_atas' : 'ata_reuniao', true);
                     }).catch(() => {});
                 },
@@ -7897,8 +8092,9 @@ storage: {
                 },
 
                 gerarPDF() {
-                    const valid = this.saveAtaToDB(true);
-                    if(!valid) return app.ui.showAlert("Campos Obrigatórios", "Para salvar e gerar o PDF, preencha Data, Hora, Operação, Tema e Qualidade.", "error");
+                    const valid = this.saveAtaToDB(false);
+                    if(!valid) return;
+                    const savedMonth = this._lastSavedAta?.month;
 
                     let pdfOk = false;
                     if (window.jspdf && window.jspdf.jsPDF && this._lastSavedAta) {
@@ -7917,9 +8113,11 @@ storage: {
                     }
 
                     const p = this._lastSavedAtaPromise || Promise.resolve();
-                    p.then(() => {
-                        if (!app.isAdmin) app.ui.minhasAtasFiltroMes = app.ui.minhasAtasFiltroMes || 'todos';
-                        app.ui.showAlert("Concluído", pdfOk ? "O Download do PDF começou e a ata foi gravada no seu histórico." : "Ata gravada no seu histórico (o gerador de PDF ainda estava carregando; baixe o PDF direto pelo histórico).", "success");
+                    p.then((res) => {
+                        if (!app.isAdmin) app.ui.minhasAtasFiltroMes = savedMonth || 'todos';
+                        if (!res || !res._localPending) {
+                            app.ui.showAlert("Concluído", pdfOk ? "O Download do PDF começou e a ata foi gravada no seu histórico." : "Ata gravada no seu histórico (o gerador de PDF ainda estava carregando; baixe o PDF direto pelo histórico).", "success");
+                        }
                         app.ui.renderTab(app.isAdmin ? 'gestao_atas' : 'ata_reuniao', true);
                     }).catch(() => {});
                 },
@@ -17952,20 +18150,243 @@ storage: {
                     doc.setFontSize(8.2);
                     doc.text(String(labelText || '').toUpperCase(), marginX + 4.5, y + 4.5);
                 },
-                exportToPdf(puzzleData, title = 'CAÇA-PALAVRAS DA QUALIDADE', themeLabel = 'Operação & Qualidade', returnDoc = false) {
+                _drawCutGuides(doc, perPage) {
+                    const hasDash = typeof doc.setLineDashPattern === 'function';
+                    if (hasDash) doc.setLineDashPattern([2.2, 2.2], 0);
+                    doc.setDrawColor(145, 145, 145);
+                    doc.setLineWidth(0.25);
+                    if (perPage === 2) {
+                        // A4 Paisagem (297 x 210): corte vertical central
+                        doc.line(148.5, 4, 148.5, 206);
+                    } else if (perPage === 4) {
+                        // A4 Retrato (210 x 297): corte em cruz (4 quadrantes 105 x 148.5)
+                        doc.line(105, 4, 105, 293);
+                        doc.line(4, 148.5, 206, 148.5);
+                    }
+                    if (hasDash) doc.setLineDashPattern([], 0);
+                },
+                _drawBwSlotHeader(doc, title, subtitleLine, slot, compact = false) {
+                    const padX = compact ? 6 : 8;
+                    const padTop = compact ? 5.5 : 7;
+                    const x0 = slot.x + padX;
+                    const y0 = slot.y + padTop;
+                    const innerW = slot.w - (padX * 2);
+                    const safeTitle = String(title || 'ATIVIDADE PEDAGÓGICA').trim().toUpperCase();
+                    const safeSub = String(subtitleLine || 'QUALIDADE & TREINAMENTO').trim().toUpperCase();
+
+                    const headerBoxH = compact ? 13 : 16;
+                    doc.setFillColor(248, 248, 248);
+                    doc.rect(x0, y0, innerW, headerBoxH, 'F');
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(compact ? 0.65 : 0.75);
+                    doc.line(x0, y0, x0 + innerW, y0);
+
+                    const tagW = compact ? 22 : 38;
+                    const tagH = compact ? 4 : 4.6;
+                    doc.setFillColor(0, 0, 0);
+                    doc.rect(x0, y0, tagW, tagH, 'F');
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(compact ? 5.2 : 5.8);
+                    doc.setTextColor(255, 255, 255);
+                    doc.text(compact ? 'Q&T' : 'QUALIDADE & TREINAMENTO', x0 + (tagW / 2), y0 + (compact ? 2.8 : 3.2), { align: 'center' });
+
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(compact ? 4.8 : 5.8);
+                    doc.setTextColor(65, 65, 65);
+                    let subStr = safeSub;
+                    const maxSubW = innerW - tagW - 3;
+                    while (subStr.length > 8 && doc.getTextWidth(subStr) > maxSubW) subStr = subStr.slice(0, -1);
+                    doc.text(subStr, x0 + innerW - 1, y0 + (compact ? 2.8 : 3.2), { align: 'right' });
+
+                    doc.setFont('helvetica', 'bold');
+                    doc.setTextColor(0, 0, 0);
+                    let tSize = compact ? 9.5 : 12;
+                    doc.setFontSize(tSize);
+                    while (tSize > (compact ? 6.5 : 8) && doc.getTextWidth(safeTitle) > innerW - 4) {
+                        tSize -= 0.4;
+                        doc.setFontSize(tSize);
+                    }
+                    doc.text(safeTitle, x0 + (innerW / 2), y0 + (compact ? 9.6 : 11.8), { align: 'center' });
+
+                    const ruleY = y0 + headerBoxH;
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.2);
+                    doc.line(x0, ruleY - 0.7, x0 + innerW, ruleY - 0.7);
+                    doc.setLineWidth(0.55);
+                    doc.line(x0, ruleY, x0 + innerW, ruleY);
+
+                    // Bloco compacto de identificação do colaborador
+                    const idY = ruleY + (compact ? 1.8 : 2.4);
+                    const idH = compact ? 7.5 : 9.2;
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.28);
+                    doc.rect(x0, idY, innerW, idH);
+
+                    if (compact) {
+                        const col1W = Math.round(innerW * 0.68);
+                        doc.setLineWidth(0.2);
+                        doc.line(x0 + col1W, idY, x0 + col1W, idY + idH);
+                        doc.setFont('helvetica', 'bold');
+                        doc.setFontSize(4.6);
+                        doc.setTextColor(55, 55, 55);
+                        doc.text('COLABORADOR(A):', x0 + 1.5, idY + 2.8);
+                        doc.text('DATA:', x0 + col1W + 1.5, idY + 2.8);
+                        doc.setDrawColor(140, 140, 140);
+                        doc.setLineWidth(0.18);
+                        doc.line(x0 + 1.5, idY + 6.2, x0 + col1W - 1.5, idY + 6.2);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(6);
+                        doc.setTextColor(75, 75, 75);
+                        doc.text('___/___/____', x0 + col1W + ((innerW - col1W) / 2), idY + 6.1, { align: 'center' });
+                    } else {
+                        const col1W = Math.round(innerW * 0.50);
+                        const col2W = Math.round(innerW * 0.27);
+                        const col3W = innerW - col1W - col2W;
+                        doc.setLineWidth(0.2);
+                        doc.line(x0 + col1W, idY, x0 + col1W, idY + idH);
+                        doc.line(x0 + col1W + col2W, idY, x0 + col1W + col2W, idY + idH);
+                        doc.setFont('helvetica', 'bold');
+                        doc.setFontSize(5.2);
+                        doc.setTextColor(55, 55, 55);
+                        doc.text('COLABORADOR(A):', x0 + 2, idY + 3.1);
+                        doc.text('OPERACAO / TURMA:', x0 + col1W + 2, idY + 3.1);
+                        doc.text('DATA:', x0 + col1W + col2W + 2, idY + 3.1);
+                        doc.setDrawColor(140, 140, 140);
+                        doc.setLineWidth(0.18);
+                        doc.line(x0 + 2, idY + 7.6, x0 + col1W - 2, idY + 7.6);
+                        doc.line(x0 + col1W + 2, idY + 7.6, x0 + col1W + col2W - 2, idY + 7.6);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(6.6);
+                        doc.setTextColor(75, 75, 75);
+                        doc.text('___ / ___ / _____', x0 + col1W + col2W + (col3W / 2), idY + 7.4, { align: 'center' });
+                    }
+
+                    return {
+                        innerX: x0,
+                        innerW,
+                        contentStartY: idY + idH + (compact ? 2.5 : 3.5),
+                        bottomLimitY: slot.y + slot.h - (compact ? 6.5 : 8)
+                    };
+                },
+                _drawWordSearchInSlot(doc, puzzleData, title, themeLabel, slot, perPage) {
+                    const compact = (perPage === 4);
+                    const N = puzzleData.size;
+                    const grid = puzzleData.grid;
+                    const placed = puzzleData.placedWords;
+                    const resolvedTitle = (title && String(title).trim()) ? String(title).trim() : 'CAÇA-PALAVRAS DA QUALIDADE';
+                    const subMeta = compact
+                        ? `${puzzleData.diffPreset.label} | ${N}x${N}`
+                        : `${themeLabel} | NÍVEL: ${puzzleData.diffPreset.label} | ${N}x${N}`;
+                    const box = this._drawBwSlotHeader(doc, resolvedTitle, subMeta, slot, compact);
+
+                    const maxGridH = compact ? 70 : 104;
+                    const cellMm = Number(Math.min(box.innerW / N, maxGridH / N).toFixed(2));
+                    const gridTotalW = N * cellMm;
+                    const gridStartX = box.innerX + ((box.innerW - gridTotalW) / 2);
+                    const gridStartY = box.contentStartY;
+
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(compact ? 0.18 : 0.24);
+                    const fontSize = Math.max(5.0, Math.min(9.0, cellMm * 1.15));
+
+                    for (let r = 0; r < N; r++) {
+                        for (let c = 0; c < N; c++) {
+                            const x = gridStartX + (c * cellMm);
+                            const y = gridStartY + (r * cellMm);
+                            doc.rect(x, y, cellMm, cellMm);
+                            doc.setTextColor(0, 0, 0);
+                            doc.setFont('helvetica', 'bold');
+                            doc.setFontSize(fontSize);
+                            doc.text(grid[r][c], x + (cellMm / 2), y + (cellMm / 2) + (fontSize * 0.10), { align: 'center', baseline: 'middle' });
+                        }
+                    }
+
+                    const gridBottomY = gridStartY + (N * cellMm);
+                    const wordsStartY = gridBottomY + (compact ? 2.5 : 4.0);
+                    const barH = compact ? 4.4 : 5.4;
+                    doc.setFillColor(242, 242, 242);
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.25);
+                    doc.rect(box.innerX, wordsStartY, box.innerW, barH, 'FD');
+                    doc.setFillColor(0, 0, 0);
+                    doc.rect(box.innerX, wordsStartY, 1.6, barH, 'F');
+                    doc.setTextColor(0, 0, 0);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(compact ? 5.6 : 6.8);
+                    doc.text(`BANCO DE PALAVRAS (${placed.length}):`, box.innerX + 3, wordsStartY + (compact ? 3.1 : 3.8));
+
+                    const listY = wordsStartY + barH + (compact ? 3.2 : 4.2);
+                    const availH = Math.max(8, box.bottomLimitY - listY);
+                    const numCols = compact ? (placed.length > 15 ? 3 : 2) : (N >= 16 || placed.length > 12 ? 3 : 2);
+                    const colWidth = box.innerW / numCols;
+                    const rowsCount = Math.max(1, Math.ceil(placed.length / numCols));
+                    const lineSpacing = Math.min(compact ? 3.4 : 4.3, availH / rowsCount);
+                    const wordFont = compact ? (lineSpacing < 2.8 ? 4.8 : 5.6) : (lineSpacing < 3.6 ? 6.2 : 7.0);
+                    const chkSize = compact ? 2.0 : 2.5;
+
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(wordFont);
+                    doc.setTextColor(0, 0, 0);
+
+                    placed.forEach((item, idx) => {
+                        const col = idx % numCols;
+                        const row = Math.floor(idx / numCols);
+                        const wx = box.innerX + (col * colWidth) + 0.8;
+                        const wy = listY + (row * lineSpacing);
+                        if (wy <= box.bottomLimitY) {
+                            doc.setDrawColor(0, 0, 0);
+                            doc.setLineWidth(0.18);
+                            doc.rect(wx, wy - chkSize + 0.2, chkSize, chkSize);
+                            let lbl = String(item.original || '');
+                            const maxTxtW = colWidth - chkSize - 3;
+                            while (lbl.length > 3 && doc.getTextWidth(lbl) > maxTxtW) lbl = lbl.slice(0, -1);
+                            doc.text(lbl, wx + chkSize + 1.3, wy);
+                        }
+                    });
+
+                    doc.setFont('helvetica', 'italic');
+                    doc.setFontSize(compact ? 4.8 : 5.6);
+                    doc.setTextColor(95, 95, 95);
+                    doc.text(`Portal Qualidade & Treinamento Soft Marketing (${perPage}x na folha)`, slot.x + (slot.w / 2), slot.y + slot.h - 2.6, { align: 'center' });
+                },
+                exportToPdf(puzzleData, title = 'CAÇA-PALAVRAS DA QUALIDADE', themeLabel = 'Operação & Qualidade', returnDoc = false, copiesPerPage = 1) {
                     if (typeof window.jspdf === 'undefined' || !window.jspdf.jsPDF) {
                         alert("Biblioteca de PDF em carregamento. Tente novamente em instantes.");
                         return null;
                     }
 
+                    const perPage = [1, 2, 4].includes(Number(copiesPerPage)) ? Number(copiesPerPage) : 1;
                     const { jsPDF } = window.jspdf;
+                    const N = puzzleData.size;
+
+                    if (perPage > 1) {
+                        const isTwo = (perPage === 2);
+                        const doc = new jsPDF({ orientation: isTwo ? 'landscape' : 'portrait', unit: 'mm', format: 'a4' });
+                        const slots = isTwo
+                            ? [
+                                { x: 0, y: 0, w: 148.5, h: 210 },
+                                { x: 148.5, y: 0, w: 148.5, h: 210 }
+                            ]
+                            : [
+                                { x: 0, y: 0, w: 105, h: 148.5 },
+                                { x: 105, y: 0, w: 105, h: 148.5 },
+                                { x: 0, y: 148.5, w: 105, h: 148.5 },
+                                { x: 105, y: 148.5, w: 105, h: 148.5 }
+                            ];
+                        slots.forEach(s => this._drawWordSearchInSlot(doc, puzzleData, title, themeLabel, s, perPage));
+                        this._drawCutGuides(doc, perPage);
+                        if (returnDoc) return doc;
+                        const fileName = `caca_palavras_${N}x${N}_${perPage}porfolha_${new Date().toISOString().slice(0, 10)}.pdf`;
+                        doc.save(fileName);
+                        return doc;
+                    }
+
                     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
                     const pageWidth = 210;
                     const pageHeight = 297;
                     const marginX = 14;
 
                     const grid = puzzleData.grid;
-                    const N = puzzleData.size;
                     const placed = puzzleData.placedWords;
 
                     // 1 e 2. Cabeçalho Editorial Preto e Branco + Identificação do Colaborador
@@ -18278,20 +18699,166 @@ storage: {
                         downClues
                     };
                 },
-                exportToPdf(puzzleData, title = 'PALAVRAS CRUZADAS DA QUALIDADE', themeLabel = 'Qualidade & Treinamento', returnDoc = false) {
+                _drawCrosswordInSlot(doc, puzzleData, title, themeLabel, slot, perPage) {
+                    const compact = (perPage === 4);
+                    const N = puzzleData.size;
+                    const grid = puzzleData.grid;
+                    const cellNumbers = puzzleData.cellNumbers || {};
+                    const resolvedTitle = (title && String(title).trim()) ? String(title).trim() : 'PALAVRAS CRUZADAS DA QUALIDADE';
+                    const subMeta = compact
+                        ? `${N}x${N} | ${puzzleData.placedWords.length} PALAVRAS`
+                        : `${themeLabel} | GRADE: ${N}x${N} | ${puzzleData.placedWords.length} PALAVRAS`;
+                    const box = app.wordSearch._drawBwSlotHeader(doc, resolvedTitle, subMeta, slot, compact);
+
+                    const maxGridH = compact ? 66 : 98;
+                    const cellMm = Number(Math.min(box.innerW / N, maxGridH / N).toFixed(2));
+                    const gridTotalW = N * cellMm;
+                    const gridStartX = box.innerX + ((box.innerW - gridTotalW) / 2);
+                    const gridStartY = box.contentStartY;
+
+                    for (let r = 0; r < N; r++) {
+                        for (let c = 0; c < N; c++) {
+                            const char = grid[r][c];
+                            if (char !== null) {
+                                const x = gridStartX + (c * cellMm);
+                                const y = gridStartY + (r * cellMm);
+                                doc.setDrawColor(0, 0, 0);
+                                doc.setLineWidth(compact ? 0.22 : 0.28);
+                                doc.setFillColor(255, 255, 255);
+                                doc.rect(x, y, cellMm, cellMm, 'FD');
+
+                                const numKey = `${r},${c}`;
+                                if (cellNumbers[numKey]) {
+                                    doc.setFont('helvetica', 'bold');
+                                    doc.setFontSize(Math.max(3.6, Math.min(5.2, cellMm * 0.60)));
+                                    doc.setTextColor(0, 0, 0);
+                                    doc.text(String(cellNumbers[numKey]), x + (cellMm * 0.14), y + (cellMm * 0.34));
+                                }
+                            }
+                        }
+                    }
+
+                    const gridBottomY = gridStartY + (N * cellMm);
+                    const cluesBarY = gridBottomY + (compact ? 2.5 : 4.0);
+                    const barH = compact ? 4.4 : 5.4;
+                    doc.setFillColor(242, 242, 242);
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.25);
+                    doc.rect(box.innerX, cluesBarY, box.innerW, barH, 'FD');
+                    doc.setFillColor(0, 0, 0);
+                    doc.rect(box.innerX, cluesBarY, 1.6, barH, 'F');
+                    doc.setTextColor(0, 0, 0);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(compact ? 5.6 : 6.8);
+                    doc.text('DICAS (HORIZONTAIS & VERTICAIS):', box.innerX + 3, cluesBarY + (compact ? 3.1 : 3.8));
+
+                    const colGap = compact ? 3 : 5;
+                    const colWidth = (box.innerW - colGap) / 2;
+                    const col1X = box.innerX;
+                    const col2X = box.innerX + colWidth + colGap;
+                    const hdrY = cluesBarY + barH + (compact ? 3.2 : 4.2);
+
+                    // Escolhe tamanho de fonte adaptativo para caber todas as dicas dentro do quadrante
+                    const candidates = compact
+                        ? [{ fs: 5.4, lh: 2.35, gap: 0.9 }, { fs: 4.8, lh: 2.05, gap: 0.7 }, { fs: 4.3, lh: 1.85, gap: 0.55 }]
+                        : [{ fs: 6.8, lh: 3.1, gap: 1.2 }, { fs: 6.0, lh: 2.65, gap: 1.0 }, { fs: 5.3, lh: 2.35, gap: 0.8 }];
+
+                    let chosen = candidates[candidates.length - 1];
+                    const cluesBodyStartY = hdrY + (compact ? 2.8 : 3.5);
+                    const availH = Math.max(8, box.bottomLimitY - cluesBodyStartY);
+
+                    for (const cand of candidates) {
+                        doc.setFontSize(cand.fs);
+                        const measureCol = (arr) => {
+                            let h = 0;
+                            arr.forEach(item => {
+                                doc.setFont('helvetica', 'bold');
+                                const pw = doc.getTextWidth(`${item.num}. `);
+                                doc.setFont('helvetica', 'normal');
+                                const ls = doc.splitTextToSize(item.clue, colWidth - pw);
+                                h += (ls.length * cand.lh) + cand.gap;
+                            });
+                            return h;
+                        };
+                        if (measureCol(puzzleData.acrossClues) <= availH && measureCol(puzzleData.downClues) <= availH) {
+                            chosen = cand;
+                            break;
+                        }
+                    }
+
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(compact ? 5.6 : 6.8);
+                    doc.setTextColor(0, 0, 0);
+                    doc.text('HORIZONTAIS:', col1X, hdrY);
+                    doc.text('VERTICAIS:', col2X, hdrY);
+
+                    const drawClueList = (arr, startX) => {
+                        let cy = cluesBodyStartY;
+                        arr.forEach(clueItem => {
+                            if (cy > box.bottomLimitY) return;
+                            doc.setFont('helvetica', 'bold');
+                            doc.setFontSize(chosen.fs);
+                            const prefix = `${clueItem.num}. `;
+                            doc.text(prefix, startX, cy);
+                            doc.setFont('helvetica', 'normal');
+                            const pw = doc.getTextWidth(prefix);
+                            const lines = doc.splitTextToSize(clueItem.clue, colWidth - pw);
+                            lines.forEach(ln => {
+                                if (cy <= box.bottomLimitY) {
+                                    doc.text(ln, startX + pw, cy);
+                                    cy += chosen.lh;
+                                }
+                            });
+                            cy += chosen.gap;
+                        });
+                    };
+
+                    drawClueList(puzzleData.acrossClues, col1X);
+                    drawClueList(puzzleData.downClues, col2X);
+
+                    doc.setFont('helvetica', 'italic');
+                    doc.setFontSize(compact ? 4.8 : 5.6);
+                    doc.setTextColor(95, 95, 95);
+                    doc.text(`Portal Qualidade & Treinamento Soft Marketing (${perPage}x na folha)`, slot.x + (slot.w / 2), slot.y + slot.h - 2.6, { align: 'center' });
+                },
+                exportToPdf(puzzleData, title = 'PALAVRAS CRUZADAS DA QUALIDADE', themeLabel = 'Qualidade & Treinamento', returnDoc = false, copiesPerPage = 1) {
                     if (typeof window.jspdf === 'undefined' || !window.jspdf.jsPDF) {
                         alert("Biblioteca de PDF em carregamento. Tente novamente em instantes.");
                         return null;
                     }
 
+                    const perPage = [1, 2, 4].includes(Number(copiesPerPage)) ? Number(copiesPerPage) : 1;
                     const { jsPDF } = window.jspdf;
+                    const N = puzzleData.size;
+
+                    if (perPage > 1) {
+                        const isTwo = (perPage === 2);
+                        const doc = new jsPDF({ orientation: isTwo ? 'landscape' : 'portrait', unit: 'mm', format: 'a4' });
+                        const slots = isTwo
+                            ? [
+                                { x: 0, y: 0, w: 148.5, h: 210 },
+                                { x: 148.5, y: 0, w: 148.5, h: 210 }
+                            ]
+                            : [
+                                { x: 0, y: 0, w: 105, h: 148.5 },
+                                { x: 105, y: 0, w: 105, h: 148.5 },
+                                { x: 0, y: 148.5, w: 105, h: 148.5 },
+                                { x: 105, y: 148.5, w: 105, h: 148.5 }
+                            ];
+                        slots.forEach(s => this._drawCrosswordInSlot(doc, puzzleData, title, themeLabel, s, perPage));
+                        app.wordSearch._drawCutGuides(doc, perPage);
+                        if (returnDoc) return doc;
+                        const fileName = `palavras_cruzadas_${N}x${N}_${perPage}porfolha_${new Date().toISOString().slice(0, 10)}.pdf`;
+                        doc.save(fileName);
+                        return doc;
+                    }
+
                     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
                     const pageWidth = 210;
                     const pageHeight = 297;
                     const marginX = 14;
 
                     const grid = puzzleData.grid;
-                    const N = puzzleData.size;
                     const cellNumbers = puzzleData.cellNumbers || {};
 
                     // 1 e 2. Cabeçalho Editorial Preto e Branco + Identificação do Colaborador
@@ -25362,6 +25929,9 @@ storage: {
                     // Sincroniza operações setoriais antes de desenhar qualquer aba
                     app.syncOperacoesFromSetorial();
                     if (tabId === 'operacoes') tabId = 'hierarquia';
+                    if (app.ataDiariaDev && typeof app.ataDiariaDev.flushPendingEntries === 'function' && (app.currentTab === 'ata_diaria_dev' || app.currentTab === 'home') && tabId !== app.currentTab) {
+                        app.ataDiariaDev.flushPendingEntries();
+                    }
 
                     // Esconde Overlay se não estiver na aba Meu Painel
                     const overlay = document.getElementById('legendary-overlay');
@@ -25524,6 +26094,13 @@ storage: {
                                             this._refreshRegistrarAcaoHistoryOnly();
                                         }
                                     });
+                                }
+                                if (app.storage && typeof app.storage.ensureEstoqueLoaded === 'function') {
+                                    app.storage.ensureEstoqueLoaded(() => {
+                                        if (app.currentTab === 'registrar_acao' && typeof this._refreshRegistrarAcaoEstoqueSelect === 'function') {
+                                            this._refreshRegistrarAcaoEstoqueSelect();
+                                        }
+                                    }, { maxAgeMs: 15000 });
                                 }
                             }
                             else if(tabId === 'validar_acoes') {
@@ -26104,6 +26681,37 @@ storage: {
                     if (col) col.innerHTML = this._buildRegistrarAcaoHistoryHtml();
                 },
 
+                _getSortedEstoqueItems() {
+                    return Object.entries(app.estoqueItems || {})
+                        .filter(([, it]) => it && typeof it === 'object' && (it.nome || it.name))
+                        .map(([k, it]) => ({
+                            id: String(it.id || k),
+                            nome: String(it.nome || it.name || 'Insumo'),
+                            qtd: parseInt(it.qtd) || 0
+                        }))
+                        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+                },
+
+                _refreshRegistrarAcaoEstoqueSelect() {
+                    const sel = document.getElementById('act-brindes-item');
+                    if (!sel) return;
+                    const prevVal = sel.value || 'Nenhum';
+                    const itens = this._getSortedEstoqueItems();
+                    const escOpt = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                    let optionsHtml = '<option value="Nenhum">Nenhum Insumo / Brinde Selecionado</option>';
+                    if (itens.length === 0) {
+                        optionsHtml += '<option value="" disabled>Nenhum insumo cadastrado no estoque</option>';
+                    } else {
+                        optionsHtml += itens.map(i => `<option value="${escOpt(i.id)}">${escOpt(i.nome)} (${i.qtd} disp.)</option>`).join('');
+                    }
+                    sel.innerHTML = optionsHtml;
+                    if (prevVal && Array.from(sel.options).some(o => o.value === prevVal)) {
+                        sel.value = prevVal;
+                    } else {
+                        sel.value = 'Nenhum';
+                    }
+                },
+
                 renderView_RegistrarAcao(container) {
                     if(app.isAdmin && !app.currentUser) return;
                     const monthLabel = this.formatMonthLabel(app.currentMonth);
@@ -26180,22 +26788,22 @@ storage: {
                                             <input type="text" id="act-ofensor" required class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none text-sm" placeholder="Ex: Falha em sondagem, procedimento...">
                                         </div>
 
-                                        <!-- SEÇÃO BRINDES APLICADOS (CONTAINED, RESPONSIVA E SEM OVERFLOW) -->
+                                        <!-- SEÇÃO BRINDES / INSUMOS APLICADOS (CONTAINED, RESPONSIVA E SEM OVERFLOW) -->
                                         <div class="sm:col-span-2 bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 w-full min-w-0">
                                             <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase mb-2 flex items-center justify-between">
-                                                <span class="flex items-center gap-1.5"><i class="fa-solid fa-gift text-emerald-600"></i> Brindes Aplicados (Estoque)</span>
+                                                <span class="flex items-center gap-1.5"><i class="fa-solid fa-gift text-emerald-600"></i> Insumos / Brindes Aplicados (Estoque)</span>
                                                 <span class="text-[10px] text-slate-400 font-normal">Conforme estoque</span>
                                             </label>
                                             <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full min-w-0">
                                                 <div class="w-20 shrink-0">
-                                                    <input type="number" id="act-brindes-qtd" value="0" min="0" placeholder="Qtd" title="Quantidade de brindes"
+                                                    <input type="number" id="act-brindes-qtd" value="0" min="0" placeholder="Qtd" title="Quantidade de insumos/brindes"
                                                         class="w-full p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none font-bold text-center text-sm focus:ring-2 focus:ring-emerald-500">
                                                 </div>
                                                 <div class="flex-1 min-w-0 max-w-full">
                                                     <select id="act-brindes-item"
                                                         class="w-full min-w-0 max-w-full p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none cursor-pointer text-xs font-semibold text-slate-800 dark:text-slate-100 truncate focus:ring-2 focus:ring-emerald-500">
-                                                        <option value="Nenhum">Nenhum Brinde Selecionado</option>
-                                                        ${Object.values(app.estoqueItems || {}).map(i => `<option value="${i.id}">${i.nome} (${i.qtd} disp.)</option>`).join('')}
+                                                        <option value="Nenhum">Nenhum Insumo / Brinde Selecionado</option>
+                                                        ${this._getSortedEstoqueItems().map(i => `<option value="${String(i.id).replace(/"/g, '&quot;')}">${String(i.nome).replace(/</g, '&lt;')} (${i.qtd} disp.)</option>`).join('')}
                                                     </select>
                                                 </div>
                                                 <button type="button" onclick="app.actions.addBrindeAoCarrinho()"
@@ -31130,6 +31738,12 @@ storage: {
                             turmasMap: {},
                             turmasDistintas: 0,
                             diariosCount: 0,
+                            salaDayKeys: new Set(),
+                            aloDayKeys: new Set(),
+                            turmasSalaSet: new Set(),
+                            diasSalaTotal: 0,
+                            diasAloTotal: 0,
+                            mediaDiasSala: 0,
                             previstos: 0,
                             presentes: 0,
                             abs: 0,
@@ -31160,6 +31774,13 @@ storage: {
 
                             opsMap[op].turmas.push(d);
                             opsMap[op].diariosCount += 1;
+                            const dayRefKey = `${turmaKey}::${d.data || d.id || opsMap[op].diariosCount}`;
+                            if (d.faseDoDia === 'alo_acompanhado') {
+                                opsMap[op].aloDayKeys.add(dayRefKey);
+                            } else {
+                                opsMap[op].salaDayKeys.add(dayRefKey);
+                                opsMap[op].turmasSalaSet.add(turmaKey);
+                            }
                             opsMap[op].alteracoes += AQ;
                             opsMap[op].turmasMap[turmaKey] = d;
                             if (d.treinadorNome) opsMap[op].treinadores.add(d.treinadorNome);
@@ -31167,10 +31788,15 @@ storage: {
                         });
 
                         let globPrev = 0, globPres = 0, globAbs = 0, globDesl = 0, globAlt = 0, globTurmasDistintas = 0;
+                        let globDiasSalaTotal = 0, globDiasAloTotal = 0, globTurmasSalaCount = 0;
                         const opsList = Object.values(opsMap);
                         opsList.forEach(o => {
                             const turmasSnapshots = Object.values(o.turmasMap);
                             o.turmasDistintas = turmasSnapshots.length;
+                            o.diasSalaTotal = o.salaDayKeys.size;
+                            o.diasAloTotal = o.aloDayKeys.size;
+                            o.mediaDiasSala = o.turmasSalaSet.size > 0 ? (o.diasSalaTotal / o.turmasSalaSet.size) : 0;
+                            o.mediaDiasSalaFmt = o.mediaDiasSala.toFixed(1).replace('.', ',');
                             o.previstos = 0;
                             o.presentes = 0;
                             o.abs = 0;
@@ -31209,12 +31835,18 @@ storage: {
 
                         opsComTurmas.forEach(o => {
                             globTurmasDistintas += o.turmasDistintas;
+                            globDiasSalaTotal += o.diasSalaTotal;
+                            globDiasAloTotal += o.diasAloTotal;
+                            globTurmasSalaCount += o.turmasSalaSet.size;
                             globPrev += o.previstos;
                             globPres += o.presentes;
                             globAbs += o.abs;
                             globDesl += o.desligamentos;
                             globAlt += o.alteracoes;
                         });
+
+                        const globMediaDiasSalaNum = globTurmasSalaCount > 0 ? (globDiasSalaTotal / globTurmasSalaCount) : 0;
+                        const globMediaDiasSalaFmt = globMediaDiasSalaNum.toFixed(1).replace('.', ',');
 
                         const globPctPresNum = globPrev > 0 ? (globPres / globPrev) * 100 : 0;
                         const globPctAbsNum = globPrev > 0 ? (globAbs / globPrev) * 100 : 0;
@@ -31295,7 +31927,7 @@ storage: {
                                 </div>
 
                                 <!-- Faixa Única de KPIs Neutros com Cor Semântica nos Números -->
-                                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                                <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
                                     <div class="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
                                         <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Operações</div>
                                         <div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums mt-0.5">${opsComTurmas.length} <span class="text-xs font-semibold text-slate-400">/ ${operacoesCadastradas.length}</span></div>
@@ -31306,6 +31938,12 @@ storage: {
                                         <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Turmas c/ Diário</div>
                                         <div class="text-2xl font-black text-slate-800 dark:text-white tabular-nums mt-0.5">${globTurmasDistintas}</div>
                                         <div class="text-[11px] text-slate-400 mt-0.5 tabular-nums">${diariosPeriodo.length} diário${diariosPeriodo.length === 1 ? '' : 's'} · ${formacoesLista.length} cad.</div>
+                                    </div>
+
+                                    <div class="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs" title="Média de dias registrados na fase Treinamento em Sala por turma">
+                                        <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Tempo em Sala</div>
+                                        <div class="text-2xl font-black text-indigo-600 dark:text-indigo-400 tabular-nums mt-0.5">${globMediaDiasSalaFmt} <span class="text-xs font-bold text-slate-400">dias</span></div>
+                                        <div class="text-[11px] text-slate-400 mt-0.5 tabular-nums">${globDiasSalaTotal}d sala · ${globDiasAloTotal}d alô</div>
                                     </div>
 
                                     <div class="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
@@ -31389,6 +32027,7 @@ storage: {
                                                     <tr class="border-b border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/50 text-[10px] font-black uppercase tracking-wider text-slate-400">
                                                         <th class="py-3 px-4">Operação</th>
                                                         <th class="py-3 px-3 text-center">Turmas (Diários)</th>
+                                                        <th class="py-3 px-3 text-center" title="Média de dias em sala por turma (total sala / total alô)">Tempo em Sala</th>
                                                         <th class="py-3 px-3 text-center">Previstos</th>
                                                         <th class="py-3 px-3 text-center">Presentes</th>
                                                         <th class="py-3 px-3 text-center">% Presença</th>
@@ -31407,6 +32046,7 @@ storage: {
                                                             <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition">
                                                                 <td class="py-3 px-4 font-bold text-slate-800 dark:text-white">${safeOpName}</td>
                                                                 <td class="py-3 px-3 text-center font-bold">${op.turmasDistintas} <span class="text-[10px] font-normal text-slate-400">(${op.diariosCount}d)</span></td>
+                                                                <td class="py-3 px-3 text-center font-bold text-indigo-600 dark:text-indigo-400" title="${op.diasSalaTotal} dia(s) em sala e ${op.diasAloTotal} dia(s) em alô">${op.hasTurmas ? `${op.mediaDiasSalaFmt}d <span class="text-[10px] font-normal text-slate-400">(${op.diasSalaTotal}d/${op.diasAloTotal}d)</span>` : '-'}</td>
                                                                 <td class="py-3 px-3 text-center">${op.previstos}</td>
                                                                 <td class="py-3 px-3 text-center font-bold text-slate-700 dark:text-slate-200">${op.presentes}</td>
                                                                 <td class="py-3 px-3 text-center font-black ${pctPresCls}">${op.hasTurmas ? op.pctPres + '%' : '-'}</td>
@@ -31479,6 +32119,7 @@ storage: {
                                                             </div>
 
                                                             <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-3 flex flex-wrap items-center justify-between gap-2">
+                                                                <span class="tabular-nums"><i class="fa-regular fa-clock mr-1 text-indigo-500"></i>Tempo em sala: <strong class="text-indigo-600 dark:text-indigo-400">${op.mediaDiasSalaFmt}d</strong> <span class="text-slate-400">(${op.diasSalaTotal}d total)</span></span>
                                                                 <span class="tabular-nums"><i class="fa-regular fa-calendar-check mr-1 text-slate-400"></i>Último: <strong class="text-slate-700 dark:text-slate-200">${ultDataFmt}</strong></span>
                                                                 ${treinadoresShort.length > 0 ? `<span class="truncate max-w-[160px]" title="${safeTrainTooltip}"><i class="fa-solid fa-chalkboard-user mr-1 text-slate-400"></i>${escDash(treinadoresShort.slice(0, 2).join(', '))}${treinadoresShort.length > 2 ? ' +' + (treinadoresShort.length - 2) : ''}</span>` : ''}
                                                             </div>
@@ -48715,6 +49356,10 @@ storage: {
                         const jsonStr = isCompressed ? LZString.decompressFromBase64(apr.payloadData) : apr.payloadData;
                         const parsed = JSON.parse(jsonStr);
                         // Mantém também em app.analiseCSVDinamicoData para que todos os modais (openOperadorAnaliseModal, etc.) funcionem
+                        if (parsed && typeof parsed === 'object') {
+                            parsed._unsaved = false;
+                            parsed._savedAprId = aprId;
+                        }
                         app.analiseCSVDinamicoData = parsed;
                         if (parsed && Array.isArray(parsed.relatorios) && parsed.relatorios.length > 0 && (!parsed.consolidado || !parsed.consolidado.evolutivoMesLabels)) {
                             const rhSnapSave = parsed.consolidado ? parsed.consolidado.rhSnapshot : null;
@@ -48733,6 +49378,13 @@ storage: {
                             }
                             if (metaTMASave && app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado && !app.analiseCSVDinamicoData.consolidado.metaTMA) {
                                 app.analiseCSVDinamicoData.consolidado.metaTMA = metaTMASave;
+                            }
+                        }
+                        if (app.analiseCSVDinamicoData && typeof app.analiseCSVDinamicoData === 'object') {
+                            app.analiseCSVDinamicoData._unsaved = false;
+                            app.analiseCSVDinamicoData._savedAprId = aprId;
+                            if (typeof this.getAnaliseSignature === 'function') {
+                                app.analiseCSVDinamicoData._savedSignature = this.getAnaliseSignature(app.analiseCSVDinamicoData);
                             }
                         }
                         if (parsed && parsed.consolidado && parsed.consolidado.tmaSnapshot) {
@@ -49414,12 +50066,19 @@ storage: {
                     XLSX.writeFile(workbook, `Analitico_${nome.replace(/\s+/g, '_')}.xlsx`);
                 },
 
-                saveChapterData(idKey, field, value) {
+                saveChapterData(idKey, field, value, el = null) {
                     if(!app.analiseCSVDinamicoData || !app.analiseCSVDinamicoData.consolidado) return;
+                    const nextVal = String(value ?? '');
+                    if (el && typeof el.getAttribute === 'function') {
+                        const prevRendered = el.getAttribute('data-prev-val');
+                        if (prevRendered !== null && nextVal.trim() === String(prevRendered).trim()) return;
+                        el.setAttribute('data-prev-val', nextVal);
+                    }
                     if(!app.analiseCSVDinamicoData.consolidado.chapterCustomData) app.analiseCSVDinamicoData.consolidado.chapterCustomData = {};
                     if(!app.analiseCSVDinamicoData.consolidado.chapterCustomData[idKey]) app.analiseCSVDinamicoData.consolidado.chapterCustomData[idKey] = {};
-                    
-                    app.analiseCSVDinamicoData.consolidado.chapterCustomData[idKey][field] = value;
+                    if (String(app.analiseCSVDinamicoData.consolidado.chapterCustomData[idKey][field] ?? '') === nextVal) return;
+
+                    app.analiseCSVDinamicoData.consolidado.chapterCustomData[idKey][field] = nextVal;
                     localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(e => console.error("Erro ao salvar texto do capítulo:", e));
                 },
 
@@ -49445,21 +50104,26 @@ storage: {
                 },
 
                 toggleVisaoCoordenadores(active) {
-                    this._analiseCoordMode = Boolean(active);
+                    const next = Boolean(active);
+                    if (next && !this._analiseCoordMode) {
+                        this._coordUi = { periodo: 'auto', relatorio: 'TODOS', supervisor: 'TODOS', metaPct: 80 };
+                    }
+                    this._analiseCoordMode = next;
                     this.renderTab('analise_csv_dinamico', true);
                 },
 
                 setCoordFilter(patch = {}) {
                     if (!this._coordUi) {
-                        this._coordUi = { periodo: 'auto', relatorio: 'TODOS', supervisor: 'TODOS', metaPct: 90 };
+                        this._coordUi = { periodo: 'auto', relatorio: 'TODOS', supervisor: 'TODOS', metaPct: 80 };
                     }
                     Object.assign(this._coordUi, patch);
                     this.renderTab('analise_csv_dinamico', true);
                 },
 
                 _computeVisaoCoordenadoresData() {
-                    const ui = this._coordUi || (this._coordUi = { periodo: 'auto', relatorio: 'TODOS', supervisor: 'TODOS', metaPct: 90 });
-                    const metaPct = Math.max(50, Math.min(100, parseFloat(ui.metaPct) || (this.getQuadCfg ? this.getQuadCfg().q1 : 90) || 90));
+                    const ui = this._coordUi || (this._coordUi = { periodo: 'auto', relatorio: 'TODOS', supervisor: 'TODOS', metaPct: 80 });
+                    const parsedMeta = parseFloat(ui.metaPct);
+                    const metaPct = Math.max(50, Math.min(100, (!isNaN(parsedMeta) && isFinite(parsedMeta)) ? parsedMeta : 80));
                     const mainData = app.analiseCSVDinamicoData || {};
                     const consolidado = mainData.consolidado || {};
                     const relatoriosAll = (Array.isArray(mainData.relatorios) ? mainData.relatorios : Object.values(mainData.relatorios || {}))
@@ -49724,9 +50388,13 @@ storage: {
                         });
                     });
 
-                    // Ordena semanas e meses disponíveis
+                    // Ordena semanas e meses disponíveis e identifica o mês inteiro vigente
                     const semanasOrd = Array.from(semanasMap.values()).sort((a, b) => a.key.localeCompare(b.key));
                     const mesesOrd = Array.from(mesesSet).sort();
+                    const nowDt = new Date();
+                    const mesCalAtual = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}`;
+                    const mesVigenteKey = mesesOrd.includes(mesCalAtual) ? mesCalAtual : (mesesOrd.length > 0 ? mesesOrd[mesesOrd.length - 1] : '');
+                    const mesVigenteLabel = mesVigenteKey ? (this.formatMonthLabel ? this.formatMonthLabel(mesVigenteKey) : mesVigenteKey) : '';
 
                     // Resolve período ativo e período anterior para comparativo (+p.p.)
                     let activeKey = ui.periodo || 'auto';
@@ -49736,7 +50404,17 @@ storage: {
                     let prevPeriodoLabel = 'período anterior';
 
                     if (activeKey === 'auto') {
-                        if (semanasOrd.length >= 2) {
+                        if (mesVigenteKey) {
+                            const idx = mesesOrd.indexOf(mesVigenteKey);
+                            activeKey = `month:${mesVigenteKey}`;
+                            curEvents = rawEvents.filter(ev => ev.mesRef === mesVigenteKey);
+                            if (idx > 0) {
+                                const prevM = mesesOrd[idx - 1];
+                                prevEvents = rawEvents.filter(ev => ev.mesRef === prevM);
+                                prevPeriodoLabel = this.formatMonthLabel ? this.formatMonthLabel(prevM) : prevM;
+                            }
+                            periodoLabel = mesVigenteLabel;
+                        } else if (semanasOrd.length >= 2) {
                             const lastW = semanasOrd[semanasOrd.length - 1];
                             const prevW = semanasOrd[semanasOrd.length - 2];
                             activeKey = `week:${lastW.key}`;
@@ -49745,18 +50423,9 @@ storage: {
                             const fmtD = (ts) => new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
                             periodoLabel = `${fmtD(lastW.minTs)} a ${fmtD(lastW.maxTs)} (S${lastW.weekNum})`;
                             prevPeriodoLabel = `S${prevW.weekNum}`;
-                        } else if (mesesOrd.length >= 2) {
-                            const lastM = mesesOrd[mesesOrd.length - 1];
-                            const prevM = mesesOrd[mesesOrd.length - 2];
-                            curEvents = rawEvents.filter(ev => ev.mesRef === lastM);
-                            prevEvents = rawEvents.filter(ev => ev.mesRef === prevM);
-                            periodoLabel = this.formatMonthLabel ? this.formatMonthLabel(lastM) : lastM;
-                            prevPeriodoLabel = this.formatMonthLabel ? this.formatMonthLabel(prevM) : prevM;
                         } else if (semanasOrd.length === 1) {
                             const fmtD = (ts) => new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
                             periodoLabel = `${fmtD(semanasOrd[0].minTs)} a ${fmtD(semanasOrd[0].maxTs)} (S${semanasOrd[0].weekNum})`;
-                        } else if (mesesOrd.length === 1) {
-                            periodoLabel = this.formatMonthLabel ? this.formatMonthLabel(mesesOrd[0]) : mesesOrd[0];
                         }
                     } else if (activeKey.startsWith('week:')) {
                         const wk = activeKey.slice(5);
@@ -49813,15 +50482,26 @@ storage: {
                     const fbAplicados = avalCur.filter(e => e.fbKind === 'aplicado').length;
                     const supCalibCount = avalCur.filter(e => e.cargoAval === 'Supervisor').length;
 
-                    // Ofensores (Críticos priorizados; fallback para Processuais)
+                    // Ofensores (Críticos priorizados; fallback para Processuais + direcionamento Qualidade/Treinamento)
+                    const mcMat = (typeof this.getMatCfg === 'function') ? this.getMatCfg() : { m1: 90, m2: 180, m3: 365 };
                     const itemMap = new Map();
                     let totalErrosCur = 0;
                     avalCur.forEach(ev => {
+                        const hasDias = ev.diasCasa !== null && ev.diasCasa !== undefined && !isNaN(Number(ev.diasCasa));
+                        const dN = hasDias ? Number(ev.diasCasa) : null;
+                        const faixaMat = dN !== null ? (dN > mcMat.m3 ? 'Veterano' : (dN > mcMat.m2 ? 'Pleno' : (dN > mcMat.m1 ? 'Júnior' : 'Ramp-Up'))) : null;
                         ev.falhas.forEach(f => {
                             totalErrosCur++;
-                            const cur = itemMap.get(f.item) || { item: f.item, critico: f.critico, count: 0, motifs: new Map() };
+                            const cur = itemMap.get(f.item) || {
+                                item: f.item,
+                                critico: f.critico,
+                                count: 0,
+                                motifs: new Map(),
+                                faixas: { 'Ramp-Up': 0, 'Júnior': 0, 'Pleno': 0, 'Veterano': 0 }
+                            };
                             cur.count++;
                             if (f.critico) cur.critico = true;
+                            if (faixaMat) cur.faixas[faixaMat] = (cur.faixas[faixaMat] || 0) + 1;
                             if (ev.detalheTxt) {
                                 ev.detalheTxt.split('\n').forEach(line => {
                                     const cleanL = line.replace(/^-\s*/, '').trim();
@@ -49831,7 +50511,12 @@ storage: {
                             itemMap.set(f.item, cur);
                         });
                     });
-                    const itensRanked = Array.from(itemMap.values()).sort((a, b) => {
+                    const itensRanked = Array.from(itemMap.values()).map(cur => {
+                        const dir = (typeof this.getDirecionamentoOfensor === 'function')
+                            ? this.getDirecionamentoOfensor({ tipo: cur.critico ? 'Crítica' : 'Desvio', faixas: cur.faixas })
+                            : { selo: 'Qualidade & Treinamento' };
+                        return { ...cur, respSelo: dir.selo || 'Qualidade & Treinamento' };
+                    }).sort((a, b) => {
                         if (a.critico !== b.critico) return a.critico ? -1 : 1;
                         return b.count - a.count;
                     });
@@ -49844,11 +50529,11 @@ storage: {
                         diagMotivos = Array.from(topItem.motifs.entries())
                             .sort((a, b) => b[1] - a[1])
                             .slice(0, 4)
-                            .map(([lbl, cnt]) => ({ label: lbl, count: cnt, pct: Math.round((cnt / totM) * 100) }));
+                            .map(([lbl, cnt]) => ({ label: lbl, count: cnt, pct: Math.round((cnt / totM) * 100), respSelo: topItem.respSelo || 'Qualidade & Treinamento' }));
                     } else if (itensRanked.length > 0) {
                         const topSub = itensRanked.slice(0, 4);
                         const totSub = topSub.reduce((s, x) => s + x.count, 0) || 1;
-                        diagMotivos = topSub.map(x => ({ label: x.item, count: x.count, pct: Math.round((x.count / totSub) * 100) }));
+                        diagMotivos = topSub.map(x => ({ label: x.item, count: x.count, pct: Math.round((x.count / totSub) * 100), respSelo: x.respSelo || 'Qualidade & Treinamento' }));
                     }
 
                     // Calibragem entre Supervisores e Monitores (todos os avaliadores juntos, sem filtro de cargo)
@@ -49902,9 +50587,7 @@ storage: {
                         const deltaRef = media - calibRefMedia;
                         const absRef = Math.abs(deltaRef);
                         const calibKey = absRef <= 3.0 ? 'calibrado' : (absRef <= 6.0 ? 'atencao' : 'descalibrado');
-                        const calibLabel = calibKey === 'calibrado'
-                            ? 'Calibrado'
-                            : (calibKey === 'atencao' ? (deltaRef > 0 ? 'Atenção (+)' : 'Atenção (-)') : (deltaRef > 0 ? 'Descalibrado (+)' : 'Descalibrado (-)'));
+                        const calibLabel = `${deltaRef >= 0 ? '+' : ''}${deltaRef.toFixed(1).replace('.', ',')} p.p.`;
                         return { nome: g.nome, cargo: g.cargo, media, prevMedia: prevM, count: g.count, opsCount: g.ops.size, deltaPrev, deltaRef, calibKey, calibLabel };
                     }).sort((a, b) => b.media - a.media || b.count - a.count);
                     const supervisoresRank = supAllRanked;
@@ -49932,7 +50615,7 @@ storage: {
                             maxMedia: unico.media,
                             statusKey: 'neutral',
                             statusLabel: 'Avaliador Único',
-                            detail: `Apenas 1 avaliador (${unico.cargo}: ${unico.nome}, média ${unico.media.toFixed(1).replace('.', ',')}, ${unico.count} aval.) — sem pares para comparar.`
+                            detail: `Apenas 1 avaliador (${unico.cargo === 'Supervisor' ? 'Supervisor' : 'Agente de Qualidade'}: ${unico.nome}, média ${unico.media.toFixed(1).replace('.', ',')}, ${unico.count} aval.) — sem pares para comparar.`
                         };
                     } else if (supAllRanked.length >= 2) {
                         const mediasAll = supAllRanked.map(s => s.media);
@@ -49943,22 +50626,26 @@ storage: {
                         const desvioMedio = desviosAbs.reduce((a, b) => a + b, 0) / desviosAbs.length;
                         const qtCalib = supAllRanked.filter(s => s.calibKey === 'calibrado').length;
                         const fmt1 = (v) => v.toFixed(1).replace('.', ',');
-                        const gapTxt = gapSupMon !== null ? ` · Gap Sup x Mon: ${gapSupMon >= 0 ? '+' : ''}${fmt1(gapSupMon)} pts` : '';
+                        const diffEquipesPp = gapSupMon !== null ? Math.abs(gapSupMon) : spread;
+                        const ppBadgeTxt = gapSupMon !== null
+                            ? `${fmt1(diffEquipesPp)} p.p. de diferença`
+                            : `${fmt1(spread)} p.p. de amplitude`;
+                        const gapTxt = gapSupMon !== null ? ` · Diferença Sup x Ag. Qualidade: ${fmt1(Math.abs(gapSupMon))} p.p.` : '';
 
                         if (spread <= 5.0 && desvioMedio <= 3.0 && (gapSupMon === null || Math.abs(gapSupMon) <= 3.5)) {
                             calibDiag = {
                                 ...calibDiag,
                                 spread, minMedia: minM, maxMedia: maxM,
                                 statusKey: 'calibrado',
-                                statusLabel: 'Calibrado',
-                                detail: `Notas próximas entre todos (${supAllRanked.length} pessoas): amplitude ${fmt1(spread)} pts (mín ${fmt1(minM)} · máx ${fmt1(maxM)})${gapTxt}.`
+                                statusLabel: ppBadgeTxt,
+                                detail: `Notas próximas entre as equipes (${supAllRanked.length} pessoas): amplitude ${fmt1(spread)} pts (mín ${fmt1(minM)} · máx ${fmt1(maxM)})${gapTxt}.`
                             };
                         } else if (spread <= 9.0 && desvioMedio <= 5.0 && (gapSupMon === null || Math.abs(gapSupMon) <= 6.0)) {
                             calibDiag = {
                                 ...calibDiag,
                                 spread, minMedia: minM, maxMedia: maxM,
                                 statusKey: 'atencao',
-                                statusLabel: 'Atenção na Calibragem',
+                                statusLabel: ppBadgeTxt,
                                 detail: `${qtCalib}/${supAllRanked.length} próximos ao consenso · Amplitude ${fmt1(spread)} pts (mín ${fmt1(minM)} · máx ${fmt1(maxM)})${gapTxt}.`
                             };
                         } else {
@@ -49966,8 +50653,8 @@ storage: {
                                 ...calibDiag,
                                 spread, minMedia: minM, maxMedia: maxM,
                                 statusKey: 'descalibrado',
-                                statusLabel: 'Descalibrado',
-                                detail: `Notas distantes entre avaliadores (${supAllRanked.length} pessoas): amplitude ${fmt1(spread)} pts (mín ${fmt1(minM)} · máx ${fmt1(maxM)})${gapTxt} — alinhar régua.`
+                                statusLabel: ppBadgeTxt,
+                                detail: `Dispersão elevada entre equipes (${supAllRanked.length} pessoas): amplitude ${fmt1(spread)} pts (mín ${fmt1(minM)} · máx ${fmt1(maxM)})${gapTxt} — alinhar régua.`
                             };
                         }
                     }
@@ -50140,6 +50827,21 @@ storage: {
                     }).slice(0, 3);
                     const opsAcompanhamento = [...alertasOps, ...destaquesOps].slice(0, 8);
 
+                    const customTitleClean = String(consolidado.customTitle || '').trim();
+                    const isGenericTitulo = (t) => !t || /^(vis[aã]o consolidada|apresenta[çc][aã]o de resultados|anal[íi]tico de opera[çc][aã]o|filtro ativo:)/i.test(t);
+                    const savedAprMeta = (mainData._savedAprId && app.apresentacoesList) ? app.apresentacoesList[mainData._savedAprId] : null;
+                    const savedOpMeta = savedAprMeta ? String(savedAprMeta.operacao || savedAprMeta.setor || savedAprMeta.pasta || '').trim() : '';
+                    const baseOperacaoNome = (!isGenericTitulo(customTitleClean) ? customTitleClean : '')
+                        || (savedOpMeta && savedOpMeta.toUpperCase() !== 'GERAL' ? savedOpMeta : '')
+                        || (relNomes.length === 1 ? relNomes[0] : '')
+                        || savedOpMeta
+                        || 'Operação';
+                    const operacaoLabelFinal = ui.relatorio === 'TODOS'
+                        ? baseOperacaoNome
+                        : (baseOperacaoNome && baseOperacaoNome !== 'Operação' && !baseOperacaoNome.toUpperCase().includes(String(ui.relatorio).toUpperCase())
+                            ? `${baseOperacaoNome} — ${ui.relatorio}`
+                            : ui.relatorio);
+
                     return {
                         metaPct,
                         relatorios: relNomes,
@@ -50147,9 +50849,12 @@ storage: {
                         meses: mesesOrd,
                         supervisoresList: supListAll,
                         activePeriodoKey: activeKey,
+                        mesVigenteKey,
+                        mesVigenteLabel,
                         periodoLabel,
                         prevPeriodoLabel,
-                        operacaoLabel: ui.relatorio === 'TODOS' ? (relNomes.length === 1 ? relNomes[0] : 'Consolidado Geral') : ui.relatorio,
+                        baseOperacaoNome,
+                        operacaoLabel: operacaoLabelFinal,
                         totalMonitorias: avalCur.length,
                         totalOpsAvaliados: uniqueOpsCur.size,
                         totalOpsBase,
@@ -50180,6 +50885,17 @@ storage: {
                         allOpsFull: [...allOpsList].sort((a, b) => a.nota - b.nota),
                         eventsFull: filteredCur
                     };
+                },
+
+                formatCoordTempoCasa(dias) {
+                    if (dias === null || dias === undefined || dias === '' || isNaN(Number(dias))) return '-';
+                    const d = Math.max(0, Math.round(Number(dias)));
+                    const anos = Math.floor(d / 365);
+                    const meses = Math.floor((d % 365) / 30);
+                    if (anos > 0 && meses > 0) return `${anos} ${anos === 1 ? 'ano' : 'anos'} e ${meses} ${meses === 1 ? 'mês' : 'meses'}`;
+                    if (anos > 0) return `${anos} ${anos === 1 ? 'ano' : 'anos'}`;
+                    if (meses > 0) return `${meses} ${meses === 1 ? 'mês' : 'meses'}`;
+                    return `${d} ${d === 1 ? 'dia' : 'dias'}`;
                 },
 
                 _renderVisaoCoordenadoresView(container) {
@@ -50225,19 +50941,19 @@ storage: {
                                 </div>
 
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <select id="coord-filter-op" onchange="app.ui.setCoordFilter({relatorio: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Filtrar Operação / Base">
-                                        <option value="TODOS" ${ui.relatorio === 'TODOS' ? 'selected' : ''}>Todas Operações (${d.relatorios.length})</option>
+                                    <select id="coord-filter-op" onchange="app.ui.setCoordFilter({relatorio: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Filtrar Formulário / Setor">
+                                        <option value="TODOS" ${ui.relatorio === 'TODOS' ? 'selected' : ''}>Todos Setores / Forms (${d.relatorios.length})</option>
                                         ${d.relatorios.map(r => `<option value="${esc(r)}" ${ui.relatorio === r ? 'selected' : ''}>${esc(String(r).toUpperCase())}</option>`).join('')}
                                     </select>
 
                                     <select id="coord-filter-periodo" onchange="app.ui.setCoordFilter({periodo: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Selecionar Período">
-                                        <option value="auto" ${ui.periodo === 'auto' ? 'selected' : ''}>Período Atual (Auto)</option>
-                                        <option value="all" ${ui.periodo === 'all' ? 'selected' : ''}>Todo o Histórico</option>
-                                        ${d.semanas.slice().reverse().map(w => `<option value="week:${esc(w.key)}" ${ui.periodo === ('week:' + w.key) ? 'selected' : ''}>Semana ${w.weekNum} (${new Date(w.minTs).toLocaleDateString('pt-BR', {day:'2-digit',month:'2-digit'})} - ${new Date(w.maxTs).toLocaleDateString('pt-BR', {day:'2-digit',month:'2-digit'})})</option>`).join('')}
+                                        <option value="auto" ${ui.periodo === 'auto' ? 'selected' : ''}>Mês Vigente${d.mesVigenteLabel ? ` (${esc(d.mesVigenteLabel)})` : ''}</option>
                                         ${d.meses.slice().reverse().map(m => `<option value="month:${esc(m)}" ${ui.periodo === ('month:' + m) ? 'selected' : ''}>Mês ${esc(this.formatMonthLabel ? this.formatMonthLabel(m) : m)}</option>`).join('')}
+                                        ${d.semanas.slice().reverse().map(w => `<option value="week:${esc(w.key)}" ${ui.periodo === ('week:' + w.key) ? 'selected' : ''}>Semana ${w.weekNum} (${new Date(w.minTs).toLocaleDateString('pt-BR', {day:'2-digit',month:'2-digit'})} - ${new Date(w.maxTs).toLocaleDateString('pt-BR', {day:'2-digit',month:'2-digit'})})</option>`).join('')}
+                                        <option value="all" ${ui.periodo === 'all' ? 'selected' : ''}>Todo o Histórico</option>
                                     </select>
 
-                                    <select id="coord-filter-sup" onchange="app.ui.setCoordFilter({supervisor: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Filtrar Supervisor ou Monitor">
+                                    <select id="coord-filter-sup" onchange="app.ui.setCoordFilter({supervisor: this.value})" class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer" title="Filtrar Supervisor ou Agente de Qualidade">
                                         <option value="TODOS">Todos Avaliadores / Sup.</option>
                                         ${d.supervisoresList.map(s => `<option value="${esc(s)}" ${ui.supervisor === s ? 'selected' : ''}>${esc(shortName(s))}</option>`).join('')}
                                     </select>
@@ -50260,14 +50976,13 @@ storage: {
                                 <!-- Hero Executivo -->
                                 <div class="bg-gradient-to-r from-[#0b132b] via-[#121e3d] to-[#172554] text-white px-6 sm:px-8 py-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
                                     <div>
-                                        <div class="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-sky-300/90 mb-1">
+                                        <div class="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-sky-300/95 mb-1">
                                             <i class="fa-solid fa-award"></i>
-                                            <span>Qualidade &amp; Treinamento</span>
+                                            <span>Qualidade &amp; Treinamento &bull; Relatório Executivo de Qualidade</span>
                                         </div>
-                                        <h2 class="text-2xl sm:text-3xl font-black tracking-tight">Relatório Executivo de Qualidade</h2>
-                                        <p class="text-xs sm:text-sm text-slate-300 font-medium mt-1">
-                                            Operação: <strong class="text-white">${esc(d.operacaoLabel)}</strong>
-                                            &nbsp;&bull;&nbsp; Período: <strong class="text-white">${esc(d.periodoLabel)}</strong>
+                                        <h2 class="text-3xl sm:text-4xl font-black tracking-tight text-white uppercase leading-tight">${esc(d.operacaoLabel)}</h2>
+                                        <p class="text-xs sm:text-sm text-slate-300 font-medium mt-1.5">
+                                            Período: <strong class="text-white">${esc(d.periodoLabel)}</strong>
                                             &nbsp;&bull;&nbsp; Meta Operacional: <strong class="text-white">${fmtNum(meta)}</strong>
                                         </p>
                                     </div>
@@ -50323,7 +51038,7 @@ storage: {
                                             </div>
                                             <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
                                                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 tabular-nums" title="Percentual dos operadores desta operação avaliados no período ativo">
-                                                    ${d.coberturaPct}% da base avaliada no período
+                                                    ${d.coberturaPct}% da operação avaliada no período
                                                 </span>
                                                 <div class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                                                     Média ${fmtNum(d.mediaMonPorOp)} monitorias por operador
@@ -50349,161 +51064,131 @@ storage: {
                                         </div>
                                     </div>
 
-                                    <!-- Linha 2: Média por Supervisor & Calibragem + Diagnóstico do Item Crítico -->
+                                    <!-- Linha 2 (Print 2): Nota por Segmento + Nota x Tempo de Casa -->
                                     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                                        <!-- Esquerda: Média por Supervisor (Calibragem) & Nota por Segmento -->
-                                        <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-5">
-                                            <div class="space-y-3">
-                                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                                    <div>
-                                                        <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">Calibragem: Supervisores &amp; Monitores (${d.supervisoresRank.length})</h3>
-                                                        <p class="text-[11px] text-slate-400 font-medium mt-0.5 flex flex-wrap items-center gap-x-2">
-                                                            <span>Consenso: <strong class="text-slate-600 dark:text-slate-200 tabular-nums">${fmtNum(d.calibDiag.refMedia)}</strong></span>
-                                                            ${d.calibDiag.supGroupInfo ? `<span>&bull; Supervisores (${d.calibDiag.supGroupInfo.pessoas}): <strong class="text-indigo-600 dark:text-indigo-300 tabular-nums">${fmtNum(d.calibDiag.supGroupInfo.media)}</strong> (${d.calibDiag.supGroupInfo.count})</span>` : ''}
-                                                            ${d.calibDiag.monGroupInfo ? `<span>&bull; Monitores (${d.calibDiag.monGroupInfo.pessoas}): <strong class="text-sky-600 dark:text-sky-300 tabular-nums">${fmtNum(d.calibDiag.monGroupInfo.media)}</strong> (${d.calibDiag.monGroupInfo.count})</span>` : ''}
-                                                        </p>
-                                                    </div>
-                                                    <span class="px-2.5 py-1 rounded-full border text-[10px] font-black uppercase ${calibHdrBadge}">
-                                                        ${esc(d.calibDiag.statusLabel)}
-                                                    </span>
-                                                </div>
-
-                                                <div class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/80 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                                    ${esc(d.calibDiag.detail)}
-                                                </div>
-
-                                                ${d.supervisoresRank.length === 0 ? `<div class="py-6 text-center text-xs text-slate-400 italic">Nenhum avaliador com registros neste recorte.</div>` : `
-                                                    <div class="relative space-y-2.5 pt-1 ${d.supervisoresRank.length > 7 ? 'max-h-[270px] overflow-y-auto custom-scrollbar pr-1.5' : ''}">
-                                                        <!-- Linha vertical pontilhada do Consenso entre todos -->
-                                                        <div class="hidden sm:block pointer-events-none absolute top-0 bottom-0 border-l-2 border-dashed border-slate-300 dark:border-slate-600 z-10" style="left: calc(158px + (100% - 224px) * ${(calibPosPct / 100).toFixed(3)})" title="Consenso geral (${fmtNum(d.calibDiag.refMedia)})"></div>
-                                                        ${d.supervisoresRank.map(s => {
-                                                            const wPct = Math.max(8, Math.min(100, s.media));
-                                                            const barCol = s.calibKey === 'calibrado' ? 'bg-emerald-500' : (s.calibKey === 'atencao' ? 'bg-amber-500' : 'bg-rose-600');
-                                                            const txtCol = s.calibKey === 'calibrado' ? 'text-emerald-600 dark:text-emerald-400' : (s.calibKey === 'atencao' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400');
-                                                            const cargoAbrev = s.cargo === 'Supervisor' ? 'Supervisor' : 'Monitor';
-                                                            return `
-                                                                <button type="button" onclick="app.ui.setCoordFilter({supervisor: '${esc(ui.supervisor === s.nome ? 'TODOS' : s.nome)}'})" class="w-full flex items-center gap-3 text-left group cursor-pointer" title="${esc(s.nome)} (${cargoAbrev}) • Média: ${fmtNum(s.media)} • ${s.count} aval. (${s.opsCount} op.) — Clique para filtrar">
-                                                                    <div class="w-[146px] shrink-0 min-w-0 flex items-center gap-2">
-                                                                        <span class="w-2 h-2 rounded-full shrink-0 ${barCol}"></span>
-                                                                        <div class="min-w-0">
-                                                                            <div class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate group-hover:text-indigo-600">${esc(shortName(s.nome))}</div>
-                                                                            <div class="text-[10px] font-medium text-slate-400 tabular-nums truncate">${cargoAbrev} &bull; ${s.count} aval.</div>
-                                                                        </div>
-                                                                    </div>
-                                                                    <div class="flex-1 h-5 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden relative">
-                                                                        <div class="h-full rounded-lg ${barCol} transition-all duration-300" style="width: ${wPct.toFixed(1)}%"></div>
-                                                                    </div>
-                                                                    <div class="w-[54px] shrink-0 text-right text-xs font-black tabular-nums ${txtCol}">
-                                                                        ${fmtNum(s.media)}
-                                                                    </div>
-                                                                </button>
-                                                            `;
-                                                        }).join('')}
-                                                    </div>
-                                                `}
-                                            </div>
-
-                                            <div class="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Nota por Segmento (Formulários / Setores)</div>
-                                                ${d.segmentosRank.length === 0 ? `<div class="text-xs text-slate-400 italic">Sem segmentação disponível.</div>` : d.segmentosRank.map(seg => {
-                                                    const wPct = Math.max(6, Math.min(100, seg.media));
-                                                    const barCol = seg.media >= meta ? 'bg-emerald-500' : (seg.media >= meta - 8 ? 'bg-amber-500' : 'bg-rose-600');
-                                                    return `
-                                                        <div class="flex items-center gap-3">
-                                                            <div class="w-[130px] shrink-0 flex items-center gap-2 min-w-0">
-                                                                <span class="w-2 h-2 rounded-full shrink-0 ${barCol}"></span>
-                                                                <span class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate" title="${esc(seg.nome)}">${esc(seg.nome)}</span>
-                                                            </div>
-                                                            <div class="flex-1 h-5 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                                                                <div class="h-full rounded-lg ${barCol} transition-all" style="width: ${wPct.toFixed(1)}%"></div>
-                                                            </div>
-                                                            <div class="w-[68px] shrink-0 text-right text-xs font-black tabular-nums ${seg.media >= meta ? 'text-emerald-600 dark:text-emerald-400' : (seg.media >= meta - 8 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400')}">
-                                                                ${fmtNum(seg.media)} <span class="text-[10px] text-slate-400 font-semibold">(${seg.count})</span>
-                                                            </div>
-                                                        </div>
-                                                    `;
-                                                }).join('')}
-                                            </div>
-                                        </div>
-
-                                        <!-- Direita: Diagnóstico do Item Crítico + Nota x Tempo de Casa -->
-                                        <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
-                                            <div class="space-y-3">
-                                                <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">
-                                                    Diagnóstico do Ofensor Principal ${d.topItem ? `(${d.topItemPct}% erro)` : ''}
-                                                </h3>
-                                                <div class="text-xs font-bold text-slate-600 dark:text-slate-300 truncate" title="${esc(d.topItem ? d.topItem.item : '')}">
-                                                    ${d.topItem ? `Motivos &amp; Itens de Erro — ${esc(d.topItem.item)}` : 'Sem desvios apontados nas avaliações'}
-                                                </div>
+                                        <!-- Esquerda: Nota por Segmento (Formulários / Setores) -->
+                                        <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-3.5">
+                                            <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">Nota por Segmento (Formulários / Setores)</h3>
+                                            ${d.segmentosRank.length === 0 ? `<div class="text-xs text-slate-400 italic py-4">Sem segmentação disponível.</div>` : `
                                                 <div class="space-y-3 pt-1">
-                                                    ${d.diagMotivos.length === 0 ? `<div class="py-4 text-xs text-slate-400 italic">Nenhum motivo detalhado identificado neste recorte.</div>` : d.diagMotivos.map((m, idx) => {
-                                                        const colBar = idx === 0 ? 'bg-rose-500' : (idx === 1 ? 'bg-amber-500' : 'bg-slate-400');
-                                                        const colTxt = idx === 0 ? 'text-rose-600 dark:text-rose-400' : (idx === 1 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-600 dark:text-slate-300');
+                                                    ${d.segmentosRank.map(seg => {
+                                                        const wPct = Math.max(6, Math.min(100, seg.media));
+                                                        const barCol = seg.media >= meta ? 'bg-emerald-500' : (seg.media >= meta - 8 ? 'bg-amber-500' : 'bg-rose-600');
                                                         return `
-                                                            <div class="space-y-1">
-                                                                <div class="flex items-center justify-between text-xs gap-2">
-                                                                    <span class="font-semibold text-slate-700 dark:text-slate-200 truncate" title="${esc(m.label)}">${esc(m.label)}</span>
-                                                                    <span class="font-black tabular-nums shrink-0 ${colTxt}">${m.pct}% <span class="text-[10px] font-semibold text-slate-400">(${m.count}x)</span></span>
+                                                            <div class="flex items-center gap-3">
+                                                                <div class="w-[140px] shrink-0 flex items-center gap-2 min-w-0">
+                                                                    <span class="w-2 h-2 rounded-full shrink-0 ${barCol}"></span>
+                                                                    <span class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate" title="${esc(seg.nome)}">${esc(seg.nome)}</span>
                                                                 </div>
-                                                                <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                                                                    <div class="h-full rounded-full ${colBar}" style="width: ${Math.max(4, m.pct)}%"></div>
+                                                                <div class="flex-1 h-5 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                                                    <div class="h-full rounded-lg ${barCol} transition-all" style="width: ${wPct.toFixed(1)}%"></div>
+                                                                </div>
+                                                                <div class="w-[72px] shrink-0 text-right text-xs font-black tabular-nums ${seg.media >= meta ? 'text-emerald-600 dark:text-emerald-400' : (seg.media >= meta - 8 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400')}">
+                                                                    ${fmtNum(seg.media)} <span class="text-[10px] text-slate-400 font-semibold">(${seg.count})</span>
                                                                 </div>
                                                             </div>
                                                         `;
                                                     }).join('')}
                                                 </div>
-                                            </div>
+                                            `}
+                                        </div>
 
-                                            <div class="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Nota x Tempo de Casa (Curva de Aprendizado)</div>
-                                                ${d.curvaMaturidade.length === 0 ? `
-                                                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400">
-                                                        Importe a <strong>Base de RH (Dias)</strong> em <em>Importações</em> para visualizar o cruzamento automático da curva de aprendizado.
-                                                    </div>
-                                                ` : `
-                                                    <div class="space-y-2.5">
-                                                        ${d.curvaMaturidade.map(bk => {
-                                                            const pill = bk.statusKey === 'meta'
-                                                                ? { cls: 'bg-emerald-500 text-white', dot: 'bg-emerald-500', lbl: 'dentro da meta' }
-                                                                : (bk.statusKey === 'atencao'
-                                                                    ? { cls: 'bg-amber-500 text-white', dot: 'bg-amber-500', lbl: 'atenção' }
-                                                                    : { cls: 'bg-rose-600 text-white', dot: 'bg-rose-600', lbl: 'crítico' });
-                                                            return `
-                                                                <div class="flex items-center justify-between gap-3 py-1">
-                                                                    <div class="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
-                                                                        <span class="w-2 h-2 rounded-full ${pill.dot}"></span>
-                                                                        <span>${esc(bk.label)}</span>
-                                                                        <span class="text-slate-400 font-semibold">(${bk.opsCount} op.)</span>
-                                                                    </div>
-                                                                    <span class="px-3 py-1 rounded-full text-[11px] font-black tabular-nums ${pill.cls}">
-                                                                        ${fmtNum(bk.media)} (${pill.lbl})
-                                                                    </span>
-                                                                </div>
-                                                            `;
-                                                        }).join('')}
-                                                    </div>
-                                                `}
-                                            </div>
-
-                                            ${d.top3IsAssunto && d.top3Assuntos.length > 0 ? `
-                                                <div class="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                                                    <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Principais Assuntos Críticos</div>
-                                                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                                        ${d.top3Assuntos.map((as, idx) => `
-                                                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 min-w-0">
-                                                                <div class="text-[11px] font-extrabold text-slate-800 dark:text-slate-100 truncate" title="${esc(as.label)}">${idx + 1}. ${esc(as.label)}</div>
-                                                                <div class="text-[11px] font-black tabular-nums mt-1 ${idx === 0 ? 'text-rose-600 dark:text-rose-400' : (idx === 1 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-600 dark:text-slate-300')}">
-                                                                    Média ${fmtNum(as.media)} <span class="text-[10px] font-semibold text-slate-400">(${as.casosCriticos}/${as.total})</span>
-                                                                </div>
-                                                            </div>
-                                                        `).join('')}
-                                                    </div>
+                                        <!-- Direita: Nota x Tempo de Casa (Curva de Aprendizado) -->
+                                        <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-3.5">
+                                            <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">Nota x Tempo de Casa (Curva de Aprendizado)</h3>
+                                            ${d.curvaMaturidade.length === 0 ? `
+                                                <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400">
+                                                    Importe a <strong>Base de RH (Dias)</strong> em <em>Importações</em> para visualizar o cruzamento automático da curva de aprendizado.
                                                 </div>
-                                            ` : ''}
+                                            ` : `
+                                                <div class="space-y-3 pt-1">
+                                                    ${d.curvaMaturidade.map(bk => {
+                                                        const pill = bk.statusKey === 'meta'
+                                                            ? { cls: 'bg-emerald-500 text-white', dot: 'bg-emerald-500', lbl: 'dentro da meta' }
+                                                            : (bk.statusKey === 'atencao'
+                                                                ? { cls: 'bg-amber-500 text-white', dot: 'bg-amber-500', lbl: 'atenção' }
+                                                                : { cls: 'bg-rose-600 text-white', dot: 'bg-rose-600', lbl: 'crítico' });
+                                                        return `
+                                                            <div class="flex items-center justify-between gap-3 py-1">
+                                                                <div class="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                                                    <span class="w-2 h-2 rounded-full ${pill.dot}"></span>
+                                                                    <span>${esc(bk.label)}</span>
+                                                                    <span class="text-slate-400 font-semibold">(${bk.opsCount} op.)</span>
+                                                                </div>
+                                                                <span class="px-3 py-1 rounded-full text-[11px] font-black tabular-nums ${pill.cls}">
+                                                                    ${fmtNum(bk.media)} (${pill.lbl})
+                                                                </span>
+                                                            </div>
+                                                        `;
+                                                    }).join('')}
+                                                </div>
+                                            `}
                                         </div>
                                     </div>
 
-                                    <!-- Linha 3: Acompanhamento de Operadores (Largura Total, Redimensionado) -->
+                                    <!-- Linha 3 (Print 3): Ofensores + Tag Qualidade / Treinamento -->
+                                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-4">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">
+                                                    Ofensores ${d.topItem ? `(${d.topItemPct}% erro)` : ''}
+                                                </h3>
+                                                <div class="text-xs font-bold text-slate-500 dark:text-slate-400 mt-0.5 truncate" title="${esc(d.topItem ? d.topItem.item : '')}">
+                                                    ${d.topItem ? `Principal Item: ${esc(d.topItem.item)}` : 'Sem desvios apontados nas avaliações'}
+                                                </div>
+                                            </div>
+                                            <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                                                <span class="px-2 py-0.5 rounded-md bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800">Qualidade</span>
+                                                <span class="px-2 py-0.5 rounded-md bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300 border border-purple-200 dark:border-purple-800">Treinamento</span>
+                                                <span class="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">Qualidade &amp; Treinamento</span>
+                                            </div>
+                                        </div>
+
+                                        <div class="space-y-3">
+                                            ${d.diagMotivos.length === 0 ? `<div class="py-4 text-xs text-slate-400 italic">Nenhum ofensor detalhado identificado neste recorte.</div>` : d.diagMotivos.map((m, idx) => {
+                                                const colBar = idx === 0 ? 'bg-rose-500' : (idx === 1 ? 'bg-amber-500' : 'bg-slate-400');
+                                                const colTxt = idx === 0 ? 'text-rose-600 dark:text-rose-400' : (idx === 1 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-600 dark:text-slate-300');
+                                                const resp = m.respSelo || 'Qualidade & Treinamento';
+                                                const respCls = resp === 'Qualidade'
+                                                    ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                                                    : (resp === 'Treinamento'
+                                                        ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300 border-purple-200 dark:border-purple-800'
+                                                        : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800');
+                                                return `
+                                                    <div class="space-y-1">
+                                                        <div class="flex flex-wrap items-center justify-between text-xs gap-2">
+                                                            <div class="flex items-center gap-2 min-w-0 flex-1">
+                                                                <span class="font-semibold text-slate-700 dark:text-slate-200 truncate" title="${esc(m.label)}">${esc(m.label)}</span>
+                                                                <span class="px-2 py-0.5 rounded-md border text-[10px] font-black shrink-0 ${respCls}">${esc(resp)}</span>
+                                                            </div>
+                                                            <span class="font-black tabular-nums shrink-0 ${colTxt}">${m.pct}% <span class="text-[10px] font-semibold text-slate-400">(${m.count}x)</span></span>
+                                                        </div>
+                                                        <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                                            <div class="h-full rounded-full ${colBar}" style="width: ${Math.max(4, m.pct)}%"></div>
+                                                        </div>
+                                                    </div>
+                                                `;
+                                            }).join('')}
+                                        </div>
+
+                                        ${d.top3IsAssunto && d.top3Assuntos.length > 0 ? `
+                                            <div class="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                                                <div class="text-[11px] font-black uppercase tracking-wider text-slate-400">Principais Assuntos Críticos</div>
+                                                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                                    ${d.top3Assuntos.map((as, idx) => `
+                                                        <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 min-w-0">
+                                                            <div class="text-[11px] font-extrabold text-slate-800 dark:text-slate-100 truncate" title="${esc(as.label)}">${idx + 1}. ${esc(as.label)}</div>
+                                                            <div class="text-[11px] font-black tabular-nums mt-1 ${idx === 0 ? 'text-rose-600 dark:text-rose-400' : (idx === 1 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-600 dark:text-slate-300')}">
+                                                                Média ${fmtNum(as.media)} <span class="text-[10px] font-semibold text-slate-400">(${as.casosCriticos}/${as.total})</span>
+                                                            </div>
+                                                        </div>
+                                                    `).join('')}
+                                                </div>
+                                            </div>
+                                        ` : ''}
+                                    </div>
+
+                                    <!-- Linha 4 (Print 4): Acompanhamento de Operadores (Largura Total) -->
                                     <div class="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-4">
                                         <div class="flex flex-wrap items-center justify-between gap-2">
                                             <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">Acompanhamento de Operadores (Destaques &amp; Alertas)</h3>
@@ -50532,12 +51217,12 @@ storage: {
                                                             ? `${op.varSem >= 0 ? '▲' : '▼'} ${fmtDeltaPts(op.varSem)}`
                                                             : '--';
                                                         const varCls = op.varSem === null ? 'text-slate-400' : (op.varSem >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400');
-                                                        const tempoTxt = (op.diasCasa !== null && op.diasCasa !== undefined) ? `${op.diasCasa}d` : '-';
+                                                        const tempoTxt = this.formatCoordTempoCasa(op.diasCasa);
                                                         const opSafe = esc(op.nome).replace(/'/g, "\\'");
                                                         return `
                                                             <tr onclick="app.ui.openOperadorAnaliseModal('${opSafe}')" class="hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors">
                                                                 <td class="py-2.5 pr-3 font-bold text-slate-800 dark:text-white truncate max-w-[260px]">${esc(op.nome)}</td>
-                                                                <td class="py-2.5 px-3 text-center font-semibold text-slate-500 dark:text-slate-400 tabular-nums">${tempoTxt}</td>
+                                                                <td class="py-2.5 px-3 text-center font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">${esc(tempoTxt)}</td>
                                                                 <td class="py-2.5 px-3 text-center font-bold text-slate-600 dark:text-slate-300 tabular-nums">${op.monitorias}</td>
                                                                 <td class="py-2.5 px-3 text-right font-black text-slate-800 dark:text-white tabular-nums">${fmtNum(op.nota)}</td>
                                                                 <td class="py-2.5 px-3 text-right font-bold tabular-nums ${varCls}">${varTxt}</td>
@@ -50551,6 +51236,56 @@ storage: {
                                                 </tbody>
                                             </table>
                                         </div>
+                                    </div>
+
+                                    <!-- Linha 5 (Print 5): Dispersão de Notas: Supervisores x Agentes de Qualidade -->
+                                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-4">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">Dispersão de Notas: Supervisores x Agentes de Qualidade (${d.supervisoresRank.length})</h3>
+                                                <p class="text-[11px] text-slate-400 font-medium mt-0.5 flex flex-wrap items-center gap-x-2">
+                                                    <span>Consenso: <strong class="text-slate-600 dark:text-slate-200 tabular-nums">${fmtNum(d.calibDiag.refMedia)}</strong></span>
+                                                    ${d.calibDiag.supGroupInfo ? `<span>&bull; Supervisores (${d.calibDiag.supGroupInfo.pessoas}): <strong class="text-indigo-600 dark:text-indigo-300 tabular-nums">${fmtNum(d.calibDiag.supGroupInfo.media)}</strong> (${d.calibDiag.supGroupInfo.count})</span>` : ''}
+                                                    ${d.calibDiag.monGroupInfo ? `<span>&bull; Agentes de Qualidade (${d.calibDiag.monGroupInfo.pessoas}): <strong class="text-sky-600 dark:text-sky-300 tabular-nums">${fmtNum(d.calibDiag.monGroupInfo.media)}</strong> (${d.calibDiag.monGroupInfo.count})</span>` : ''}
+                                                    ${d.calibDiag.gapSupMon !== null ? `<span>&bull; Diferença Sup x Ag. Qual.: <strong class="text-slate-700 dark:text-slate-200 tabular-nums">${fmtNum(Math.abs(d.calibDiag.gapSupMon))} p.p.</strong></span>` : ''}
+                                                </p>
+                                            </div>
+                                            <span class="px-3 py-1 rounded-full border text-[10px] font-black uppercase ${calibHdrBadge}">
+                                                ${esc(d.calibDiag.statusLabel)}
+                                            </span>
+                                        </div>
+
+                                        <div class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/80 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                            ${esc(d.calibDiag.detail)}
+                                        </div>
+
+                                        ${d.supervisoresRank.length === 0 ? `<div class="py-6 text-center text-xs text-slate-400 italic">Nenhum avaliador com registros neste recorte.</div>` : `
+                                            <div class="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2.5 pt-1">
+                                                ${d.supervisoresRank.map(s => {
+                                                    const wPct = Math.max(8, Math.min(100, s.media));
+                                                    const barCol = s.calibKey === 'calibrado' ? 'bg-emerald-500' : (s.calibKey === 'atencao' ? 'bg-amber-500' : 'bg-rose-600');
+                                                    const txtCol = s.calibKey === 'calibrado' ? 'text-emerald-600 dark:text-emerald-400' : (s.calibKey === 'atencao' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400');
+                                                    const cargoAbrev = s.cargo === 'Supervisor' ? 'Supervisor' : 'Agente de Qualidade';
+                                                    return `
+                                                        <button type="button" onclick="app.ui.setCoordFilter({supervisor: '${esc(ui.supervisor === s.nome ? 'TODOS' : s.nome)}'})" class="w-full flex items-center gap-3 text-left group cursor-pointer" title="${esc(s.nome)} (${cargoAbrev}) • Média: ${fmtNum(s.media)} • ${s.count} aval. (${s.opsCount} op.) — Clique para filtrar">
+                                                            <div class="w-[156px] shrink-0 min-w-0 flex items-center gap-2">
+                                                                <span class="w-2 h-2 rounded-full shrink-0 ${barCol}"></span>
+                                                                <div class="min-w-0">
+                                                                    <div class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate group-hover:text-indigo-600">${esc(shortName(s.nome))}</div>
+                                                                    <div class="text-[10px] font-medium text-slate-400 tabular-nums truncate">${cargoAbrev} &bull; ${s.count} aval.</div>
+                                                                </div>
+                                                            </div>
+                                                            <div class="flex-1 h-4 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden relative">
+                                                                <div class="h-full rounded-lg ${barCol} transition-all duration-300" style="width: ${wPct.toFixed(1)}%"></div>
+                                                            </div>
+                                                            <div class="w-[52px] shrink-0 text-right text-xs font-black tabular-nums ${txtCol}">
+                                                                ${fmtNum(s.media)}
+                                                            </div>
+                                                        </button>
+                                                    `;
+                                                }).join('')}
+                                            </div>
+                                        `}
                                     </div>
                                 </div>
 
@@ -50582,6 +51317,7 @@ storage: {
                         return p.length <= 2 ? p.join(' ') : `${p[0]} ${p[p.length - 1]}`;
                     };
                     const clean = (v) => String(v ?? '')
+                        .normalize('NFC')
                         .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
                         .replace(/[—–]/g, '-')
                         .replace(/[•·]/g, '|')
@@ -50600,38 +51336,45 @@ storage: {
                     doc.setFillColor(244, 247, 250);
                     doc.rect(0, 0, pageW, pageH, 'F');
 
-                    // Hero escuro superior
+                    // Hero escuro superior com Nome da Operação maior e em destaque
                     doc.setFillColor(15, 23, 42);
-                    doc.rect(0, 0, pageW, 29, 'F');
+                    doc.rect(0, 0, pageW, 27, 'F');
                     doc.setFont('helvetica', 'bold');
                     doc.setFontSize(7.5);
                     doc.setTextColor(125, 211, 252);
-                    doc.text('QUALIDADE & TREINAMENTO', mX, 8);
-                    doc.setFontSize(15.5);
+                    doc.text(clean('QUALIDADE & TREINAMENTO | RELATÓRIO EXECUTIVO DE QUALIDADE'), mX, 7.2);
+                    const opTitleUpper = clean(String(d.operacaoLabel || 'Operação').toUpperCase());
+                    let opTitleSize = 18;
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(opTitleSize);
+                    while (opTitleSize > 12 && doc.getTextWidth(opTitleUpper) > (cW - 56)) {
+                        opTitleSize -= 1;
+                        doc.setFontSize(opTitleSize);
+                    }
                     doc.setTextColor(255, 255, 255);
-                    doc.text('Relatorio Executivo de Qualidade', mX, 15.5);
+                    doc.text(fit(opTitleUpper, cW - 56), mX, 16.4);
                     doc.setFont('helvetica', 'normal');
-                    doc.setFontSize(8);
+                    doc.setFontSize(7.8);
                     doc.setTextColor(203, 213, 225);
-                    doc.text(fit(`Operacao: ${d.operacaoLabel} | Periodo: ${d.periodoLabel} | Meta: ${fmtNum(d.metaPct)}`, cW - 56), mX, 22.5);
+                    doc.text(fit(`Período: ${d.periodoLabel} | Meta Operacional: ${fmtNum(d.metaPct)}`, cW - 56), mX, 22.8);
 
                     const stBg = d.mediaAtual >= d.metaPct ? [16, 185, 129] : (d.mediaAtual >= d.metaPct - 8 ? [245, 194, 92] : [225, 29, 72]);
                     const stFg = d.mediaAtual >= d.metaPct - 8 && d.mediaAtual < d.metaPct ? [15, 23, 42] : [255, 255, 255];
-                    const stLbl = d.mediaAtual >= d.metaPct ? `Dentro da Meta (${fmtNum(d.mediaAtual)})` : (d.mediaAtual >= d.metaPct - 8 ? `Atencao (${fmtNum(d.mediaAtual)})` : `Critico (${fmtNum(d.mediaAtual)})`);
+                    const stLbl = d.mediaAtual >= d.metaPct ? `Dentro da Meta (${fmtNum(d.mediaAtual)})` : (d.mediaAtual >= d.metaPct - 8 ? `Atenção (${fmtNum(d.mediaAtual)})` : `Crítico (${fmtNum(d.mediaAtual)})`);
                     doc.setFillColor(...stBg);
-                    doc.roundedRect(pageW - mX - 48, 6.5, 48, 8, 4, 4, 'F');
+                    doc.roundedRect(pageW - mX - 48, 6, 48, 7.8, 3.8, 3.8, 'F');
                     doc.setFont('helvetica', 'bold');
-                    doc.setFontSize(7.8);
+                    doc.setFontSize(7.6);
                     doc.setTextColor(...stFg);
-                    doc.text(fit(stLbl, 45), pageW - mX - 24, 11.7, { align: 'center' });
+                    doc.text(fit(stLbl, 45), pageW - mX - 24, 11.1, { align: 'center' });
                     doc.setFont('helvetica', 'normal');
-                    doc.setFontSize(7);
+                    doc.setFontSize(6.8);
                     doc.setTextColor(148, 163, 184);
-                    doc.text(`Meta: ${fmtNum(d.metaPct)} | Visao Coordenadores`, pageW - mX, 19.5, { align: 'right' });
+                    doc.text(clean(`Meta: ${fmtNum(d.metaPct)} | Visão Coordenadores`), pageW - mX, 19.2, { align: 'right' });
 
-                    // Linha 1: 3 KPI Cards Redimensionados
-                    const kpiY = 33;
-                    const kpiH = 36;
+                    // Bloco 1 (Print 1): 3 KPI Cards
+                    const kpiY = 30;
+                    const kpiH = 33;
                     const gap = 3.5;
                     const kpiW = (cW - gap * 2) / 3;
                     const drawCardBox = (x, y, w, h) => {
@@ -50641,253 +51384,255 @@ storage: {
                         doc.roundedRect(x, y, w, h, 3, 3, 'FD');
                     };
 
-                    // Card 1: Nota Operação (número com vírgula, sem %)
+                    // KPI 1: Nota Operação
                     drawCardBox(mX, kpiY, kpiW, kpiH);
                     doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(100, 116, 139);
-                    doc.text('NOTA OPERACAO', mX + 4, kpiY + 5.8);
-                    doc.setFontSize(18); doc.setTextColor(15, 23, 42);
-                    doc.text(fmtNum(d.mediaAtual), mX + 4, kpiY + 14.8);
+                    doc.text(clean('NOTA OPERAÇÃO'), mX + 4, kpiY + 5.6);
+                    doc.setFontSize(17.5); doc.setTextColor(15, 23, 42);
+                    doc.text(fmtNum(d.mediaAtual), mX + 4, kpiY + 14.2);
                     if (d.deltaPeriodoPp !== null) {
-                        doc.setFontSize(7);
+                        doc.setFontSize(6.8);
                         doc.setTextColor(d.deltaPeriodoPp >= 0 ? 5 : 225, d.deltaPeriodoPp >= 0 ? 150 : 29, d.deltaPeriodoPp >= 0 ? 105 : 72);
-                        doc.text(fit(`${fmtDeltaPts(d.deltaPeriodoPp)} vs. ${d.prevPeriodoLabel}`, kpiW - 8), mX + 4, kpiY + 20.5);
+                        doc.text(fit(`${fmtDeltaPts(d.deltaPeriodoPp)} vs. ${d.prevPeriodoLabel}`, kpiW - 8), mX + 4, kpiY + 19.5);
                     }
-                    doc.setFontSize(6.6);
+                    doc.setFontSize(6.5);
                     doc.setTextColor(d.deltaMetaPp >= 0 ? 5 : 225, d.deltaMetaPp >= 0 ? 150 : 29, d.deltaMetaPp >= 0 ? 105 : 72);
-                    doc.text(fit(`Meta: ${fmtNum(d.metaPct)} (${fmtDeltaPts(d.deltaMetaPp)})`, kpiW - 8), mX + 4, kpiY + 26.8);
-                    doc.setFillColor(226, 232, 240); doc.roundedRect(mX + 4, kpiY + 29.5, kpiW - 8, 2.3, 1, 1, 'F');
-                    doc.setFillColor(...stBg); doc.roundedRect(mX + 4, kpiY + 29.5, Math.max(3, ((kpiW - 8) * Math.min(100, d.mediaAtual)) / 100), 2.3, 1, 1, 'F');
+                    doc.text(fit(`Meta: ${fmtNum(d.metaPct)} (${fmtDeltaPts(d.deltaMetaPp)})`, kpiW - 8), mX + 4, kpiY + 25.2);
+                    doc.setFillColor(226, 232, 240); doc.roundedRect(mX + 4, kpiY + 27.8, kpiW - 8, 2.2, 1, 1, 'F');
+                    doc.setFillColor(...stBg); doc.roundedRect(mX + 4, kpiY + 27.8, Math.max(3, ((kpiW - 8) * Math.min(100, d.mediaAtual)) / 100), 2.2, 1, 1, 'F');
 
-                    // Card 2: Monitorias
+                    // KPI 2: Monitorias
                     const c2x = mX + kpiW + gap;
                     drawCardBox(c2x, kpiY, kpiW, kpiH);
                     doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(100, 116, 139);
-                    doc.text('MONITORIAS', c2x + 4, kpiY + 5.8);
-                    doc.setFontSize(18); doc.setTextColor(15, 23, 42);
-                    doc.text(String(d.totalMonitorias), c2x + 4, kpiY + 14.8);
-                    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.4); doc.setTextColor(100, 116, 139);
+                    doc.text('MONITORIAS', c2x + 4, kpiY + 5.6);
+                    doc.setFontSize(17.5); doc.setTextColor(15, 23, 42);
+                    doc.text(String(d.totalMonitorias), c2x + 4, kpiY + 14.2);
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.2); doc.setTextColor(100, 116, 139);
                     const monInfoSub = `Casos (${d.totalOpsAvaliados} de ${d.totalOpsBase} op.)${d.neutrosCount > 0 ? ` | +${d.neutrosCount} neutros` : ''}`;
-                    doc.text(fit(monInfoSub, kpiW - 8), c2x + 4, kpiY + 20.2);
-                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.2); doc.setTextColor(51, 65, 85);
-                    doc.text(fit(`${d.coberturaPct}% da base avaliada no periodo`, kpiW - 8), c2x + 4, kpiY + 26.5);
-                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.6); doc.setTextColor(100, 116, 139);
-                    doc.text(fit(`Media ${fmtNum(d.mediaMonPorOp)} mon./operador`, kpiW - 8), c2x + 4, kpiY + 31.8);
+                    doc.text(fit(monInfoSub, kpiW - 8), c2x + 4, kpiY + 19.5);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.1); doc.setTextColor(51, 65, 85);
+                    doc.text(fit(`${d.coberturaPct}% da operação avaliada no período`, kpiW - 8), c2x + 4, kpiY + 25.2);
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(100, 116, 139);
+                    doc.text(fit(`Média ${fmtNum(d.mediaMonPorOp)} mon./operador`, kpiW - 8), c2x + 4, kpiY + 30.0);
 
-                    // Card 3: Item Crítico Principal
+                    // KPI 3: Item Crítico Principal
                     const c3x = mX + (kpiW + gap) * 2;
                     drawCardBox(c3x, kpiY, kpiW, kpiH);
                     doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(100, 116, 139);
-                    doc.text('ITEM CRITICO PRINCIPAL', c3x + 4, kpiY + 5.8);
-                    doc.setFillColor(225, 29, 72); doc.roundedRect(c3x + 4, kpiY + 8.2, 26, 4.4, 1.5, 1.5, 'F');
-                    doc.setFontSize(5.9); doc.setTextColor(255, 255, 255);
-                    doc.text(d.topItem ? (d.topItem.critico ? 'FALHA CRITICA' : 'OFENSOR #01') : 'CONFORME', c3x + 17, kpiY + 11.4, { align: 'center' });
-                    doc.setFontSize(7.6); doc.setTextColor(15, 23, 42);
+                    doc.text(clean('ITEM CRÍTICO PRINCIPAL'), c3x + 4, kpiY + 5.6);
+                    doc.setFillColor(225, 29, 72); doc.roundedRect(c3x + 4, kpiY + 7.8, 27, 4.3, 1.5, 1.5, 'F');
+                    doc.setFontSize(5.8); doc.setTextColor(255, 255, 255);
+                    doc.text(clean(d.topItem ? (d.topItem.critico ? 'FALHA CRÍTICA' : 'OFENSOR #01') : 'CONFORME'), c3x + 17.5, kpiY + 10.9, { align: 'center' });
+                    doc.setFontSize(7.4); doc.setTextColor(15, 23, 42);
                     const topItemLines = doc.splitTextToSize(clean(d.topItem ? d.topItem.item : 'Sem falhas'), kpiW - 8).slice(0, 2);
-                    doc.text(topItemLines, c3x + 4, kpiY + 17.5);
-                    doc.setFontSize(11.5); doc.setTextColor(225, 29, 72);
-                    doc.text(d.topItem ? `${d.topItemPct}% Erro` : '0% Erro', c3x + 4, kpiY + 29.5);
-                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(100, 116, 139);
-                    doc.text(d.topItem ? `${d.topItem.count} ocorrencias no periodo` : 'Operacao em conformidade', c3x + 4, kpiY + 33.8);
+                    doc.text(topItemLines, c3x + 4, kpiY + 16.5);
+                    doc.setFontSize(11); doc.setTextColor(225, 29, 72);
+                    doc.text(d.topItem ? `${d.topItemPct}% Erro` : '0% Erro', c3x + 4, kpiY + 27.2);
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.4); doc.setTextColor(100, 116, 139);
+                    doc.text(clean(d.topItem ? `${d.topItem.count} ocorrências no período` : 'Operação em conformidade'), c3x + 4, kpiY + 31.3);
 
-                    // Linha 2: Mid Cards redimensionados (2 colunas com mais respiro vertical)
-                    const midY = 72;
-                    const midH = 116;
-                    const midW = (cW - gap) / 2;
+                    // Bloco 2 (Print 2): 2 Colunas — Nota por Segmento | Nota x Tempo de Casa
+                    const b2Y = 66;
+                    const b2H = 42;
+                    const b2W = (cW - gap) / 2;
 
-                    // Mid Esquerda: Calibragem Supervisores x Monitores + Nota por Segmento
-                    drawCardBox(mX, midY, midW, midH);
-                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.6); doc.setTextColor(15, 23, 42);
-                    doc.text('CALIBRAGEM: SUPERVISORES X MONITORES', mX + 4, midY + 6.5);
-                    const cStCol = d.calibDiag.statusKey === 'calibrado' ? [16, 185, 129] : (d.calibDiag.statusKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
-                    doc.setFillColor(...cStCol);
-                    doc.roundedRect(mX + midW - 25, midY + 2.8, 21, 4.8, 2, 2, 'F');
-                    doc.setFontSize(5.6); doc.setTextColor(255, 255, 255);
-                    doc.text(fit(d.calibDiag.statusLabel.toUpperCase(), 19), mX + midW - 14.5, midY + 6.1, { align: 'center' });
-
-                    const supSub = d.calibDiag.supGroupInfo ? `Sup:${fmtNum(d.calibDiag.supGroupInfo.media)} (${d.calibDiag.supGroupInfo.count})` : 'Sup:-';
-                    const monSub = d.calibDiag.monGroupInfo ? `Mon:${fmtNum(d.calibDiag.monGroupInfo.media)} (${d.calibDiag.monGroupInfo.count})` : 'Mon:-';
-                    const gapSub = d.calibDiag.gapSupMon !== null ? `Gap:${fmtDeltaPts(d.calibDiag.gapSupMon)}` : `Amp:${fmtNum(d.calibDiag.spread)}`;
-                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.1); doc.setTextColor(100, 116, 139);
-                    doc.text(fit(`Consenso:${fmtNum(d.calibDiag.refMedia)} | ${supSub} | ${monSub} | ${gapSub}`, midW - 8), mX + 4, midY + 11.2);
-
-                    const barAreaX = mX + 35;
-                    const barAreaW = 24;
-                    let sy = midY + 15.5;
-                    const supsPdf = d.supervisoresRank.slice(0, 14);
-                    const useCompact2Col = supsPdf.length > 6;
-                    let supEndY = sy + 8;
-
-                    if (supsPdf.length === 0) {
+                    // Bloco 2 Esquerda: Nota por Segmento (Formulários / Setores)
+                    drawCardBox(mX, b2Y, b2W, b2H);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.4); doc.setTextColor(15, 23, 42);
+                    doc.text(clean('NOTA POR SEGMENTO (FORMULÁRIOS / SETORES)'), mX + 4, b2Y + 6.2);
+                    const segBarX = mX + 36;
+                    const segBarW = b2W - 58;
+                    let segY = b2Y + 11.2;
+                    if (d.segmentosRank.length === 0) {
                         doc.setFont('helvetica', 'italic'); doc.setFontSize(6.8); doc.setTextColor(148, 163, 184);
-                        doc.text('Sem avaliadores registrados neste recorte.', mX + 4, sy + 3);
-                    } else if (!useCompact2Col) {
-                        supEndY = sy + supsPdf.length * 8.4;
-                        const pdfBarX = mX + 34;
-                        const pdfBarW = midW - 50;
-                        const refLineX = pdfBarX + (pdfBarW * Math.min(100, Math.max(20, d.calibDiag.refMedia))) / 100;
-                        doc.setDrawColor(148, 163, 184); doc.setLineDashPattern([1.2, 1.2], 0);
-                        doc.line(refLineX, sy - 1.5, refLineX, supEndY - 1);
-                        doc.setLineDashPattern([], 0);
-                        supsPdf.forEach(s => {
-                            const col = s.calibKey === 'calibrado' ? [16, 185, 129] : (s.calibKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
-                            const roleAbrev = s.cargo === 'Supervisor' ? 'Sup.' : 'Mon.';
-                            doc.setFillColor(...col); doc.circle(mX + 5.2, sy + 2.5, 1, 'F');
-
-                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(51, 65, 85);
-                            doc.text(fit(shortName(s.nome), 24), mX + 8, sy + 2.8);
-                            doc.setFont('helvetica', 'normal'); doc.setFontSize(5.4); doc.setTextColor(148, 163, 184);
-                            doc.text(`${roleAbrev} | ${s.count} aval.`, mX + 8, sy + 5.7);
-
-                            doc.setFillColor(241, 245, 249); doc.roundedRect(pdfBarX, sy + 0.8, pdfBarW, 4.2, 1, 1, 'F');
-                            doc.setFillColor(...col); doc.roundedRect(pdfBarX, sy + 0.8, Math.max(2.5, (pdfBarW * Math.min(100, s.media)) / 100), 4.2, 1, 1, 'F');
-
-                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(...col);
-                            doc.text(fmtNum(s.media), mX + midW - 4, sy + 3.8, { align: 'right' });
-                            sy += 8.4;
-                        });
+                        doc.text(clean('Sem segmentação disponível neste recorte.'), mX + 4, segY + 4);
                     } else {
-                        // Layout compacto 2 colunas da maior para a menor nota (sem poluição de tags)
-                        const colW = (midW - 10) / 2;
-                        const rowsC = Math.ceil(supsPdf.length / 2);
-                        supEndY = sy + rowsC * 7.0;
-                        supsPdf.forEach((s, idx) => {
-                            const cIdx = Math.floor(idx / rowsC);
-                            const rIdx = idx % rowsC;
-                            const cx = mX + 4 + cIdx * (colW + 2);
-                            const cy = sy + rIdx * 7.0;
-                            const col = s.calibKey === 'calibrado' ? [16, 185, 129] : (s.calibKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
-                            const roleAbrev = s.cargo === 'Supervisor' ? 'Sup.' : 'Mon.';
-
-                            doc.setFillColor(...col); doc.circle(cx + 1.2, cy + 2.1, 0.9, 'F');
-                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6); doc.setTextColor(51, 65, 85);
-                            doc.text(fit(shortName(s.nome), colW - 15), cx + 3.5, cy + 2.7);
-                            doc.setFont('helvetica', 'normal'); doc.setFontSize(5.1); doc.setTextColor(148, 163, 184);
-                            doc.text(`${roleAbrev} | ${s.count} aval.`, cx + 3.5, cy + 5.4);
-
-                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.4); doc.setTextColor(...col);
-                            doc.text(fmtNum(s.media), cx + colW - 1, cy + 2.8, { align: 'right' });
+                        d.segmentosRank.slice(0, 5).forEach(seg => {
+                            const col = seg.media >= d.metaPct ? [16, 185, 129] : (seg.media >= d.metaPct - 8 ? [245, 158, 11] : [225, 29, 72]);
+                            doc.setFillColor(...col); doc.circle(mX + 5.2, segY + 2.1, 0.9, 'F');
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(51, 65, 85);
+                            doc.text(fit(seg.nome, 27), mX + 7.8, segY + 3.1);
+                            doc.setFillColor(241, 245, 249); doc.roundedRect(segBarX, segY + 0.2, segBarW, 3.8, 1, 1, 'F');
+                            doc.setFillColor(...col); doc.roundedRect(segBarX, segY + 0.2, Math.max(2.5, (segBarW * Math.min(100, seg.media)) / 100), 3.8, 1, 1, 'F');
+                            doc.setFontSize(6.5); doc.setTextColor(...col);
+                            doc.text(`${fmtNum(seg.media)} (${seg.count})`, mX + b2W - 4, segY + 3.1, { align: 'right' });
+                            segY += 6.0;
                         });
                     }
 
-                    let segY = Math.max(midY + 69, supEndY + 5);
-                    doc.setDrawColor(226, 232, 240); doc.line(mX + 4, segY - 3, mX + midW - 4, segY - 3);
-                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(100, 116, 139);
-                    doc.text('NOTA POR SEGMENTO (FORMULARIOS / SETORES)', mX + 4, segY + 1);
-                    segY += 5.5;
-                    d.segmentosRank.slice(0, 4).forEach(seg => {
-                        const col = seg.media >= d.metaPct ? [16, 185, 129] : (seg.media >= d.metaPct - 8 ? [245, 158, 11] : [225, 29, 72]);
-                        doc.setFillColor(...col); doc.circle(mX + 5.2, segY + 2.3, 1, 'F');
-                        doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(51, 65, 85);
-                        doc.text(fit(seg.nome, 23), mX + 8, segY + 3.4);
-                        doc.setFillColor(241, 245, 249); doc.roundedRect(barAreaX, segY, barAreaW + 10, 4.4, 1.1, 1.1, 'F');
-                        doc.setFillColor(...col); doc.roundedRect(barAreaX, segY, Math.max(2.5, ((barAreaW + 10) * Math.min(100, seg.media)) / 100), 4.4, 1.1, 1.1, 'F');
-                        doc.setFontSize(6.8); doc.setTextColor(...col);
-                        doc.text(`${fmtNum(seg.media)} (${seg.count})`, mX + midW - 4, segY + 3.4, { align: 'right' });
-                        segY += 7.5;
-                    });
-
-                    // Mid Direita: Diagnóstico do Item Crítico + Nota x Tempo de Casa
-                    const m2X = mX + midW + gap;
-                    drawCardBox(m2X, midY, midW, midH);
-                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.8); doc.setTextColor(15, 23, 42);
-                    doc.text(`DIAGNOSTICO DO OFENSOR ${d.topItem ? `(${d.topItemPct}% erro)` : ''}`, m2X + 4, midY + 6.5);
-                    doc.setFontSize(7); doc.setTextColor(71, 85, 105);
-                    doc.text(fit(d.topItem ? d.topItem.item : 'Sem falhas identificadas', midW - 8), m2X + 4, midY + 12);
-
-                    let dy = midY + 18;
-                    d.diagMotivos.slice(0, 3).forEach((m, idx) => {
-                        const col = idx === 0 ? [225, 29, 72] : (idx === 1 ? [245, 158, 11] : [148, 163, 184]);
-                        doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8); doc.setTextColor(51, 65, 85);
-                        doc.text(fit(m.label, midW - 24), m2X + 4, dy);
-                        doc.setTextColor(...col);
-                        doc.text(`${m.pct}% (${m.count}x)`, m2X + midW - 4, dy, { align: 'right' });
-                        doc.setFillColor(241, 245, 249); doc.roundedRect(m2X + 4, dy + 1.8, midW - 8, 2.6, 1, 1, 'F');
-                        doc.setFillColor(...col); doc.roundedRect(m2X + 4, dy + 1.8, Math.max(3, ((midW - 8) * m.pct) / 100), 2.6, 1, 1, 'F');
-                        dy += 12;
-                    });
-
-                    let matY = midY + 63;
-                    doc.setDrawColor(226, 232, 240); doc.line(m2X + 4, matY - 3, m2X + midW - 4, matY - 3);
-                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(100, 116, 139);
-                    doc.text('NOTA X TEMPO DE CASA (CURVA DE APRENDIZADO)', m2X + 4, matY + 1);
-                    matY += 7;
+                    // Bloco 2 Direita: Nota x Tempo de Casa (Curva de Aprendizado)
+                    const m2X = mX + b2W + gap;
+                    drawCardBox(m2X, b2Y, b2W, b2H);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.4); doc.setTextColor(15, 23, 42);
+                    doc.text(clean('NOTA X TEMPO DE CASA (CURVA DE APRENDIZADO)'), m2X + 4, b2Y + 6.2);
+                    let matY = b2Y + 12.8;
                     if (d.curvaMaturidade.length === 0) {
                         doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8); doc.setTextColor(148, 163, 184);
-                        doc.text('Base de RH nao vinculada a este recorte.', m2X + 4, matY + 3);
+                        doc.text(clean('Base de RH não vinculada a este recorte.'), m2X + 4, matY + 3);
                     } else {
                         d.curvaMaturidade.forEach(bk => {
                             const col = bk.statusKey === 'meta' ? [16, 185, 129] : (bk.statusKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
                             doc.setFillColor(...col); doc.circle(m2X + 5.2, matY + 2, 1, 'F');
                             doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(51, 65, 85);
                             doc.text(fit(`${bk.label} (${bk.opsCount} op.)`, 44), m2X + 8, matY + 3.1);
-                            doc.setFillColor(...col); doc.roundedRect(m2X + midW - 39, matY - 0.3, 35, 5.2, 2.4, 2.4, 'F');
+                            doc.setFillColor(...col); doc.roundedRect(m2X + b2W - 40, matY - 0.3, 36, 5.2, 2.4, 2.4, 'F');
                             doc.setFontSize(6.3); doc.setTextColor(255, 255, 255);
-                            doc.text(`${fmtNum(bk.media)} (${bk.statusKey === 'meta' ? 'meta' : (bk.statusKey === 'atencao' ? 'atencao' : 'critico')})`, m2X + midW - 21.5, matY + 3.2, { align: 'center' });
-                            matY += 10.5;
+                            const matStatusLbl = bk.statusKey === 'meta' ? 'meta' : (bk.statusKey === 'atencao' ? 'atenção' : 'crítico');
+                            doc.text(clean(`${fmtNum(bk.media)} (${matStatusLbl})`), m2X + b2W - 22, matY + 3.2, { align: 'center' });
+                            matY += 9.4;
                         });
                     }
 
-                    // Linha 3: Quadro Único em Largura Total — Acompanhamento de Operadores (sem cartão repetido ao lado)
-                    const botY = 192;
-                    const botH = 90;
+                    // Bloco 3 (Print 3): Ofensores + Tag Qualidade / Treinamento
+                    const b3Y = 111;
+                    const b3H = 43;
+                    drawCardBox(mX, b3Y, cW, b3H);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.8); doc.setTextColor(15, 23, 42);
+                    doc.text(clean(`OFENSORES ${d.topItem ? `(${d.topItemPct}% erro)` : ''}`), mX + 4, b3Y + 6.0);
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8); doc.setTextColor(71, 85, 105);
+                    doc.text(fit(d.topItem ? `Principal Item: ${d.topItem.item}` : 'Sem falhas identificadas', cW - 8), mX + 4, b3Y + 10.6);
 
+                    let dy = b3Y + 16.0;
+                    if (d.diagMotivos.length === 0) {
+                        doc.setFont('helvetica', 'italic'); doc.setFontSize(6.8); doc.setTextColor(148, 163, 184);
+                        doc.text(clean('Nenhum ofensor identificado neste recorte.'), mX + 4, dy + 2);
+                    } else {
+                        d.diagMotivos.slice(0, 3).forEach((m, idx) => {
+                            const col = idx === 0 ? [225, 29, 72] : (idx === 1 ? [245, 158, 11] : [148, 163, 184]);
+                            const respTxt = clean(m.respSelo || 'Qualidade & Treinamento');
+                            const respBg = respTxt === 'Qualidade' ? [37, 99, 235] : (respTxt === 'Treinamento' ? [147, 51, 234] : [79, 70, 229]);
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(5.5);
+                            const pillW = Math.min(34, Math.max(16, doc.getTextWidth(respTxt) + 4));
+                            const pctReserve = 20;
+                            const pillX = mX + cW - 4 - pctReserve - pillW - 2;
+
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.7); doc.setTextColor(51, 65, 85);
+                            doc.text(fit(m.label, pillX - (mX + 4) - 2.5), mX + 4, dy);
+
+                            doc.setFillColor(...respBg);
+                            doc.roundedRect(pillX, dy - 3.0, pillW, 4.0, 1.4, 1.4, 'F');
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(5.4); doc.setTextColor(255, 255, 255);
+                            doc.text(fit(respTxt, pillW - 2), pillX + pillW / 2, dy - 0.3, { align: 'center' });
+
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.7); doc.setTextColor(...col);
+                            doc.text(`${m.pct}% (${m.count}x)`, mX + cW - 4, dy, { align: 'right' });
+
+                            doc.setFillColor(241, 245, 249); doc.roundedRect(mX + 4, dy + 1.6, cW - 8, 2.3, 1, 1, 'F');
+                            doc.setFillColor(...col); doc.roundedRect(mX + 4, dy + 1.6, Math.max(3, ((cW - 8) * m.pct) / 100), 2.3, 1, 1, 'F');
+                            dy += 9.2;
+                        });
+                    }
+
+                    // Bloco 4 (Print 4): Acompanhamento de Operadores (Tempo de Casa em anos e meses)
+                    const botY = 157;
+                    const botH = 63;
                     drawCardBox(mX, botY, cW, botH);
-                    doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(15, 23, 42);
-                    doc.text('ACOMPANHAMENTO DE OPERADORES (DESTAQUES & ALERTAS)', mX + 4.5, botY + 6.8);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.8); doc.setTextColor(15, 23, 42);
+                    doc.text('ACOMPANHAMENTO DE OPERADORES (DESTAQUES & ALERTAS)', mX + 4.5, botY + 6.2);
 
                     const tx = mX + 4.5;
                     const tw = cW - 9;
-                    const ty = botY + 11;
+                    const ty = botY + 9.4;
                     doc.setFillColor(248, 250, 252);
-                    doc.rect(tx, ty, tw, 6, 'F');
-                    doc.setFont('helvetica', 'bold'); doc.setFontSize(6.2); doc.setTextColor(100, 116, 139);
-                    doc.text('OPERADOR', tx + 2, ty + 4.2);
-                    doc.text('TEMPO CASA', tx + 69, ty + 4.2, { align: 'center' });
-                    doc.text('MON.', tx + 87, ty + 4.2, { align: 'center' });
-                    doc.text('NOTA', tx + 102, ty + 4.2, { align: 'right' });
-                    doc.text('VAR.', tx + 118, ty + 4.2, { align: 'right' });
-                    doc.text('PRINCIPAL OFENSOR', tx + 125, ty + 4.2);
-                    doc.text('STATUS', tx + tw - 9.5, ty + 4.2, { align: 'center' });
+                    doc.rect(tx, ty, tw, 5.5, 'F');
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(6.0); doc.setTextColor(100, 116, 139);
+                    doc.text('OPERADOR', tx + 2, ty + 3.8);
+                    doc.text('TEMPO CASA', tx + 71, ty + 3.8, { align: 'center' });
+                    doc.text('MON.', tx + 91, ty + 3.8, { align: 'center' });
+                    doc.text('NOTA', tx + 104, ty + 3.8, { align: 'right' });
+                    doc.text('VAR.', tx + 118, ty + 3.8, { align: 'right' });
+                    doc.text('PRINCIPAL OFENSOR', tx + 123, ty + 3.8);
+                    doc.text('STATUS', tx + tw - 9.5, ty + 3.8, { align: 'center' });
 
-                    let rowY = ty + 11;
+                    let rowY = ty + 9.6;
                     if (d.opsAcompanhamento.length === 0) {
-                        doc.setFont('helvetica', 'italic'); doc.setFontSize(7.2); doc.setTextColor(148, 163, 184);
+                        doc.setFont('helvetica', 'italic'); doc.setFontSize(7); doc.setTextColor(148, 163, 184);
                         doc.text('Nenhum operador avaliado neste recorte.', tx + 2, rowY + 3);
                     } else {
-                        d.opsAcompanhamento.slice(0, 7).forEach((op, rIdx) => {
+                        d.opsAcompanhamento.slice(0, 6).forEach((op, rIdx) => {
                             if (rIdx > 0) {
                                 doc.setDrawColor(241, 245, 249);
                                 doc.setLineWidth(0.25);
-                                doc.line(tx, rowY - 4.3, tx + tw, rowY - 4.3);
+                                doc.line(tx, rowY - 3.8, tx + tw, rowY - 3.8);
                             }
-                            doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(30, 41, 59);
-                            doc.text(fit(op.nome, 56), tx + 2, rowY);
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.7); doc.setTextColor(30, 41, 59);
+                            doc.text(fit(op.nome, 53), tx + 2, rowY);
 
-                            const tempoStr = (op.diasCasa !== null && op.diasCasa !== undefined) ? `${op.diasCasa}d` : '-';
-                            doc.setFont('helvetica', 'normal'); doc.setFontSize(6.6); doc.setTextColor(100, 116, 139);
-                            doc.text(tempoStr, tx + 69, rowY, { align: 'center' });
+                            const tempoStr = this.formatCoordTempoCasa(op.diasCasa);
+                            doc.setFont('helvetica', 'normal'); doc.setFontSize(6.1); doc.setTextColor(100, 116, 139);
+                            doc.text(fit(tempoStr, 26), tx + 71, rowY, { align: 'center' });
 
                             doc.setTextColor(71, 85, 105);
-                            doc.text(String(op.monitorias), tx + 87, rowY, { align: 'center' });
+                            doc.text(String(op.monitorias), tx + 91, rowY, { align: 'center' });
 
                             doc.setFont('helvetica', 'bold'); doc.setTextColor(15, 23, 42);
-                            doc.text(fmtNum(op.nota), tx + 102, rowY, { align: 'right' });
+                            doc.text(fmtNum(op.nota), tx + 104, rowY, { align: 'right' });
 
                             const varStr = op.varSem !== null ? fmtDeltaPts(op.varSem) : '--';
                             if (op.varSem === null) doc.setTextColor(148, 163, 184);
                             else doc.setTextColor(op.varSem >= 0 ? 5 : 225, op.varSem >= 0 ? 150 : 29, op.varSem >= 0 ? 105 : 72);
                             doc.text(varStr, tx + 118, rowY, { align: 'right' });
 
-                            doc.setFont('helvetica', 'normal'); doc.setFontSize(6.4); doc.setTextColor(100, 116, 139);
-                            doc.text(fit(op.principalOfensor || '-', 36), tx + 125, rowY);
+                            doc.setFont('helvetica', 'normal'); doc.setFontSize(6.2); doc.setTextColor(100, 116, 139);
+                            doc.text(fit(op.principalOfensor || '-', 38), tx + 123, rowY);
 
                             const isDest = op.statusKind === 'destaque';
                             doc.setFillColor(isDest ? 16 : 225, isDest ? 185 : 29, isDest ? 129 : 72);
-                            doc.roundedRect(tx + tw - 18, rowY - 3.3, 17, 4.5, 2, 2, 'F');
-                            doc.setFont('helvetica', 'bold'); doc.setFontSize(5.8); doc.setTextColor(255, 255, 255);
-                            doc.text(isDest ? 'Destaque' : 'Alerta', tx + tw - 9.5, rowY - 0.3, { align: 'center' });
+                            doc.roundedRect(tx + tw - 18, rowY - 3.1, 17, 4.3, 2, 2, 'F');
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(5.7); doc.setTextColor(255, 255, 255);
+                            doc.text(isDest ? 'Destaque' : 'Alerta', tx + tw - 9.5, rowY - 0.2, { align: 'center' });
 
-                            rowY += 9.5;
+                            rowY += 7.3;
+                        });
+                    }
+
+                    // Bloco 5 (Print 5): Dispersão de Notas: Supervisores x Agentes de Qualidade
+                    const b5Y = 223;
+                    const b5H = 60;
+                    drawCardBox(mX, b5Y, cW, b5H);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.8); doc.setTextColor(15, 23, 42);
+                    doc.text(clean('DISPERSÃO DE NOTAS: SUPERVISORES X AGENTES DE QUALIDADE'), mX + 4, b5Y + 6.2);
+
+                    const cStCol = d.calibDiag.statusKey === 'calibrado' ? [16, 185, 129] : (d.calibDiag.statusKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
+                    const dispBadgeW = 46;
+                    doc.setFillColor(...cStCol);
+                    doc.roundedRect(mX + cW - 4 - dispBadgeW, b5Y + 2.4, dispBadgeW, 5.2, 2.3, 2.3, 'F');
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(5.8); doc.setTextColor(255, 255, 255);
+                    doc.text(fit(d.calibDiag.statusLabel.toUpperCase(), dispBadgeW - 4), mX + cW - 4 - dispBadgeW / 2, b5Y + 5.9, { align: 'center' });
+
+                    const supSub = d.calibDiag.supGroupInfo ? `Sup: ${fmtNum(d.calibDiag.supGroupInfo.media)} (${d.calibDiag.supGroupInfo.count})` : 'Sup: -';
+                    const monSub = d.calibDiag.monGroupInfo ? `Ag. Qual.: ${fmtNum(d.calibDiag.monGroupInfo.media)} (${d.calibDiag.monGroupInfo.count})` : 'Ag. Qual.: -';
+                    const gapSub = d.calibDiag.gapSupMon !== null ? `Diferença Sup x Ag. Qual.: ${fmtNum(Math.abs(d.calibDiag.gapSupMon))} p.p.` : `Amplitude: ${fmtNum(d.calibDiag.spread)} p.p.`;
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.4); doc.setTextColor(100, 116, 139);
+                    doc.text(fit(`Consenso: ${fmtNum(d.calibDiag.refMedia)} | ${supSub} | ${monSub} | ${gapSub}`, cW - 8), mX + 4, b5Y + 11.2);
+
+                    let sy = b5Y + 15.8;
+                    const supsPdf = d.supervisoresRank.slice(0, 18);
+                    if (supsPdf.length === 0) {
+                        doc.setFont('helvetica', 'italic'); doc.setFontSize(6.8); doc.setTextColor(148, 163, 184);
+                        doc.text(clean('Sem avaliadores registrados neste recorte.'), mX + 4, sy + 3);
+                    } else {
+                        const nCols = supsPdf.length > 10 ? 3 : 2;
+                        const colW = (cW - 8 - (nCols - 1) * 4) / nCols;
+                        const rowsC = Math.ceil(supsPdf.length / nCols);
+                        const rowStep = Math.min(7.4, Math.max(5.8, 41 / Math.max(1, rowsC)));
+                        supsPdf.forEach((s, idx) => {
+                            const cIdx = Math.floor(idx / rowsC);
+                            const rIdx = idx % rowsC;
+                            const cx = mX + 4 + cIdx * (colW + 4);
+                            const cy = sy + rIdx * rowStep;
+                            const col = s.calibKey === 'calibrado' ? [16, 185, 129] : (s.calibKey === 'atencao' ? [245, 158, 11] : [225, 29, 72]);
+                            const roleAbrev = s.cargo === 'Supervisor' ? 'Supervisor' : 'Agente de Qualidade';
+
+                            doc.setFillColor(...col); doc.circle(cx + 1.2, cy + 2.0, 0.9, 'F');
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.2); doc.setTextColor(51, 65, 85);
+                            doc.text(fit(shortName(s.nome), colW - 16), cx + 3.6, cy + 2.5);
+                            doc.setFont('helvetica', 'normal'); doc.setFontSize(5.2); doc.setTextColor(148, 163, 184);
+                            doc.text(`${roleAbrev} | ${s.count} aval.`, cx + 3.6, cy + 5.1);
+
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(6.6); doc.setTextColor(...col);
+                            doc.text(fmtNum(s.media), cx + colW - 1, cy + 2.7, { align: 'right' });
                         });
                     }
 
@@ -50895,8 +51640,8 @@ storage: {
                     doc.setFillColor(15, 23, 42);
                     doc.rect(0, pageH - 11, pageW, 11, 'F');
                     doc.setFont('helvetica', 'normal'); doc.setFontSize(7.2); doc.setTextColor(148, 163, 184);
-                    doc.text('Qualidade & Treinamento | Visao Executiva de Coordenadores', mX, pageH - 4.5);
-                    doc.text('Pagina 1 de 1', pageW - mX, pageH - 4.5, { align: 'right' });
+                    doc.text(clean('Qualidade & Treinamento | Visão Executiva de Coordenadores'), mX, pageH - 4.5);
+                    doc.text(clean('Página 1 de 1'), pageW - mX, pageH - 4.5, { align: 'right' });
 
                     const slug = clean(d.operacaoLabel).replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 28) || 'Consolidado';
                     doc.save(`Relatorio_Coordenadores_${slug}.pdf`);
@@ -50931,10 +51676,10 @@ storage: {
                         { Indicador: 'Diferença para Meta (pts)', Valor: round1(d.deltaMetaPp), Detalhe: d.deltaMetaPp >= 0 ? 'Acima da meta' : 'Abaixo da meta' },
                         { Indicador: 'Variação vs Período Anterior (pts)', Valor: d.deltaPeriodoPp !== null ? round1(d.deltaPeriodoPp) : '-', Detalhe: d.deltaPeriodoPp !== null ? `Referência: ${d.prevPeriodoLabel}` : 'Sem período anterior' },
                         { Indicador: 'Total de Monitorias Avaliadas', Valor: d.totalMonitorias, Detalhe: `Média de ${round1(d.mediaMonPorOp)} monitorias por operador` },
-                        { Indicador: 'Operadores Avaliados no Período', Valor: d.totalOpsAvaliados, Detalhe: `Base ativa no recorte: ${d.totalOpsBase} operadores` },
-                        { Indicador: 'Cobertura da Base (%)', Valor: d.coberturaPct, Detalhe: `${d.totalOpsAvaliados} de ${d.totalOpsBase} operadores avaliados` },
+                        { Indicador: 'Operadores Avaliados no Período', Valor: d.totalOpsAvaliados, Detalhe: `Operação ativa no recorte: ${d.totalOpsBase} operadores` },
+                        { Indicador: 'Cobertura da Operação (%)', Valor: d.coberturaPct, Detalhe: `${d.totalOpsAvaliados} de ${d.totalOpsBase} operadores avaliados` },
                         { Indicador: 'Formulários Neutros', Valor: d.neutrosCount, Detalhe: `${round1(d.neutrosPct)}% do total do recorte` },
-                        { Indicador: 'Avaliações de Supervisão (Calibragem)', Valor: d.supCalibCount, Detalhe: `Diagnóstico: ${d.calibDiag.statusLabel} — ${d.calibDiag.detail}` },
+                        { Indicador: 'Dispersão de Notas (Sup x Ag. Qualidade)', Valor: d.calibDiag.statusLabel, Detalhe: d.calibDiag.detail },
                         { Indicador: 'Feedbacks Aplicados', Valor: d.fbAplicados, Detalhe: `${round1(d.fbAplicadosPct)}% das avaliações com retorno aplicado` },
                         { Indicador: 'Item Crítico / Ofensor Principal', Valor: d.topItem ? d.topItem.item : 'Sem falhas', Detalhe: d.topItem ? `${d.topItem.count} ocorrências (${d.topItemPct}% das monitorias)` : 'Operação em conformidade' }
                     ];
@@ -50942,28 +51687,29 @@ storage: {
                     wsResumo['!cols'] = [{ wch: 36 }, { wch: 34 }, { wch: 64 }];
                     XLSX.utils.book_append_sheet(wb, wsResumo, '1_Resumo_Executivo');
 
-                    // Aba 2: Calibragem Supervisores x Monitores
+                    // Aba 2: Dispersão de Notas Supervisores x Agentes de Qualidade
                     const supRows = (d.supAllRanked || []).map(s => ({
                         Avaliador: s.nome,
-                        Cargo: s.cargo,
+                        Cargo: s.cargo === 'Supervisor' ? 'Supervisor' : 'Agente de Qualidade',
                         Qtd_Avaliacoes: s.count,
                         Operadores_Distintos: s.opsCount,
                         Media: round1(s.media),
                         Consenso_Geral: round1(d.calibDiag.refMedia),
                         Desvio_vs_Consenso_Pts: round1(s.deltaRef),
-                        Diagnostico_Calibragem: s.calibLabel,
+                        Diagnostico_Dispersao: s.calibLabel,
                         Media_Periodo_Anterior: s.prevMedia !== null ? round1(s.prevMedia) : '-',
                         Variacao_Periodo_Pts: s.deltaPrev !== null ? round1(s.deltaPrev) : '-'
                     }));
                     const wsSup = XLSX.utils.json_to_sheet(supRows.length > 0 ? supRows : [{ Aviso: 'Nenhum avaliador neste recorte.' }]);
-                    wsSup['!cols'] = [{ wch: 30 }, { wch: 14 }, { wch: 15 }, { wch: 20 }, { wch: 13 }, { wch: 16 }, { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 20 }];
+                    wsSup['!cols'] = [{ wch: 30 }, { wch: 22 }, { wch: 15 }, { wch: 20 }, { wch: 13 }, { wch: 16 }, { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 20 }];
                     if (supRows.length > 0) wsSup['!autofilter'] = { ref: `A1:J${supRows.length + 1}` };
-                    XLSX.utils.book_append_sheet(wb, wsSup, '2_Calibragem_Sup_x_Mon');
+                    XLSX.utils.book_append_sheet(wb, wsSup, '2_Dispersao_Sup_x_Ag_Qual');
 
                     // Aba 3: Operadores Completo (do pior ao melhor para plano de ação)
                     const opRows = (d.allOpsFull || []).map(op => ({
                         Operador: op.nome,
                         Supervisor: op.supervisor || '-',
+                        Tempo_Casa: this.formatCoordTempoCasa(op.diasCasa),
                         Tempo_Casa_Dias: op.diasCasa !== null && op.diasCasa !== undefined ? op.diasCasa : '-',
                         Faixa_Maturidade: faixaDias(op.diasCasa),
                         Qtd_Monitorias: op.monitorias,
@@ -50979,11 +51725,11 @@ storage: {
                     }));
                     const wsOps = XLSX.utils.json_to_sheet(opRows.length > 0 ? opRows : [{ Aviso: 'Nenhum operador avaliado neste recorte.' }]);
                     wsOps['!cols'] = [
-                        { wch: 32 }, { wch: 26 }, { wch: 16 }, { wch: 16 }, { wch: 15 },
+                        { wch: 32 }, { wch: 26 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 15 },
                         { wch: 13 }, { wch: 10 }, { wch: 19 }, { wch: 14 }, { wch: 14 },
                         { wch: 20 }, { wch: 19 }, { wch: 14 }, { wch: 38 }
                     ];
-                    if (opRows.length > 0) wsOps['!autofilter'] = { ref: `A1:N${opRows.length + 1}` };
+                    if (opRows.length > 0) wsOps['!autofilter'] = { ref: `A1:O${opRows.length + 1}` };
                     XLSX.utils.book_append_sheet(wb, wsOps, '3_Operadores_Completo');
 
                     // Aba 4: Ofensores, Assuntos, Segmentos & Curva de Aprendizado
@@ -50996,6 +51742,7 @@ storage: {
                             Categoria: 'Item do Formulário',
                             Ordem: idx + 1,
                             Descricao: it.item,
+                            Equipe_Responsavel: it.respSelo || 'Qualidade & Treinamento',
                             Criticidade_ou_Tipo: it.critico ? 'Crítica (NCG)' : 'Comum / Processual',
                             Quantidade: it.count,
                             Taxa_ou_Media: d.totalMonitorias > 0 ? `${round1((it.count / d.totalMonitorias) * 100)}% erro` : '0%',
@@ -51007,6 +51754,7 @@ storage: {
                             Categoria: 'Assunto Crítico da Operação',
                             Ordem: idx + 1,
                             Descricao: as.label,
+                            Equipe_Responsavel: '-',
                             Criticidade_ou_Tipo: as.critCasos > 0 ? `${as.critCasos} falha(s) crítica(s)` : (as.media < d.metaPct ? 'Abaixo da Meta' : 'Atenção'),
                             Quantidade: as.casosCriticos,
                             Taxa_ou_Media: `Média ${round1(as.media)} (${as.pctCritico}% críticos)`,
@@ -51018,6 +51766,7 @@ storage: {
                             Categoria: 'Segmento / Operação',
                             Ordem: idx + 1,
                             Descricao: sg.nome,
+                            Equipe_Responsavel: '-',
                             Criticidade_ou_Tipo: sg.media >= d.metaPct ? 'Na Meta' : 'Abaixo da Meta',
                             Quantidade: sg.count,
                             Taxa_ou_Media: round1(sg.media),
@@ -51029,6 +51778,7 @@ storage: {
                             Categoria: 'Curva de Aprendizado',
                             Ordem: idx + 1,
                             Descricao: bk.label,
+                            Equipe_Responsavel: '-',
                             Criticidade_ou_Tipo: bk.statusKey === 'meta' ? 'Dentro da Meta' : (bk.statusKey === 'atencao' ? 'Atenção' : 'Crítico'),
                             Quantidade: bk.count,
                             Taxa_ou_Media: round1(bk.media),
@@ -51036,8 +51786,8 @@ storage: {
                         });
                     });
                     const wsDiag = XLSX.utils.json_to_sheet(diagRows.length > 0 ? diagRows : [{ Aviso: 'Sem desvios registrados neste recorte.' }]);
-                    wsDiag['!cols'] = [{ wch: 22 }, { wch: 8 }, { wch: 44 }, { wch: 22 }, { wch: 13 }, { wch: 24 }, { wch: 52 }];
-                    if (diagRows.length > 0) wsDiag['!autofilter'] = { ref: `A1:G${diagRows.length + 1}` };
+                    wsDiag['!cols'] = [{ wch: 22 }, { wch: 8 }, { wch: 44 }, { wch: 24 }, { wch: 22 }, { wch: 13 }, { wch: 24 }, { wch: 52 }];
+                    if (diagRows.length > 0) wsDiag['!autofilter'] = { ref: `A1:H${diagRows.length + 1}` };
                     XLSX.utils.book_append_sheet(wb, wsDiag, '4_Ofensores_e_Segmentos');
 
                     // Aba 5: Base Analítica Detalhada (Monitoria a Monitoria para Tabela Dinâmica)
@@ -51046,10 +51796,11 @@ storage: {
                         Semana: ev.weekKey || '-',
                         Mes: ev.mesRef || '-',
                         Operador: ev.opNome,
+                        Tempo_Casa: this.formatCoordTempoCasa(ev.diasCasa),
                         Tempo_Casa_Dias: ev.diasCasa !== null && ev.diasCasa !== undefined ? ev.diasCasa : '-',
                         Supervisor: ev.supEquipe || ev.supAvaliador || '-',
                         Avaliador: ev.monitor || '-',
-                        Cargo_Avaliador: ev.cargoAval || '-',
+                        Cargo_Avaliador: ev.cargoAval === 'Supervisor' ? 'Supervisor' : 'Agente de Qualidade',
                         Segmento: ev.segmento || '-',
                         Formulario: ev.formStr || '-',
                         Neutro: ev.isNeutro ? 'Sim' : 'Não',
@@ -51182,6 +51933,9 @@ storage: {
                     if (!d || !Array.isArray(d.relatorios)) return '';
                     const relSig = d.relatorios.map(r => `${r.id}:${r.nome || ''}:${Array.isArray(r.rows) ? r.rows.length : 0}`).join('|');
                     const c = d.consolidado || {};
+                    const acoesNorm = Array.isArray(c.acoesSelecionadas)
+                        ? c.acoesSelecionadas
+                        : (c.acoesSelecionadas && typeof c.acoesSelecionadas === 'object' ? Object.values(c.acoesSelecionadas) : []);
                     const uiSig = JSON.stringify({
                         customTitle: c.customTitle || '',
                         titleColor: c.titleColor || '',
@@ -51189,7 +51943,7 @@ storage: {
                         comments: c.comments || {},
                         capitulosOcultos: c.capitulosOcultos || {},
                         chapterCustomData: c.chapterCustomData || {},
-                        acoesSelecionadas: Array.isArray(c.acoesSelecionadas) ? c.acoesSelecionadas : []
+                        acoesSelecionadas: acoesNorm
                     });
                     return `${relSig}::${uiSig}`;
                 },
@@ -51204,11 +51958,14 @@ storage: {
                     const d = app.analiseCSVDinamicoData;
                     if (!d || !Array.isArray(d.relatorios) || d.relatorios.length === 0) return false;
                     if (d._unsaved === true) return true;
-                    if (!d._savedAprId || !(app.apresentacoesList && app.apresentacoesList[d._savedAprId])) {
-                        return d._unsaved !== false;
-                    }
-                    if (d._savedSignature && d._savedSignature !== this.getAnaliseSignature(d)) {
-                        return true;
+                    if (d._savedAprId) {
+                        if (d._unsaved === false) {
+                            return Boolean(d._savedSignature && d._savedSignature !== this.getAnaliseSignature(d));
+                        }
+                        if (app.apresentacoesList && app.apresentacoesList[d._savedAprId]) {
+                            return Boolean(d._savedSignature && d._savedSignature !== this.getAnaliseSignature(d));
+                        }
+                        return false;
                     }
                     return d._unsaved !== false;
                 },
@@ -51931,8 +52688,8 @@ storage: {
                         const exibT = data.chapterCustomData[idKey]?.t || title;
                         const exibS = data.chapterCustomData[idKey]?.s || subtitle;
 
-                        const onInputT = `app.ui.saveChapterData('${idKey}', 't', this.innerText)`;
-                        const onInputS = `app.ui.saveChapterData('${idKey}', 's', this.innerText)`;
+                        const onInputT = `app.ui.saveChapterData('${idKey}', 't', this.innerText, this)`;
+                        const onInputS = `app.ui.saveChapterData('${idKey}', 's', this.innerText, this)`;
 
                         return `
                             <div class="w-full flex flex-col items-center justify-center text-center mt-16 mb-10 relative z-10 chapter-marker">
@@ -51944,8 +52701,8 @@ storage: {
                                     <span class="px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-[0.14em] border ${t.pillBg}">Capítulo ${chapterCount++}</span>
                                     <div class="h-px w-10 ${t.lineBg}"></div>
                                 </div>
-                                <h2 contenteditable="${this.analiseEditMode ? 'false' : 'true'}" oninput="${onInputT}" onblur="${onInputT}" class="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight mb-2 outline-none focus:bg-slate-100 dark:focus:bg-slate-800 rounded-lg px-3 py-1 transition-colors border-b-2 border-transparent focus:border-blue-500 max-w-4xl">${exibT}</h2>
-                                <p contenteditable="${this.analiseEditMode ? 'false' : 'true'}" oninput="${onInputS}" onblur="${onInputS}" class="text-sm text-slate-500 dark:text-slate-400 max-w-2xl leading-relaxed mx-auto outline-none focus:bg-slate-100 dark:focus:bg-slate-800 rounded-lg px-3 py-1 transition-colors border-b-2 border-transparent focus:border-blue-500">${exibS}</p>
+                                <h2 contenteditable="${this.analiseEditMode ? 'false' : 'true'}" data-prev-val="${this._escapeAnaliseModalHtml(exibT)}" oninput="${onInputT}" onblur="${onInputT}" class="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight mb-2 outline-none focus:bg-slate-100 dark:focus:bg-slate-800 rounded-lg px-3 py-1 transition-colors border-b-2 border-transparent focus:border-blue-500 max-w-4xl">${exibT}</h2>
+                                <p contenteditable="${this.analiseEditMode ? 'false' : 'true'}" data-prev-val="${this._escapeAnaliseModalHtml(exibS)}" oninput="${onInputS}" onblur="${onInputS}" class="text-sm text-slate-500 dark:text-slate-400 max-w-2xl leading-relaxed mx-auto outline-none focus:bg-slate-100 dark:focus:bg-slate-800 rounded-lg px-3 py-1 transition-colors border-b-2 border-transparent focus:border-blue-500">${exibS}</p>
                                 
                                 ${!this.analiseEditMode ? `
                                 <div class="mt-3.5 flex items-center justify-center gap-2">
@@ -52097,7 +52854,7 @@ storage: {
                                             Apresentação de Resultados • Analytics IA
                                         </div>
                                         <div class="flex flex-wrap items-center gap-3">
-                                            <h2 contenteditable="true" onblur="if(app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) { app.analiseCSVDinamicoData.consolidado.customTitle = this.innerText; if(typeof localforage !== 'undefined') localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {}); }" class="text-2xl sm:text-3xl font-black tracking-tight text-white drop-shadow-sm outline-none focus:border-b-2 focus:border-white/70 px-1.5 -mx-1.5 rounded-lg hover:bg-white/10 transition-all truncate max-w-2xl" title="Clique para editar o título">${data ? (data.customTitle || data.infoOperacao) : 'Apresentação de Resultados'}</h2>
+                                            <h2 contenteditable="true" onblur="if(app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) { const c=app.analiseCSVDinamicoData.consolidado; const nxt=String(this.innerText||'').trim(); const cur=String(c.customTitle || c.infoOperacao || '').trim(); if(nxt && nxt !== cur) { c.customTitle = nxt; if(typeof localforage !== 'undefined') localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {}); } }" class="text-2xl sm:text-3xl font-black tracking-tight text-white drop-shadow-sm outline-none focus:border-b-2 focus:border-white/70 px-1.5 -mx-1.5 rounded-lg hover:bg-white/10 transition-all truncate max-w-2xl" title="Clique para editar o título">${data ? (data.customTitle || data.infoOperacao) : 'Apresentação de Resultados'}</h2>
                                             <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 border border-white/20 text-[11px] font-semibold text-white/95 whitespace-nowrap shrink-0">
                                                 <i class="fa-regular fa-calendar text-[11px] opacity-80"></i>
                                                 <span>Base Ref: <strong class="font-extrabold text-white">${data ? data.infoData : 'Aguardando Arquivo...'}</strong></span>
@@ -52444,23 +53201,9 @@ storage: {
                     const mediaOperacaoPonderada = (data.mediaTotal !== undefined && data.mediaTotal !== null && !isNaN(parseFloat(data.mediaTotal))) ? parseFloat(data.mediaTotal).toFixed(2) : '0.00';
                     const mediaColabSimples = (data.rankOperadores && data.rankOperadores.length > 0) ? (data.rankOperadores.reduce((a, b) => a + parseFloat(b.media), 0) / data.rankOperadores.length).toFixed(2) : '0.00';
 
-                    // Metadados semânticos (Semáforo) e Deltas vs Mês Anterior
-                    const qcSem = app.ui.getQuadCfg ? app.ui.getQuadCfg() : { q1: 90, q2: 85, q3: 75 };
+                    // Métricas numéricas para comparativos (semáforo/status removidos na Visão Executiva)
                     const mediaNum = parseFloat(mediaOperacaoPonderada) || 0;
                     const confNum = parseFloat(data.conformidadePct) || 0;
-
-                    const confMetaMin = 50; // Meta de conformidade absoluta em 50%+
-                    const confStatus = confNum >= confMetaMin
-                        ? { icon: 'text-emerald-600 dark:text-emerald-400', val: 'text-emerald-600 dark:text-emerald-400', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70', badgeTxt: 'Na meta' }
-                        : (confNum >= 30
-                            ? { icon: 'text-amber-600 dark:text-amber-400', val: 'text-amber-600 dark:text-amber-400', badge: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70', badgeTxt: 'Atenção' }
-                            : { icon: 'text-rose-600 dark:text-rose-400', val: 'text-rose-600 dark:text-rose-400', badge: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70', badgeTxt: 'Crítico' });
-
-                    const mediaStatus = mediaNum >= qcSem.q2
-                        ? { icon: 'text-emerald-600 dark:text-emerald-400', val: 'text-emerald-600 dark:text-emerald-400', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70', badgeTxt: 'Na meta' }
-                        : (mediaNum >= qcSem.q3
-                            ? { icon: 'text-amber-600 dark:text-amber-400', val: 'text-amber-600 dark:text-amber-400', badge: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70', badgeTxt: 'Atenção' }
-                            : { icon: 'text-rose-600 dark:text-rose-400', val: 'text-rose-600 dark:text-rose-400', badge: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70', badgeTxt: 'Crítico' });
 
                     // Cálculo de variação contra o mês anterior usando mesesEvolutivo
                     const hasExtraSubFilter = Boolean(
@@ -52513,15 +53256,7 @@ storage: {
                         const eps = opts.decimals === 2 ? 0.005 : 0.05;
                         const isFlat = Math.abs(deltaVal) < eps;
                         const arrow = isFlat ? '•' : (deltaVal > 0 ? '▲' : '▼');
-                        let cls = 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
-                        if (opts.neutral) {
-                            cls = 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/60';
-                        } else if (!isFlat) {
-                            const improved = opts.higherIsBetter ? (deltaVal > 0) : (deltaVal < 0);
-                            cls = improved
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60'
-                                : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/60';
-                        }
+                        const cls = 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
                         return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap tabular-nums ${cls}" title="Comparativo do mês ${app.ui.formatMonthLabel(curMonthRef)} vs ${app.ui.formatMonthLabel(prevMonthRef)}">${arrow} ${txtVal} vs ${prevMesShort}</span>`;
                     };
 
@@ -52593,29 +53328,27 @@ storage: {
                                 deltaHtml: deltaTotalHtml
                             })}
                             
-                            ${renderDashCard('conformidadePct', `fa-shield-halved ${confStatus.icon}`, 'Conformidade Absoluta', `${fmtDecBr(data.conformidadePct, 1)}%`, 'Ligs em que o operador gabaritou com nota máxima (100).', data.comments?.conformidadePct, {
+                            ${renderDashCard('conformidadePct', 'fa-shield-halved text-blue-600 dark:text-blue-400', 'Conformidade Absoluta', `${fmtDecBr(data.conformidadePct, 1)}%`, 'Ligs em que o operador gabaritou com nota máxima (100).', data.comments?.conformidadePct, {
                                 colSpan: 'lg:col-span-3',
-                                valueClass: `text-4xl font-black ${confStatus.val}`,
-                                deltaHtml: deltaConfHtml,
-                                statusPill: `<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${confStatus.badge}">${confStatus.badgeTxt}</span>`
+                                valueClass: 'text-4xl font-black text-slate-800 dark:text-slate-100',
+                                deltaHtml: deltaConfHtml
                             })}
 
-                            ${renderDashCard('mediaTotal', `fa-chart-pie ${mediaStatus.icon}`, 'Média da Operação', `${fmtDecBr(mediaOperacaoPonderada, 2)}`, `Ponderada (${fmtIntBr(data.totalLinhas)} ligs) · Média por colab: ${fmtDecBr(mediaColabSimples, 2)}`, data.comments?.mediaTotal, {
+                            ${renderDashCard('mediaTotal', 'fa-chart-pie text-blue-600 dark:text-blue-400', 'Média da Operação', `${fmtDecBr(mediaOperacaoPonderada, 2)}`, `Ponderada (${fmtIntBr(data.totalLinhas)} ligs) · Média por colab: ${fmtDecBr(mediaColabSimples, 2)}`, data.comments?.mediaTotal, {
                                 colSpan: 'lg:col-span-3',
-                                valueClass: `text-4xl font-black ${mediaStatus.val}`,
-                                deltaHtml: deltaMediaHtml,
-                                statusPill: `<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${mediaStatus.badge}">${mediaStatus.badgeTxt}</span>`
+                                valueClass: 'text-4xl font-black text-slate-800 dark:text-slate-100',
+                                deltaHtml: deltaMediaHtml
                             })}
 
-                            ${renderDashCard('desviosTotais', 'fa-layer-group text-amber-600 dark:text-amber-400', 'Desvios Totais', `${fmtIntBr(totalFalhasNormais)}`, `Representa <strong class="text-amber-600 dark:text-amber-400 font-bold tabular-nums">${fmtDecBr(pctErrosComuns, 1)}%</strong> dos erros na amostragem geral.`, data.comments?.desviosTotais, {
+                            ${renderDashCard('desviosTotais', 'fa-layer-group text-slate-500 dark:text-slate-400', 'Desvios Totais', `${fmtIntBr(totalFalhasNormais)}`, `Representa <strong class="text-slate-700 dark:text-slate-200 font-bold tabular-nums">${fmtDecBr(pctErrosComuns, 1)}%</strong> dos erros na amostragem geral.`, data.comments?.desviosTotais, {
                                 colSpan: 'lg:col-span-2',
-                                valueClass: 'text-3xl font-black text-amber-600 dark:text-amber-400',
+                                valueClass: 'text-3xl font-black text-slate-800 dark:text-slate-100',
                                 deltaHtml: deltaDesvHtml
                             })}
 
-                            ${renderDashCard('falhasCriticas', 'fa-circle-exclamation text-rose-600 dark:text-rose-400', 'Falhas Críticas', `${fmtIntBr(totalFalhasCriticas)}`, `Representa <strong class="text-rose-600 dark:text-rose-400 font-bold tabular-nums">${fmtDecBr(pctErrosCriticos, 1)}%</strong> dos erros na amostragem geral.`, data.comments?.falhasCriticas, {
+                            ${renderDashCard('falhasCriticas', 'fa-circle-exclamation text-slate-500 dark:text-slate-400', 'Falhas Críticas', `${fmtIntBr(totalFalhasCriticas)}`, `Representa <strong class="text-slate-700 dark:text-slate-200 font-bold tabular-nums">${fmtDecBr(pctErrosCriticos, 1)}%</strong> dos erros na amostragem geral.`, data.comments?.falhasCriticas, {
                                 colSpan: 'lg:col-span-2',
-                                valueClass: 'text-3xl font-black text-rose-600 dark:text-rose-400',
+                                valueClass: 'text-3xl font-black text-slate-800 dark:text-slate-100',
                                 deltaHtml: deltaCritHtml
                             })}
                         </div>
@@ -75349,6 +76082,7 @@ Object.assign(app.ui, {
                                 theme: 'qualidade',
                                 customTitle: 'CAÇA-PALAVRAS DA QUALIDADE',
                                 customWordsText: app.wordSearch.themePresets['qualidade'].words.join(', '),
+                                copiesPerPage: 1,
                                 showSolution: false,
                                 puzzleData: null
                             };
@@ -75480,6 +76214,29 @@ Object.assign(app.ui, {
                                             </div>
 
                                             <!-- Botão de Ação: Gerar -->
+                                            <div class="mb-5">
+                                                <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
+                                                    4. Divisão na Folha A4 (Impressão)
+                                                </label>
+                                                <div class="grid grid-cols-3 gap-2">
+                                                    <button type="button" data-cp-split="1"
+                                                        class="cp-split-btn py-2 px-2.5 rounded-xl text-xs font-bold border transition ${Number(state.copiesPerPage || 1) === 1 ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-600 shadow-sm' : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'}">
+                                                        1 por folha
+                                                    </button>
+                                                    <button type="button" data-cp-split="2"
+                                                        class="cp-split-btn py-2 px-2.5 rounded-xl text-xs font-bold border transition ${Number(state.copiesPerPage || 1) === 2 ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-600 shadow-sm' : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'}">
+                                                        2 por folha
+                                                    </button>
+                                                    <button type="button" data-cp-split="4"
+                                                        class="cp-split-btn py-2 px-2.5 rounded-xl text-xs font-bold border transition ${Number(state.copiesPerPage || 1) === 4 ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-600 shadow-sm' : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'}">
+                                                        4 por folha
+                                                    </button>
+                                                </div>
+                                                <p class="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
+                                                    ${Number(state.copiesPerPage || 1) === 4 ? '4 caça-palavras na mesma folha A4 com guias pontilhadas de recorte (4x A6).' : (Number(state.copiesPerPage || 1) === 2 ? '2 caça-palavras lado a lado em A4 paisagem com linha de recorte (2x A5).' : 'Folha A4 inteira para máxima legibilidade.')}
+                                                </p>
+                                            </div>
+
                                             <div class="pt-2 flex flex-col sm:flex-row gap-3">
                                                 <button id="cp-btn-generate" type="button"
                                                     class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-wider shadow-md transition flex items-center justify-center gap-2">
@@ -75589,6 +76346,14 @@ Object.assign(app.ui, {
                                 };
                             });
 
+                            // 2b. Alternador de divisão por folha (1, 2 ou 4)
+                            container.querySelectorAll('.cp-split-btn').forEach(btn => {
+                                btn.onclick = () => {
+                                    state.copiesPerPage = Number(btn.getAttribute('data-cp-split')) || 1;
+                                    this.renderView_CacaPalavras(container);
+                                };
+                            });
+
                             // 3. Digitação de palavras personalizadas
                             const wordsInput = container.querySelector('#cp-custom-words-input');
                             if (wordsInput) {
@@ -75634,7 +76399,8 @@ Object.assign(app.ui, {
                                 pdfBtn.onclick = () => {
                                     const themeLabel = app.wordSearch.themePresets[state.theme]?.label || 'Operação & Qualidade';
                                     const pdfTitle = (state.customTitle || '').trim() || 'CAÇA-PALAVRAS DA QUALIDADE';
-                                    app.wordSearch.exportToPdf(state.puzzleData, pdfTitle, themeLabel);
+                                    const perPage = Number(state.copiesPerPage) || 1;
+                                    app.wordSearch.exportToPdf(state.puzzleData, pdfTitle, themeLabel, false, perPage);
                                 };
                             }
 
@@ -75644,13 +76410,15 @@ Object.assign(app.ui, {
                                 sendPrintBtn.onclick = () => {
                                     const themeLabel = app.wordSearch.themePresets[state.theme]?.label || 'Operação & Qualidade';
                                     const pdfTitle = (state.customTitle || '').trim() || 'CAÇA-PALAVRAS DA QUALIDADE';
-                                    const doc = app.wordSearch.exportToPdf(state.puzzleData, pdfTitle, themeLabel, true);
+                                    const perPage = Number(state.copiesPerPage) || 1;
+                                    const doc = app.wordSearch.exportToPdf(state.puzzleData, pdfTitle, themeLabel, true, perPage);
                                     if (!doc) return;
                                     const base64 = doc.output('datauristring');
-                                    const copiasStr = prompt("Quantas cópias do Caça-Palavras deseja solicitar para impressão?", "10");
+                                    const sufSplit = perPage > 1 ? ` (${perPage} por folha)` : '';
+                                    const copiasStr = prompt(`Quantas folhas A4 do Caça-Palavras${sufSplit} deseja solicitar para impressão?`, "10");
                                     if (copiasStr === null) return;
                                     const copias = Math.max(1, parseInt(copiasStr) || 1);
-                                    app.ui.impressoes.solicitarDinamica('caca_palavras.pdf', base64, copias, pdfTitle);
+                                    app.ui.impressoes.solicitarDinamica('caca_palavras.pdf', base64, copias, pdfTitle + sufSplit);
                                 };
                             }
                         };
@@ -75668,6 +76436,7 @@ Object.assign(app.ui, {
                                 theme: '',
                                 customTitle: 'PALAVRAS CRUZADAS PEDAGÓGICAS',
                                 customText: '',
+                                copiesPerPage: 1,
                                 showSolution: false,
                                 puzzleData: null
                             };
@@ -75778,6 +76547,30 @@ Object.assign(app.ui, {
                                                         <i class="fa-solid fa-spell-check mr-1"></i> Corrigir Acentos
                                                     </button>
                                                 </div>
+                                            </div>
+
+                                            <!-- 3. Divisão na Folha A4 -->
+                                            <div class="mb-5">
+                                                <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
+                                                    3. Divisão na Folha A4 (Impressão)
+                                                </label>
+                                                <div class="grid grid-cols-3 gap-2">
+                                                    <button type="button" data-cw-split="1"
+                                                        class="cw-split-btn py-2 px-2.5 rounded-xl text-xs font-bold border transition ${Number(state.copiesPerPage || 1) === 1 ? 'bg-slate-900 dark:bg-fuchsia-600 text-white border-slate-900 dark:border-fuchsia-600 shadow-sm' : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-fuchsia-400'} cursor-pointer">
+                                                        1 por folha
+                                                    </button>
+                                                    <button type="button" data-cw-split="2"
+                                                        class="cw-split-btn py-2 px-2.5 rounded-xl text-xs font-bold border transition ${Number(state.copiesPerPage || 1) === 2 ? 'bg-slate-900 dark:bg-fuchsia-600 text-white border-slate-900 dark:border-fuchsia-600 shadow-sm' : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-fuchsia-400'} cursor-pointer">
+                                                        2 por folha
+                                                    </button>
+                                                    <button type="button" data-cw-split="4"
+                                                        class="cw-split-btn py-2 px-2.5 rounded-xl text-xs font-bold border transition ${Number(state.copiesPerPage || 1) === 4 ? 'bg-slate-900 dark:bg-fuchsia-600 text-white border-slate-900 dark:border-fuchsia-600 shadow-sm' : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-fuchsia-400'} cursor-pointer">
+                                                        4 por folha
+                                                    </button>
+                                                </div>
+                                                <p class="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
+                                                    ${Number(state.copiesPerPage || 1) === 4 ? '4 palavras cruzadas na mesma folha A4 com guias pontilhadas de recorte (4x A6).' : (Number(state.copiesPerPage || 1) === 2 ? '2 palavras cruzadas lado a lado em A4 paisagem com linha de recorte (2x A5).' : 'Folha A4 inteira para máxima legibilidade.')}
+                                                </p>
                                             </div>
 
                                             <!-- Botão Gerar -->
@@ -75912,6 +76705,13 @@ Object.assign(app.ui, {
                                 };
                             });
 
+                            container.querySelectorAll('.cw-split-btn').forEach(btn => {
+                                btn.onclick = () => {
+                                    state.copiesPerPage = Number(btn.getAttribute('data-cw-split')) || 1;
+                                    this.renderView_PalavrasCruzadas(container);
+                                };
+                            });
+
                             const textInput = container.querySelector('#cw-custom-text-input');
                             if (textInput) {
                                 textInput.oninput = (e) => {
@@ -75963,7 +76763,8 @@ Object.assign(app.ui, {
                                         return app.ui.showAlert("Atenção", "Preencha as palavras e clique em Gerar Novas Palavras Cruzadas antes de exportar o PDF.", "warning");
                                     }
                                     const pdfTitle = (state.customTitle || '').trim() || 'PALAVRAS CRUZADAS PEDAGÓGICAS';
-                                    app.crossword.exportToPdf(state.puzzleData, pdfTitle, 'Treinamento & Qualidade');
+                                    const perPage = Number(state.copiesPerPage) || 1;
+                                    app.crossword.exportToPdf(state.puzzleData, pdfTitle, 'Treinamento & Qualidade', false, perPage);
                                 };
                             }
 
@@ -75974,13 +76775,15 @@ Object.assign(app.ui, {
                                         return app.ui.showAlert("Atenção", "Preencha as palavras e clique em Gerar Novas Palavras Cruzadas antes de solicitar a impressão.", "warning");
                                     }
                                     const pdfTitle = (state.customTitle || '').trim() || 'PALAVRAS CRUZADAS PEDAGÓGICAS';
-                                    const doc = app.crossword.exportToPdf(state.puzzleData, pdfTitle, 'Treinamento & Qualidade', true);
+                                    const perPage = Number(state.copiesPerPage) || 1;
+                                    const doc = app.crossword.exportToPdf(state.puzzleData, pdfTitle, 'Treinamento & Qualidade', true, perPage);
                                     if (!doc) return;
                                     const base64 = doc.output('datauristring');
-                                    const copiasStr = prompt("Quantas cópias das Palavras Cruzadas deseja solicitar para impressão?", "10");
+                                    const sufSplit = perPage > 1 ? ` (${perPage} por folha)` : '';
+                                    const copiasStr = prompt(`Quantas folhas A4 das Palavras Cruzadas${sufSplit} deseja solicitar para impressão?`, "10");
                                     if (copiasStr === null) return;
                                     const copias = Math.max(1, parseInt(copiasStr) || 1);
-                                    app.ui.impressoes.solicitarDinamica('palavras_cruzadas.pdf', base64, copias, pdfTitle);
+                                    app.ui.impressoes.solicitarDinamica('palavras_cruzadas.pdf', base64, copias, pdfTitle + sufSplit);
                                 };
                             }
                         };
@@ -94735,6 +95538,7 @@ app.visaoGerencialExec = {
                     key: k,
                     operacao: String(opNome || 'Geral').trim().toUpperCase(),
                     turmas: [], diarios: [], instrutores: new Set(),
+                    salaDayKeys: new Set(), aloDayKeys: new Set(), turmasSalaSet: new Set(),
                     P: 0, PR: 0, A: 0, D: 0,
                     alunosUnicos: 0, toUnicos: 0,
                     ativasCount: 0, qdPendentes: 0
@@ -94753,6 +95557,7 @@ app.visaoGerencialExec = {
                     nome: raw,
                     turmas: [],
                     operacoes: new Set(),
+                    salaDayKeys: new Set(), aloDayKeys: new Set(), turmasSalaSet: new Set(),
                     ativasCount: 0,
                     qdOk: 0,
                     qdTotal: 0,
@@ -94827,19 +95632,41 @@ app.visaoGerencialExec = {
             inst.toUnicos += tTo;
         });
 
-        diariosCur.forEach(d => {
+        const globSalaDayKeys = new Set();
+        const globAloDayKeys = new Set();
+        const globTurmasSalaSet = new Set();
+        diariosCur.forEach((d, dIdx) => {
             const o = ensureOp(d.operacao);
             o.diarios.push(d);
             const v = getDiarioVals(d);
             o.P += v.P; o.PR += v.PR; o.A += v.A; o.D += v.D;
             if (d.treinadorNome) o.instrutores.add(String(d.treinadorNome).trim());
 
+            const tkRef = d.turmaBaseId || `${this._norm(d.operacao)}::${this._norm(d.turma || d.id || dIdx)}`;
+            const dayRef = `${tkRef}::${d.data || d.id || dIdx}`;
+
             const tInstName = String(d.treinadorNome || '').trim() || turmaIdToInst[d.turmaBaseId] || turmaKeyToInst[`${this._norm(d.operacao)}::${this._norm(d.turma)}`] || 'Sem instrutor';
             const inst = ensureInst(tInstName);
             inst.diariosCount++;
             inst.P += v.P; inst.PR += v.PR; inst.A += v.A; inst.D += v.D;
             if (d.operacao) inst.operacoes.add(String(d.operacao).trim().toUpperCase());
+
+            if (d.faseDoDia === 'alo_acompanhado') {
+                globAloDayKeys.add(dayRef);
+                o.aloDayKeys.add(dayRef);
+                inst.aloDayKeys.add(dayRef);
+            } else {
+                globSalaDayKeys.add(dayRef);
+                globTurmasSalaSet.add(tkRef);
+                o.salaDayKeys.add(dayRef);
+                o.turmasSalaSet.add(tkRef);
+                inst.salaDayKeys.add(dayRef);
+                inst.turmasSalaSet.add(tkRef);
+            }
         });
+        const totalDiasSala = globSalaDayKeys.size;
+        const totalDiasAlo = globAloDayKeys.size;
+        const mediaDiasSala = globTurmasSalaSet.size > 0 ? (totalDiasSala / globTurmasSalaSet.size) : null;
 
         const alertasGovernanca = [];
         const opRows = Object.values(opMap)
@@ -94876,6 +95703,9 @@ app.visaoGerencialExec = {
                     operacao: o.operacao,
                     alunosUnicos: prevUnicos,
                     diariosCount: o.diarios.length,
+                    diasSalaTotal: o.salaDayKeys.size,
+                    diasAloTotal: o.aloDayKeys.size,
+                    mediaDiasSala: o.turmasSalaSet.size > 0 ? (o.salaDayKeys.size / o.turmasSalaSet.size) : null,
                     P: o.P, PR: o.PR, A: o.A, D: deslUnicos,
                     perdasVol, presPct, absPct, toPct, status,
                     ativasCount: o.ativasCount,
@@ -94913,6 +95743,9 @@ app.visaoGerencialExec = {
                     qdOk: r.qdOk, qdTotal: r.qdTotal,
                     atrasadasDiario: r.atrasadasDiario,
                     diariosCount: r.diariosCount,
+                    diasSalaTotal: r.salaDayKeys.size,
+                    diasAloTotal: r.aloDayKeys.size,
+                    mediaDiasSala: r.turmasSalaSet.size > 0 ? (r.salaDayKeys.size / r.turmasSalaSet.size) : null,
                     status: classifyStatus(r.P, presPct, absPct, toPct, r.ativasCount, allActiveStale ? r.maxDuSemDiario : 0, r.P === 0 && r.ativasCount > 0)
                 };
             })
@@ -94933,6 +95766,7 @@ app.visaoGerencialExec = {
             if (sortBy === 'abs') return sortDir * (a.A - b.A);
             if (sortBy === 'to') return sortDir * (a.D - b.D);
             if (sortBy === 'perdas') return sortDir * (a.perdasVol - b.perdasVol || a.alunosUnicos - b.alunosUnicos);
+            if (sortBy === 'tempo_sala') return sortDir * ((a.mediaDiasSala ?? -1) - (b.mediaDiasSala ?? -1));
             return sortDir * (a.alunosUnicos - b.alunosUnicos || b.ativasCount - a.ativasCount);
         });
 
@@ -94943,6 +95777,9 @@ app.visaoGerencialExec = {
             instrFiltro,
             instrutoresList,
             diariosCurCount: diariosCur.length,
+            totalDiasSala,
+            totalDiasAlo,
+            mediaDiasSala,
             curStats,
             deltaPresPp,
             deltaAbsPp,
@@ -95028,9 +95865,10 @@ app.visaoGerencialExec = {
                         <button type="button" onclick="app.visaoGerencialExec.closeTreinDrawer()" class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                     <div class="p-5 overflow-y-auto space-y-5 flex-1 text-xs tabular-nums">
-                        <div class="grid grid-cols-4 gap-2 text-center">
+                        <div class="grid grid-cols-5 gap-2 text-center">
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.alunosUnicos} aluno(s) previsto(s) em turma • ${opRow.diariosCount} diário(s) lançado(s)"><div class="text-base font-bold text-slate-900 dark:text-white">${opRow.alunosUnicos}</div><div class="text-[10px] text-slate-500">Previstos (${opRow.diariosCount}d)</div></div>
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold ${(opRow.presPct ?? 0) >= 85 ? 'text-emerald-600' : 'text-amber-600'}">${opRow.presPct !== null ? this._fmtPct(opRow.presPct) : '--'}</div><div class="text-[10px] text-slate-500">Presença</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-indigo-600 dark:text-indigo-400">${opRow.mediaDiasSala !== null ? `${this._fmtNum(opRow.mediaDiasSala)}d` : '--'}</div><div class="text-[10px] text-slate-500">Tempo Sala (${opRow.diasSalaTotal}d)</div></div>
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-amber-600">${opRow.A}</div><div class="text-[10px] text-slate-500">ABS (faltas)</div></div>
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-rose-600">${opRow.D}</div><div class="text-[10px] text-slate-500">T.O (ún.)</div></div>
                         </div>
@@ -95217,9 +96055,25 @@ app.visaoGerencialExec = {
                     </div>
                 </div>
 
-                <!-- Camada 2: 4 KPIs Estrategicos em Linha Unica (T.O unificado por headcount + Aproveitamento integrado) -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <!-- Camada 2: 5 KPIs Estrategicos em Linha Unica (inclui Tempo em Sala) -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                     ${renderKpiMeta('Taxa de Presença', st.presPct !== null ? this._fmtPct(st.presPct) : '--', td.matriculadosUnicos > 0 ? `(${td.matriculadosUnicos} alunos • ${td.diariosCurCount} ${this._pl(td.diariosCurCount, 'diário', 'diários')})` : '', st.presPct, 85, false, td.deltaPresPp, 'Assiduidade diária', 85)}
+                    <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-3.5 border-l-4 border-l-indigo-500 flex flex-col justify-between gap-2" title="Média de dias em Treinamento em Sala por turma">
+                        <div>
+                            <div class="flex items-center justify-between gap-1.5">
+                                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">Tempo em Sala</span>
+                                <span class="px-1.5 py-0.5 rounded border text-[9px] font-bold shrink-0 bg-indigo-50 text-indigo-700 border-indigo-200/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800">Média/turma</span>
+                            </div>
+                            <div class="flex items-baseline gap-1.5 mt-1.5">
+                                <span class="text-2xl font-bold tracking-[-0.02em] text-slate-900 dark:text-white leading-none">${td.mediaDiasSala !== null ? `${this._fmtNum(td.mediaDiasSala)} dias` : '--'}</span>
+                                <span class="text-[11px] font-semibold text-slate-500 truncate">${td.totalDiasSala}d sala</span>
+                            </div>
+                        </div>
+                        <div class="pt-1.5 border-t border-slate-100 dark:border-slate-700 text-[10px] flex items-center justify-between text-slate-400">
+                            <span>Sala: <strong class="text-slate-600 dark:text-slate-300">${td.totalDiasSala}d</strong></span>
+                            <span>Alô acomp.: <strong class="text-slate-600 dark:text-slate-300">${td.totalDiasAlo}d</strong></span>
+                        </div>
+                    </div>
                     ${renderKpiMeta('Absenteísmo (ABS)', st.absPct !== null ? this._fmtPct(st.absPct) : '--', `• ${st.A} ${this._pl(st.A, 'falta/dia', 'faltas/dia')}`, st.absPct, 5, true, td.deltaAbsPp, 'Risco operacional', 5)}
                     ${renderKpiMeta(
                         'Turnover em Turma (T.O)',
@@ -95336,6 +96190,7 @@ app.visaoGerencialExec = {
                                     <th class="py-2 px-2 text-center">Turmas (Ativas)</th>
                                     <th class="py-2 px-2">Operações</th>
                                     <th class="py-2 px-2 text-right" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)</th>
+                                    <th class="py-2 px-2 text-center" title="Média de dias em sala por turma (total sala / alô)">Tempo Sala</th>
                                     <th class="py-2 px-3 text-right">Presença</th>
                                     <th class="py-2 px-2 text-right">ABS</th>
                                     <th class="py-2 px-2 text-right">T.O</th>
@@ -95344,7 +96199,7 @@ app.visaoGerencialExec = {
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-                                ${td.instrutorRows.length === 0 ? `<tr><td colspan="9" class="py-6 text-center text-slate-400 italic">Nenhum treinador com turmas ou diários neste período.</td></tr>`
+                                ${td.instrutorRows.length === 0 ? `<tr><td colspan="10" class="py-6 text-center text-slate-400 italic">Nenhum treinador com turmas ou diários neste período.</td></tr>`
                                     : td.instrutorRows.map(tr => {
                                         const isSelected = td.instrFiltro === tr.nome;
                                         return `
@@ -95353,6 +96208,7 @@ app.visaoGerencialExec = {
                                                 <td class="py-2.5 px-2 text-center font-semibold">${tr.turmasTotal} <span class="text-slate-400">(${tr.ativasCount})</span></td>
                                                 <td class="py-2.5 px-2 text-slate-600 dark:text-slate-300 max-w-[180px] truncate" title="${e(tr.operacoes.join(', '))}">${e(tr.operacoes.slice(0, 2).join(', '))}${tr.operacoes.length > 2 ? ` +${tr.operacoes.length - 2}` : ''}</td>
                                                 <td class="py-2.5 px-2 text-right font-semibold" title="${tr.alunosUnicos} alunos previstos em turma • ${tr.P} registros de chamada em ${tr.diariosCount} dia(s)">${tr.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${tr.diariosCount}d)</span></td>
+                                                <td class="py-2.5 px-2 text-center font-bold text-indigo-600 dark:text-indigo-400" title="${tr.diasSalaTotal}d sala • ${tr.diasAloTotal}d alô">${tr.mediaDiasSala !== null ? `${this._fmtNum(tr.mediaDiasSala)}d <span class="text-[10px] font-normal text-slate-400">(${tr.diasSalaTotal}d)</span>` : '--'}</td>
                                                 <td class="py-2.5 px-3 text-right">
                                                     <div class="font-bold ${(tr.presPct ?? 0) >= 85 ? 'text-emerald-600' : (tr.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${tr.presPct !== null ? this._fmtPct(tr.presPct) : '--'}</div>
                                                     ${tr.presPct !== null ? `<div class="mt-1 h-1 w-14 ml-auto rounded-full bg-slate-100 dark:bg-slate-700"><div class="h-full rounded-full ${tr.presPct >= 85 ? 'bg-emerald-500' : 'bg-amber-500'}" style="width:${Math.min(100, Math.round(tr.presPct))}%"></div></div>` : ''}
@@ -95386,6 +96242,7 @@ app.visaoGerencialExec = {
                                 <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-bold uppercase text-slate-400">
                                     <th class="py-2 pr-3 cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('operacao')">Operação${sortArrow('operacao')}</th>
                                     <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('prev')" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)${sortArrow('prev')}</th>
+                                    <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('tempo_sala')" title="Média de dias em Treinamento em Sala por turma">Tempo Sala${sortArrow('tempo_sala')}</th>
                                     <th class="py-2 px-3 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('presenca')">Presença${sortArrow('presenca')}</th>
                                     <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('abs')">ABS${sortArrow('abs')}</th>
                                     <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('to')">T.O${sortArrow('to')}</th>
@@ -95394,7 +96251,7 @@ app.visaoGerencialExec = {
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-                                ${td.opRows.length === 0 ? `<tr><td colspan="7" class="py-8 text-center text-slate-400 italic">Nenhuma operação com movimentação de treinamento neste período/filtro.</td></tr>`
+                                ${td.opRows.length === 0 ? `<tr><td colspan="8" class="py-8 text-center text-slate-400 italic">Nenhuma operação com movimentação de treinamento neste período/filtro.</td></tr>`
                                     : td.opRows.map(r => `
                                         <tr onclick="app.visaoGerencialExec.openTreinDrawer('${e(r.operacao)}')" class="hover:bg-slate-50 dark:hover:bg-slate-900/50 cursor-pointer transition">
                                             <td class="py-2.5 pr-3">
@@ -95405,6 +96262,7 @@ app.visaoGerencialExec = {
                                                 </div>
                                             </td>
                                             <td class="py-2.5 px-2 text-right font-semibold" title="${r.alunosUnicos} alunos previstos em turma • ${r.P} registros de chamada em ${r.diariosCount} dia(s)">${r.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${r.diariosCount}d)</span></td>
+                                            <td class="py-2.5 px-2 text-center font-bold text-indigo-600 dark:text-indigo-400" title="${r.diasSalaTotal}d sala • ${r.diasAloTotal}d alô">${r.mediaDiasSala !== null ? `${this._fmtNum(r.mediaDiasSala)}d <span class="text-[10px] font-normal text-slate-400">(${r.diasSalaTotal}d)</span>` : '--'}</td>
                                             <td class="py-2.5 px-3 text-right">
                                                 <div class="font-bold ${(r.presPct ?? 0) >= 85 ? 'text-emerald-600' : (r.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${r.presPct !== null ? this._fmtPct(r.presPct) : '--'}</div>
                                                 ${r.presPct !== null ? `<div class="mt-1 h-1 w-16 ml-auto rounded-full bg-slate-100 dark:bg-slate-700"><div class="h-full rounded-full ${r.presPct >= 85 ? 'bg-emerald-500' : 'bg-amber-500'}" style="width:${Math.min(100, Math.round(r.presPct))}%"></div></div>` : ''}
@@ -95639,6 +96497,163 @@ app.ataDiariaDev = {
     _debounceTimers: {},
     _lastSyncTs: 0,
     _syncInFlight: false,
+    _retryTimer: null,
+    _lifecycleBound: false,
+    _pendingStorageKey: 'soft_ata_diaria_pending_v1',
+
+    _getPendingQueue() {
+        try {
+            const raw = localStorage.getItem(this._pendingStorageKey);
+            const parsed = raw ? JSON.parse(raw) : {};
+            return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    },
+
+    _setPendingQueue(map) {
+        try {
+            if (!map || Object.keys(map).length === 0) localStorage.removeItem(this._pendingStorageKey);
+            else localStorage.setItem(this._pendingStorageKey, JSON.stringify(map));
+        } catch (e) {}
+    },
+
+    _markPending(dateIso, memberKey, entry) {
+        if (!dateIso || !memberKey || !entry || typeof entry !== 'object') return;
+        const q = this._getPendingQueue();
+        q[`${dateIso}::${memberKey}`] = { dateIso, memberKey, entry, ts: Number(entry.updatedAt || Date.now()) };
+        this._setPendingQueue(q);
+    },
+
+    _clearPending(dateIso, memberKey, savedTs = null) {
+        if (!dateIso || !memberKey) return;
+        const q = this._getPendingQueue();
+        const k = `${dateIso}::${memberKey}`;
+        if (!q[k]) return;
+        if (savedTs && Number(q[k].ts || 0) > Number(savedTs)) return;
+        delete q[k];
+        this._setPendingQueue(q);
+    },
+
+    _mergePendingIntoStore(targetStore) {
+        if (!targetStore || typeof targetStore !== 'object') return targetStore;
+        if (!targetStore.registros || typeof targetStore.registros !== 'object') targetStore.registros = {};
+        if (!targetStore.extras || typeof targetStore.extras !== 'object') targetStore.extras = {};
+        if (!targetStore.hiddenMembers || typeof targetStore.hiddenMembers !== 'object') targetStore.hiddenMembers = {};
+
+        const curStore = (app.ataDiariaData && typeof app.ataDiariaData === 'object') ? app.ataDiariaData : null;
+        // 1. Preserva itens com debounce ativo ou gravação em voo mais recentes na memória
+        if (curStore && curStore.registros) {
+            const hasInFlight = Boolean(
+                Object.keys(this._debounceTimers || {}).length > 0 ||
+                (app.storage && app.storage._ataDiariaSaveInFlight > 0) ||
+                (app.storage && app.storage._lastAtaDiariaSaveCompletedTs && (Date.now() - app.storage._lastAtaDiariaSaveCompletedTs) < 20000)
+            );
+            Object.keys(this._debounceTimers || {}).forEach(tKey => {
+                const parts = tKey.split('::');
+                if (parts.length !== 2) return;
+                const [dt, mk] = parts;
+                const memEntry = curStore.registros?.[dt]?.[mk];
+                if (memEntry && typeof memEntry === 'object') {
+                    if (!targetStore.registros[dt]) targetStore.registros[dt] = {};
+                    targetStore.registros[dt][mk] = memEntry;
+                }
+            });
+            if (hasInFlight) {
+                Object.entries(curStore.registros).forEach(([dt, dayMap]) => {
+                    if (!dayMap || typeof dayMap !== 'object') return;
+                    Object.entries(dayMap).forEach(([mk, memEntry]) => {
+                        if (!memEntry || typeof memEntry !== 'object') return;
+                        const cloudEntry = targetStore.registros?.[dt]?.[mk];
+                        if (!cloudEntry || Number(memEntry.updatedAt || 0) > Number(cloudEntry.updatedAt || 0)) {
+                            if (!targetStore.registros[dt]) targetStore.registros[dt] = {};
+                            targetStore.registros[dt][mk] = memEntry;
+                        }
+                    });
+                });
+            }
+        }
+        // 2. Sobrepõe qualquer lançamento pendente de confirmação na fila persistida local
+        const pend = this._getPendingQueue();
+        Object.values(pend).forEach(item => {
+            if (!item || !item.dateIso || !item.memberKey || !item.entry) return;
+            const cloudEntry = targetStore.registros?.[item.dateIso]?.[item.memberKey];
+            if (!cloudEntry || Number(item.entry.updatedAt || 0) >= Number(cloudEntry.updatedAt || 0)) {
+                if (!targetStore.registros[item.dateIso]) targetStore.registros[item.dateIso] = {};
+                targetStore.registros[item.dateIso][item.memberKey] = item.entry;
+            } else {
+                this._clearPending(item.dateIso, item.memberKey, cloudEntry.updatedAt);
+            }
+        });
+        return targetStore;
+    },
+
+    _schedulePendingRetry() {
+        if (this._retryTimer) return;
+        const pend = this._getPendingQueue();
+        if (Object.keys(pend).length === 0) return;
+        this._retryTimer = setTimeout(() => {
+            this._retryTimer = null;
+            this.flushPendingEntries({ retryPending: true });
+        }, 8000);
+    },
+
+    _bindLifecycleSaveListeners() {
+        if (this._lifecycleBound || typeof window === 'undefined') return;
+        this._lifecycleBound = true;
+        const onFlushUrgent = () => { this.flushPendingEntries({ useKeepalive: true }); };
+        window.addEventListener('pagehide', onFlushUrgent);
+        window.addEventListener('beforeunload', onFlushUrgent);
+        window.addEventListener('online', () => { this.flushPendingEntries({ retryPending: true }); });
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'hidden') this.flushPendingEntries({ useKeepalive: true });
+                else if (document.visibilityState === 'visible') this.flushPendingEntries({ retryPending: true });
+            });
+        }
+    },
+
+    flushPendingEntries(opts = {}) {
+        const retryPending = Boolean(opts && opts.retryPending);
+        const notify = Boolean(opts && opts.notify);
+        const timers = Object.keys(this._debounceTimers || {});
+        timers.forEach(tKey => {
+            clearTimeout(this._debounceTimers[tKey]);
+            delete this._debounceTimers[tKey];
+            const idxSep = tKey.indexOf('::');
+            if (idxSep <= 0) return;
+            const dateIso = tKey.slice(0, idxSep);
+            const memberKey = tKey.slice(idxSep + 2);
+            const entry = app.ataDiariaData?.registros?.[dateIso]?.[memberKey];
+            if (entry) {
+                this._persistEntry(dateIso, memberKey, entry, 0, { useKeepalive: Boolean(opts && opts.useKeepalive) });
+            }
+        });
+        if (retryPending) {
+            const pend = this._getPendingQueue();
+            const entries = Object.values(pend);
+            if (entries.length > 0 && app.storage && typeof app.storage.saveAtaDiariaEntry === 'function') {
+                this._setSaveStatus('saving');
+                Promise.all(entries.map(item => {
+                    const savedTs = Number(item.entry?.updatedAt || item.ts || 0);
+                    return app.storage.saveAtaDiariaEntry(item.dateIso, item.memberKey, item.entry)
+                        .then(() => { this._clearPending(item.dateIso, item.memberKey, savedTs); return true; })
+                        .catch(() => false);
+                })).then(results => {
+                    const allOk = results.every(Boolean);
+                    if (allOk) {
+                        this._setSaveStatus('saved');
+                        if (notify && app.ui && typeof app.ui.showToast === 'function') {
+                            app.ui.showToast('Alterações pendentes da Ata Diária sincronizadas!', 'success');
+                        }
+                    } else {
+                        this._setSaveStatus('error');
+                        this._schedulePendingRetry();
+                    }
+                });
+            }
+        }
+    },
 
     _todayIso() {
         const d = new Date();
@@ -96017,18 +97032,23 @@ app.ataDiariaDev = {
         app.storage._fetchFirebaseNodeFast('sistema_bonificacao/ata_diaria', 450, 12000)
             .then(res => {
                 if (res && res.ok && res.val && typeof res.val === 'object') {
-                    app.ataDiariaData = {
-                        extras: (res.val.extras && typeof res.val.extras === 'object') ? res.val.extras : {},
-                        hiddenMembers: (res.val.hiddenMembers && typeof res.val.hiddenMembers === 'object') ? res.val.hiddenMembers : {},
-                        registros: (res.val.registros && typeof res.val.registros === 'object') ? res.val.registros : {}
+                    const nextStore = {
+                        extras: (res.val.extras && typeof res.val.extras === 'object') ? { ...res.val.extras } : {},
+                        hiddenMembers: (res.val.hiddenMembers && typeof res.val.hiddenMembers === 'object') ? { ...res.val.hiddenMembers } : {},
+                        registros: (res.val.registros && typeof res.val.registros === 'object') ? { ...res.val.registros } : {}
                     };
+                    this._mergePendingIntoStore(nextStore);
+                    app.ataDiariaData = nextStore;
                     try { localStorage.setItem('soft_ata_diaria_backup', JSON.stringify(app.ataDiariaData)); } catch (e) {}
                     this._lastSyncTs = Date.now();
-                    if (app.currentTab === 'ata_diaria_dev' || app.currentTab === 'home') {
+                    if ((app.currentTab === 'ata_diaria_dev' || app.currentTab === 'home') && Object.keys(this._debounceTimers || {}).length === 0) {
                         const activeEl = document.activeElement;
                         if (!activeEl || !activeEl.closest('#ata-diaria-root')) {
                             this.refreshView();
                         }
+                    }
+                    if (Object.keys(this._getPendingQueue()).length > 0) {
+                        this.flushPendingEntries({ retryPending: true });
                     }
                 }
             })
@@ -96046,6 +97066,7 @@ app.ataDiariaDev = {
 
     setDate(newDateIso) {
         if (!newDateIso || !/^\d{4}-\d{2}-\d{2}$/.test(newDateIso)) return;
+        this.flushPendingEntries();
         this._ui.dateIso = newDateIso;
         this.refreshView();
     },
@@ -96059,12 +97080,14 @@ app.ataDiariaDev = {
     },
 
     setSubView(viewName, dateOverride = null) {
+        this.flushPendingEntries();
         this._ui.subView = viewName || 'diaria';
         if (dateOverride) this._ui.dateIso = dateOverride;
         this.refreshView();
     },
 
     setFilter(patch = {}) {
+        this.flushPendingEntries();
         const prevPreview = this._ui.previewMode || 'gestao';
         Object.assign(this._ui, patch);
         if (Object.prototype.hasOwnProperty.call(patch, 'previewMode')) {
@@ -96100,12 +97123,13 @@ app.ataDiariaDev = {
     _setSaveStatus(state) {
         const el = document.getElementById('ata-diaria-save-status');
         if (!el) return;
+        const pendCount = Object.keys(this._getPendingQueue()).length;
         if (state === 'saving') {
             el.className = 'text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5';
             el.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Salvando alterações...';
-        } else if (state === 'error') {
+        } else if (state === 'error' || pendCount > 0) {
             el.className = 'text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1.5';
-            el.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Salvo localmente (sem nuvem)';
+            el.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Pendente na nuvem (${pendCount || 1}) <button type="button" onclick="app.ataDiariaDev.flushPendingEntries({ retryPending: true, notify: true })" class="ml-1 px-2 py-0.5 rounded-md bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-bold text-[10px] cursor-pointer">Reenviar</button>`;
         } else {
             el.className = 'text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5';
             el.innerHTML = '<i class="fa-solid fa-check text-emerald-600"></i> Todas as alterações salvas';
@@ -96133,17 +97157,26 @@ app.ataDiariaDev = {
         if (badgePend) badgePend.textContent = String(st.pendingCount);
     },
 
-    _persistEntry(dateIso, memberKey, entry, delayMs = 450) {
+    _persistEntry(dateIso, memberKey, entry, delayMs = 450, opts = {}) {
+        this._bindLifecycleSaveListeners();
         const tKey = `${dateIso}::${memberKey}`;
         if (this._debounceTimers[tKey]) clearTimeout(this._debounceTimers[tKey]);
+        this._markPending(dateIso, memberKey, entry);
         this._setSaveStatus('saving');
 
         const doWrite = () => {
             delete this._debounceTimers[tKey];
+            const savedTs = Number(entry?.updatedAt || 0);
             if (app.storage && typeof app.storage.saveAtaDiariaEntry === 'function') {
                 app.storage.saveAtaDiariaEntry(dateIso, memberKey, entry)
-                    .then(() => this._setSaveStatus('saved'))
-                    .catch(() => this._setSaveStatus('error'));
+                    .then(() => {
+                        this._clearPending(dateIso, memberKey, savedTs);
+                        this._setSaveStatus('saved');
+                    })
+                    .catch(() => {
+                        this._setSaveStatus('error');
+                        this._schedulePendingRetry();
+                    });
             } else {
                 this._setSaveStatus('saved');
             }
@@ -96261,6 +97294,7 @@ app.ataDiariaDev = {
                         </div>
                         <textarea rows="1" data-ata-autoresize="1" data-ata-slot-input="${period}-${mkEsc}-${idx}"
                             oninput="app.ataDiariaDev._autoResizeTextarea(this); app.ataDiariaDev.onPeriodoSlotChange('${dateIso}', '${mkEsc}', '${period}', ${idx}, 'atividade', this.value, false)"
+                            onblur="app.ataDiariaDev.flushPendingEntries()"
                             placeholder="Adicionar atividade..."
                             class="w-full p-1.5 rounded-lg border border-slate-200/80 dark:border-slate-700 bg-white/85 dark:bg-slate-900/80 focus:bg-white dark:focus:bg-slate-900 text-xs leading-relaxed text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-none overflow-hidden min-h-[44px]">${e(s.atividade)}</textarea>
                     </div>
@@ -97429,6 +98463,7 @@ app.ataDiariaDev = {
 
     renderInto(container, opts = {}) {
         if (!container) return;
+        this._bindLifecycleSaveListeners();
         this._ui.targetContainerId = container.id || '';
         const dateIso = this._getDateIso();
         const isEmbedded = Boolean(opts.embeddedHome);
@@ -97809,7 +98844,7 @@ app.ataDiariaDev = {
                                                 </td>
                                                 <td class="py-3 px-4 align-top space-y-1">
                                                     ${canEdit ? `
-                                                        <textarea rows="1" data-ata-autoresize="1" oninput="app.ataDiariaDev._autoResizeTextarea(this); app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'observacoes', this.value, false)" placeholder="Detalhes e observações..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs leading-relaxed text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-none overflow-hidden min-h-[44px]">${e(en.observacoes)}</textarea>
+                                                        <textarea rows="1" data-ata-autoresize="1" oninput="app.ataDiariaDev._autoResizeTextarea(this); app.ataDiariaDev.onFieldEdit('${dateIso}', '${mkEsc}', 'observacoes', this.value, false)" onblur="app.ataDiariaDev.flushPendingEntries()" placeholder="Detalhes e observações..." class="w-full p-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 focus:bg-white dark:focus:bg-slate-900 text-xs leading-relaxed text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500 resize-none overflow-hidden min-h-[44px]">${e(en.observacoes)}</textarea>
                                                     ` : `
                                                         <div data-ata-ro-obs="${mkEsc}" class="text-xs leading-relaxed whitespace-pre-wrap break-words ${en.observacoes ? 'text-slate-700 dark:text-slate-200' : 'text-slate-400 italic'}">${en.observacoes ? e(en.observacoes) : '&mdash;'}</div>
                                                     `}
