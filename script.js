@@ -74708,7 +74708,7 @@ Object.assign(app.ui, {
                                 body[data-portal-theme] div[id$="-modal"].fixed.inset-0,
                                 body[data-portal-theme] div[id^="modal-"].fixed.inset-0,
                                 body[data-portal-theme] #pdca-modal-layer > div.fixed.inset-0,
-                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not([class*="bg-red-950"])
+                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not(#duo-lesson-overlay):not([class*="bg-red-950"])
                             ) {
                                 background: radial-gradient(circle at 50% 14%, rgba(var(--theme-r), var(--theme-g), var(--theme-b), 0.16), rgba(15, 23, 42, 0.62)) !important;
                                 backdrop-filter: blur(10px) !important;
@@ -74717,7 +74717,7 @@ Object.assign(app.ui, {
                                 body[data-portal-theme] div[id$="-modal"].fixed.inset-0,
                                 body[data-portal-theme] div[id^="modal-"].fixed.inset-0,
                                 body[data-portal-theme] #pdca-modal-layer > div.fixed.inset-0,
-                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not([class*="bg-red-950"])
+                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not(#duo-lesson-overlay):not([class*="bg-red-950"])
                             ) {
                                 background: radial-gradient(circle at 50% 14%, rgba(var(--theme-r), var(--theme-g), var(--theme-b), 0.24), rgba(2, 6, 23, 0.78)) !important;
                             }
@@ -74726,7 +74726,7 @@ Object.assign(app.ui, {
                                 body[data-portal-theme] div[id$="-modal"].fixed.inset-0,
                                 body[data-portal-theme] div[id^="modal-"].fixed.inset-0,
                                 body[data-portal-theme] #pdca-modal-layer > div.fixed.inset-0,
-                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not([class*="bg-red-950"])
+                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not(#duo-lesson-overlay):not([class*="bg-red-950"])
                             ) > :is(div, form):is([class*="rounded-2xl"], [class*="rounded-3xl"], [class*="rounded-["]),
                             body[data-portal-theme] #command-palette-modal .relative > div.rounded-2xl {
                                 background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, color-mix(in srgb, var(--theme-color) 6%, #f8fafc) 100%) !important;
@@ -74737,7 +74737,7 @@ Object.assign(app.ui, {
                                 body[data-portal-theme] div[id$="-modal"].fixed.inset-0,
                                 body[data-portal-theme] div[id^="modal-"].fixed.inset-0,
                                 body[data-portal-theme] #pdca-modal-layer > div.fixed.inset-0,
-                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not([class*="bg-red-950"])
+                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not(#duo-lesson-overlay):not([class*="bg-red-950"])
                             ) > :is(div, form):is([class*="rounded-2xl"], [class*="rounded-3xl"], [class*="rounded-["]),
                             html.dark body[data-portal-theme] #command-palette-modal .relative > div.rounded-2xl {
                                 background: linear-gradient(180deg, color-mix(in srgb, var(--theme-color) 16%, #0b1120) 0%, color-mix(in srgb, var(--theme-color) 9%, #070b14) 100%) !important;
@@ -74750,7 +74750,7 @@ Object.assign(app.ui, {
                                 body[data-portal-theme] div[id$="-modal"].fixed.inset-0,
                                 body[data-portal-theme] div[id^="modal-"].fixed.inset-0,
                                 body[data-portal-theme] #pdca-modal-layer > div.fixed.inset-0,
-                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not([class*="bg-red-950"])
+                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not(#duo-lesson-overlay):not([class*="bg-red-950"])
                             ) > :is(div, form):is([class*="rounded-2xl"], [class*="rounded-3xl"], [class*="rounded-["]) > div:first-child:is([class*="bg-gradient-to-"]) {
                                 background-image: var(--portal-modal-header, linear-gradient(135deg, #0f172a 0%, #312e81 100%)) !important;
                                 background-color: transparent !important;
@@ -74762,7 +74762,7 @@ Object.assign(app.ui, {
                                 body[data-portal-theme] div[id$="-modal"].fixed.inset-0,
                                 body[data-portal-theme] div[id^="modal-"].fixed.inset-0,
                                 body[data-portal-theme] #pdca-modal-layer > div.fixed.inset-0,
-                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not([class*="bg-red-950"])
+                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not(#duo-lesson-overlay):not([class*="bg-red-950"])
                             ) > :is(div, form):is([class*="rounded-2xl"], [class*="rounded-3xl"], [class*="rounded-["]) > :is(div.overflow-y-auto, div.border-t) {
                                 background-color: color-mix(in srgb, var(--theme-color) 7%, #090e1a) !important;
                                 border-color: rgba(var(--theme-r), var(--theme-g), var(--theme-b), 0.22) !important;
@@ -74772,7 +74772,7 @@ Object.assign(app.ui, {
                                 body[data-portal-theme] div[id$="-modal"].fixed.inset-0,
                                 body[data-portal-theme] div[id^="modal-"].fixed.inset-0,
                                 body[data-portal-theme] #pdca-modal-layer > div.fixed.inset-0,
-                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not([class*="bg-red-950"])
+                                body[data-portal-theme] > div.fixed.inset-0:not(#portal-global-theme-bg):not(#error-boundary-screen):not(#sync-loader-screen):not(#session-wait-screen):not(#toast-container):not(#global-toast-container):not(#sl-splash-overlay):not(#mz-splash-overlay):not(#splash-screen):not(#duo-lesson-overlay):not([class*="bg-red-950"])
                             ) div:is([class*="dark:bg-slate-800"], [class*="dark:bg-slate-900"], [class*="dark:bg-dark-surface"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([class*="bg-green-"]):not([class*="bg-blue-"]):not([class*="bg-indigo-"]):not([class*="bg-orange-"]):not([class*="bg-purple-"]):not([class*="bg-rose-"]):not([class*="bg-teal-"]) {
                                 background-color: color-mix(in srgb, var(--theme-color) 11%, #111827) !important;
                                 border-color: rgba(var(--theme-r), var(--theme-g), var(--theme-b), 0.22) !important;
@@ -86837,7 +86837,7 @@ app.duolingo = {
 
         const drawer = document.createElement('div');
         drawer.id = 'duo-feedback-drawer';
-        drawer.className = `fixed bottom-0 left-0 right-0 z-[9995] p-5 md:p-6 transition-all animate-slide-up shadow-2xl ${acertou ? 'bg-[#d7ffb8] dark:bg-[#1a3809] border-t-2 border-[#58CC02]' : 'bg-[#ffdfe0] dark:bg-[#3d0e11] border-t-2 border-rose-500'}`;
+        drawer.className = `fixed bottom-0 left-0 right-0 z-[9995] p-5 md:p-6 transition-all animate-slide-up shadow-2xl ${acertou ? 'duo-drawer-acerto bg-[#d7ffb8] dark:bg-[#1a3809] border-t-2 border-[#58CC02]' : 'duo-drawer-erro bg-[#ffdfe0] dark:bg-[#3d0e11] border-t-2 border-rose-500'}`;
 
         const mascoteReacao = this.escolherMascoteFeedback(acertou, challenge);
         if (acertou) {

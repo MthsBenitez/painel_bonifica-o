@@ -445,6 +445,34 @@
    ESTILOS DUOLINGO - TRILHA GAMIFICADA & RUNNER DE LIÇÕES
    ======================================================== */
 
+/* Fundo sólido blindado do modo aula/questões Softlingo */
+#duo-lesson-overlay {
+    background-color: #ffffff !important;
+    background-image: none !important;
+    backdrop-filter: none !important;
+    color: #1e293b;
+}
+.dark #duo-lesson-overlay {
+    background-color: #0f172a !important;
+    background-image: none !important;
+    backdrop-filter: none !important;
+    color: #f1f5f9;
+}
+#duo-feedback-drawer.duo-drawer-acerto {
+    background-color: #d7ffb8 !important;
+    border-top: 2px solid #58CC02 !important;
+}
+.dark #duo-feedback-drawer.duo-drawer-acerto {
+    background-color: #1a3809 !important;
+}
+#duo-feedback-drawer.duo-drawer-erro {
+    background-color: #ffdfe0 !important;
+    border-top: 2px solid #f43f5e !important;
+}
+.dark #duo-feedback-drawer.duo-drawer-erro {
+    background-color: #3d0e11 !important;
+}
+
 /* Barra de progresso suave Duolingo */
 .duo-progress-container {
     width: 100%;
