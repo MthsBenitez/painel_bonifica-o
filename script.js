@@ -1495,6 +1495,18 @@ storage: {
                     if (activeEl && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName)) return;
 
                     const tab = app.currentTab;
+                    if (tab === 'calibragem_audio' && app.admin?.calibragemAudio?.audioElement && !app.admin.calibragemAudio.audioElement.paused) return;
+                    const activeTabEl = document.getElementById('view-container-' + tab);
+                    if (activeTabEl) {
+                        const hasDraftInput = Array.from(activeTabEl.querySelectorAll('textarea, input[type="text"], input[type="time"], input[type="date"], input[type="number"]')).some(el => {
+                            if (!el || el.disabled || el.readOnly) return false;
+                            const idCls = `${el.id || ''} ${el.name || ''} ${el.className || ''}`.toLowerCase();
+                            if (/(search|filtro|filter|busca|sort|ordem|meta|corte)/.test(idCls)) return false;
+                            if (el.tagName === 'TEXTAREA' && String(el.value || '').trim().length > 0) return true;
+                            return Boolean(el.dataset && el.dataset.userEditedAt && (Date.now() - Number(el.dataset.userEditedAt) < 600000));
+                        });
+                        if (hasDraftInput) return;
+                    }
                     if (tab === 'implantacao_ia' && loadedKeys.includes('harmonyDeploy') && app.ui?._refreshImplantacaoIAInPlace) {
                         app.ui._refreshImplantacaoIAInPlace();
                         return;
@@ -1923,7 +1935,8 @@ storage: {
                                 count: 0,
                                 somaNotas: 0,
                                 monitor: { count: 0, somaNotas: 0 },
-                                supervisor: { count: 0, somaNotas: 0 }
+                                supervisor: { count: 0, somaNotas: 0 },
+                                operadores: {}
                             };
                         }
                         const item = rawObj[k] || {};
@@ -1942,6 +1955,33 @@ storage: {
                         if (!item.monitor && !item.supervisor && item.count > 0) {
                             norm[cleanK].monitor.count += (item.count || 0);
                             norm[cleanK].monitor.somaNotas += (item.somaNotas || 0);
+                        }
+                        if (item.operadores && typeof item.operadores === 'object') {
+                            Object.entries(item.operadores).forEach(([opK, opV]) => {
+                                if (!opV || typeof opV !== 'object') return;
+                                const prev = norm[cleanK].operadores[opK] || {
+                                    key: opK,
+                                    nome: opV.nome || opK,
+                                    matricula: opV.matricula || '',
+                                    count: 0,
+                                    somaNotas: 0,
+                                    monitor: { count: 0, somaNotas: 0 },
+                                    supervisor: { count: 0, somaNotas: 0 }
+                                };
+                                if (!prev.matricula && opV.matricula) prev.matricula = opV.matricula;
+                                if ((!prev.nome || prev.nome === opK) && opV.nome) prev.nome = opV.nome;
+                                prev.count += (opV.count || 0);
+                                prev.somaNotas += (opV.somaNotas || 0);
+                                if (opV.monitor) {
+                                    prev.monitor.count += (opV.monitor.count || 0);
+                                    prev.monitor.somaNotas += (opV.monitor.somaNotas || 0);
+                                }
+                                if (opV.supervisor) {
+                                    prev.supervisor.count += (opV.supervisor.count || 0);
+                                    prev.supervisor.somaNotas += (opV.supervisor.somaNotas || 0);
+                                }
+                                norm[cleanK].operadores[opK] = prev;
+                            });
                         }
                     });
                     return norm;
@@ -5458,6 +5498,10 @@ storage: {
                     if (!this.config.headcountRHPorMes) this.config.headcountRHPorMes = {};
                     this.config.headcountRHPorMes[this.currentMonth] = { ...this.config.headcountRH };
                 }
+                if (this.currentMonth && this.config && Array.isArray(this.config.rhOperadores)) {
+                    if (!this.config.rhOperadoresPorMes) this.config.rhOperadoresPorMes = {};
+                    this.config.rhOperadoresPorMes[this.currentMonth] = this.config.rhOperadores;
+                }
 
                 this.currentMonth = newMonthStr;
                 try { localStorage.setItem('soft_current_month', newMonthStr); } catch (e) {}
@@ -5506,6 +5550,9 @@ storage: {
                     if (!this.config.headcountRHPorMes) this.config.headcountRHPorMes = {};
                     if (this.config.headcountRHPorMes[newMonthStr]) {
                         this.config.headcountRH = this.config.headcountRHPorMes[newMonthStr];
+                    }
+                    if (this.config.rhOperadoresPorMes && Array.isArray(this.config.rhOperadoresPorMes[newMonthStr])) {
+                        this.config.rhOperadores = this.config.rhOperadoresPorMes[newMonthStr];
                     }
                 }
 
@@ -19865,10 +19912,11 @@ storage: {
                     return base;
                 },
                 getGoalResult(goalId, resultsData) {
-                    const goal = app.config.goals.find(g => g.id === goalId);
+                    const goalsList = Array.isArray(app.config?.goals) ? app.config.goals : [];
+                    const goal = goalsList.find(g => g && g.id === goalId);
                     if (!goal) return { raw: { meta: '-', real: '-' }, display: '-', mult: 0, received: 0 };
                     
-                    const maxVal = app.config.baseValue * goal.weight;
+                    const maxVal = (Number(app.config?.baseValue) || 0) * (Number(goal.weight) || 0);
                     const res = resultsData[goalId] || {};
                     
                     let mult = 0;
@@ -24138,7 +24186,30 @@ storage: {
                             }
                         }
                     });
+                    localforage.getItem('soft_rh_operadores_por_mes').then(rhMes => {
+                        if (rhMes && typeof rhMes === 'object' && Object.keys(rhMes).length > 0) {
+                            if (!app.config) app.config = {};
+                            if (!app.config.rhOperadoresPorMes || Object.keys(app.config.rhOperadoresPorMes).length === 0) {
+                                app.config.rhOperadoresPorMes = rhMes;
+                            }
+                            if (!Array.isArray(app.config.rhOperadores) || app.config.rhOperadores.length === 0) {
+                                const curList = app.config.rhOperadoresPorMes[app.currentMonth]
+                                    || Object.values(app.config.rhOperadoresPorMes).find(arr => Array.isArray(arr) && arr.length > 0);
+                                if (Array.isArray(curList) && curList.length > 0) {
+                                    app.config.rhOperadores = curList;
+                                }
+                            }
+                            if (app.currentTab === 'analitico_visao_geral' && app.ui && app.ui.visaoGeralViewMode === 'operadores') {
+                                const viewDiv = document.getElementById('view-container-analitico_visao_geral');
+                                if (viewDiv) app.ui.renderView_AnaliticoVisaoGeral(viewDiv);
+                            }
+                        }
+                    }).catch(() => {});
                 
+                    if (app.ui && typeof app.ui._installAutoScrollPreservation === 'function') {
+                        app.ui._installAutoScrollPreservation();
+                    }
+
                     // -----------------------------------------------------
                     
                     document.getElementById('view-login').classList.remove('hidden');
@@ -24762,7 +24833,7 @@ storage: {
                                 labels: quadDefs.map((q, i) => `${q.label} (${contagens[i]})`),
                                 datasets: [
                                     {
-                                        label: 'Nota Qualidade (%)',
+                                        label: 'Nota Qualidade',
                                         data: mediasNota,
                                         backgroundColor: 'rgba(59, 130, 246, 0.85)',
                                         borderColor: '#2563eb',
@@ -24797,12 +24868,16 @@ storage: {
                                     tooltip: {
                                         ...tt,
                                         callbacks: {
-                                            label: ctx => ` ${ctx.dataset.label}: ${String(ctx.parsed.x).replace('.', ',')}%`
+                                            label: ctx => {
+                                                const lbl = String(ctx.dataset.label || '');
+                                                const suf = lbl.includes('CSAT') ? '%' : '';
+                                                return ` ${lbl}: ${String(ctx.parsed.x).replace('.', ',')}${suf}`;
+                                            }
                                         }
                                     }
                                 },
                                 scales: {
-                                    x: { min: 0, max: 100, ticks: { color: textColor, callback: pctTick }, grid: { color: gridColor } },
+                                    x: { min: 0, max: 100, ticks: { color: textColor, callback: v => stats.metricaAtiva === 'csat' ? v + '%' : v }, grid: { color: gridColor } },
                                     y: { ticks: { color: textColor, font: { size: 11, weight: 'bold' } }, grid: { display: false } }
                                 }
                             }
@@ -24817,7 +24892,7 @@ storage: {
                             const isNpsOnly = stats.metricaAtiva === 'nps';
                             const xTitle = isNpsOnly
                                 ? `Score NPS (Corte: ${stats.metaNPS})`
-                                : (stats.metricaAtiva === 'csat' ? `% CSAT (Corte: ${stats.metaCSAT}%)` : `Satisfação Combinada % (Corte: ${stats.cortePesqExibido}%)`);
+                                : (stats.metricaAtiva === 'csat' ? `% CSAT (Corte: ${stats.metaCSAT}%)` : `Índice Satisfação Combinada (Corte: ${stats.cortePesqExibido})`);
 
                             const colorsSatQ = {
                                 Q1: { bg: 'rgba(16, 185, 129, 0.85)', label: 'Encantador Real' },
@@ -24883,7 +24958,7 @@ storage: {
                                                     const pt = ctx.raw;
                                                     const res = [
                                                         ` ${pt.perfil}`,
-                                                        ` Nota Qualidade: ${String(pt.y).replace('.', ',')}% (${pt.qtdMon} mon.)`
+                                                        ` Nota Qualidade: ${String(pt.y).replace('.', ',')} (${pt.qtdMon} mon.)`
                                                     ];
                                                     if (pt.csatPct !== null) res.push(` CSAT: ${String(pt.csatPct).replace('.', ',')}%`);
                                                     if (pt.npsScore !== null) res.push(` NPS: ${pt.npsScore}`);
@@ -24898,14 +24973,14 @@ storage: {
                                             title: { display: true, text: xTitle, color: textColor, font: { size: 11, weight: 'bold' } },
                                             min: minXSat,
                                             max: maxXSat,
-                                            ticks: { color: textColor, callback: v => isNpsOnly ? v : v + '%' },
+                                            ticks: { color: textColor, callback: v => stats.metricaAtiva === 'csat' ? v + '%' : v },
                                             grid: { color: gridColor }
                                         },
                                         y: {
-                                            title: { display: true, text: `Nota Qualidade (Corte: ${yMetaVal}%)`, color: textColor, font: { size: 11, weight: 'bold' } },
+                                            title: { display: true, text: `Nota Qualidade (Corte: ${yMetaVal})`, color: textColor, font: { size: 11, weight: 'bold' } },
                                             min: Math.min(minYSat, Math.max(0, yMetaVal - 15)),
                                             max: 100,
-                                            ticks: { color: textColor, callback: pctTick },
+                                            ticks: { color: textColor, callback: v => String(v) },
                                             grid: { color: gridColor }
                                         }
                                     }
@@ -24947,7 +25022,7 @@ storage: {
                             window.chartLocalComparativo = new Chart(elComp, {
                                 type: 'bar',
                                 data: {
-                                    labels: ['Nota Média', 'Conformidade 100% (%)', 'Taxa Críticas (%)'],
+                                    labels: ['Nota Média', 'Notas 100 (%)', 'Taxa Críticas (%)'],
                                     datasets: [
                                         {
                                             label: `Home Office (${statsLocal.ho.qtdOps})`,
@@ -26739,9 +26814,216 @@ storage: {
                     }
                 },
 
+                _tabScrollMemory: {},
+                _preserveStateContainers: null,
+                _autoScrollWrapped: false,
+
+                _captureTabUiSnapshot(container) {
+                    const scrollX = window.scrollX || window.pageXOffset || 0;
+                    const scrollY = window.scrollY || window.pageYOffset || 0;
+                    if (!container) {
+                        return { scrollX, scrollY, prevHeight: 0, innerScrolls: [], openDetailsKeys: [], focusState: null };
+                    }
+                    const prevHeight = container.offsetHeight || 0;
+                    const scrollSelector = '[data-scroll-preserve-key], .overflow-y-auto, .overflow-x-auto, .overflow-auto, .custom-scrollbar';
+                    const allScrollables = Array.from(container.querySelectorAll(scrollSelector));
+                    const innerScrolls = [];
+                    allScrollables.forEach((el, idx) => {
+                        if ((el.scrollTop || 0) > 0 || (el.scrollLeft || 0) > 0) {
+                            innerScrolls.push({
+                                id: el.id || '',
+                                preserveKey: el.getAttribute('data-scroll-preserve-key') || '',
+                                idx,
+                                scrollTop: el.scrollTop || 0,
+                                scrollLeft: el.scrollLeft || 0
+                            });
+                        }
+                    });
+                    const openDetailsKeys = [];
+                    const seenSummaryCounts = new Map();
+                    container.querySelectorAll('details').forEach(d => {
+                        const sum = d.querySelector('summary');
+                        const sumTxt = String(sum ? sum.textContent : '').replace(/\s+/g, ' ').trim().slice(0, 80);
+                        const baseKey = d.id || d.getAttribute('data-details-key') || sumTxt;
+                        if (!baseKey) return;
+                        const count = seenSummaryCounts.get(baseKey) || 0;
+                        seenSummaryCounts.set(baseKey, count + 1);
+                        if (d.open) openDetailsKeys.push(d.id ? `#${d.id}` : `${baseKey}::${count}`);
+                    });
+                    let focusState = null;
+                    const active = document.activeElement;
+                    if (active && container.contains(active) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) {
+                        let selectionStart = null;
+                        let selectionEnd = null;
+                        try {
+                            if (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && ['text', 'search', 'url', 'tel', 'password', 'email'].includes(String(active.type || 'text').toLowerCase()))) {
+                                selectionStart = active.selectionStart;
+                                selectionEnd = active.selectionEnd;
+                            }
+                        } catch (e) {}
+                        focusState = {
+                            id: active.id || '',
+                            name: active.getAttribute('name') || '',
+                            focusKey: active.getAttribute('data-focus-key') || '',
+                            tag: active.tagName,
+                            selectionStart,
+                            selectionEnd
+                        };
+                    }
+                    return { scrollX, scrollY, prevHeight, innerScrolls, openDetailsKeys, focusState };
+                },
+
+                _restoreTabUiSnapshot(container, snap, opts = {}) {
+                    if (!snap) return;
+                    const restoreInnerAndDetails = () => {
+                        if (!container || !container.isConnected) return;
+                        if (Array.isArray(snap.openDetailsKeys) && snap.openDetailsKeys.length > 0) {
+                            const wanted = new Set(snap.openDetailsKeys);
+                            const seenCounts = new Map();
+                            container.querySelectorAll('details').forEach(d => {
+                                if (d.hasAttribute('data-force-closed')) return;
+                                const sum = d.querySelector('summary');
+                                const sumTxt = String(sum ? sum.textContent : '').replace(/\s+/g, ' ').trim().slice(0, 80);
+                                const baseKey = d.id || d.getAttribute('data-details-key') || sumTxt;
+                                if (!baseKey) return;
+                                const count = seenCounts.get(baseKey) || 0;
+                                seenCounts.set(baseKey, count + 1);
+                                const key = d.id ? `#${d.id}` : `${baseKey}::${count}`;
+                                if (wanted.has(key)) d.open = true;
+                            });
+                        }
+                        if (Array.isArray(snap.innerScrolls) && snap.innerScrolls.length > 0) {
+                            const scrollSelector = '[data-scroll-preserve-key], .overflow-y-auto, .overflow-x-auto, .overflow-auto, .custom-scrollbar';
+                            const curScrollables = Array.from(container.querySelectorAll(scrollSelector));
+                            snap.innerScrolls.forEach(item => {
+                                let target = null;
+                                if (item.id) target = container.querySelector(`#${CSS && CSS.escape ? CSS.escape(item.id) : item.id}`);
+                                if (!target && item.preserveKey) target = container.querySelector(`[data-scroll-preserve-key="${item.preserveKey}"]`);
+                                if (!target && curScrollables[item.idx]) target = curScrollables[item.idx];
+                                if (target) {
+                                    target.scrollTop = item.scrollTop;
+                                    target.scrollLeft = item.scrollLeft;
+                                }
+                            });
+                        }
+                    };
+                    const restoreWindowScroll = () => {
+                        const curX = window.scrollX || window.pageXOffset || 0;
+                        const curY = window.scrollY || window.pageYOffset || 0;
+                        if (Math.abs(curY - snap.scrollY) > 2 || Math.abs(curX - snap.scrollX) > 2) {
+                            try {
+                                window.scrollTo({ left: snap.scrollX, top: snap.scrollY, behavior: 'instant' });
+                            } catch (e) {
+                                window.scrollTo(snap.scrollX, snap.scrollY);
+                            }
+                        }
+                    };
+                    restoreInnerAndDetails();
+                    if (opts.restoreFocus !== false && snap.focusState && container && container.isConnected) {
+                        const f = snap.focusState;
+                        let targetEl = null;
+                        if (f.id) targetEl = container.querySelector(`#${CSS && CSS.escape ? CSS.escape(f.id) : f.id}`);
+                        if (!targetEl && f.focusKey) targetEl = container.querySelector(`[data-focus-key="${f.focusKey}"]`);
+                        if (!targetEl && f.name) targetEl = container.querySelector(`${f.tag}[name="${f.name}"]`);
+                        if (targetEl && !targetEl.disabled) {
+                            try { targetEl.focus({ preventScroll: true }); } catch (e) { try { targetEl.focus(); } catch (e2) {} }
+                            if (typeof f.selectionStart === 'number' && typeof targetEl.setSelectionRange === 'function') {
+                                try { targetEl.setSelectionRange(f.selectionStart, f.selectionEnd ?? f.selectionStart); } catch (e) {}
+                            }
+                        }
+                    }
+                    restoreWindowScroll();
+                    requestAnimationFrame(() => {
+                        restoreInnerAndDetails();
+                        restoreWindowScroll();
+                        if (container && container.isConnected && container.dataset && container.dataset.preserveMinHeight === '1') {
+                            delete container.dataset.preserveMinHeight;
+                            container.style.minHeight = '';
+                            restoreWindowScroll();
+                        }
+                    });
+                },
+
+                _withPreservedTabState(containerOrFn, maybeFn, opts = {}) {
+                    const hasExplicitContainer = typeof containerOrFn !== 'function';
+                    const fn = hasExplicitContainer ? maybeFn : containerOrFn;
+                    const container = hasExplicitContainer
+                        ? containerOrFn
+                        : (document.getElementById('view-container-' + (app.currentTab || '')) || document.getElementById('content-container'));
+                    if (typeof fn !== 'function') return undefined;
+                    if (!this._preserveStateContainers) this._preserveStateContainers = new Set();
+                    if (!container || this._preserveStateContainers.has(container)) {
+                        return fn();
+                    }
+                    this._preserveStateContainers.add(container);
+                    const snap = this._captureTabUiSnapshot(container);
+                    if (snap.prevHeight > 0 && container.style) {
+                        container.style.minHeight = snap.prevHeight + 'px';
+                        if (container.dataset) container.dataset.preserveMinHeight = '1';
+                    }
+                    let result;
+                    try {
+                        result = fn();
+                    } finally {
+                        this._preserveStateContainers.delete(container);
+                        this._restoreTabUiSnapshot(container, snap, opts);
+                    }
+                    return result;
+                },
+
+                _installAutoScrollPreservation() {
+                    if (this._autoScrollWrapped) return;
+                    this._autoScrollWrapped = true;
+
+                    // Rastreia rascunhos em formulários para impedir que o sync em segundo plano apague campos preenchidos
+                    if (!this._draftInputTrackerBound && typeof document !== 'undefined') {
+                        this._draftInputTrackerBound = true;
+                        document.addEventListener('input', (e) => {
+                            const t = e && e.target;
+                            if (!t || !['INPUT', 'TEXTAREA'].includes(t.tagName)) return;
+                            const idCls = `${t.id || ''} ${t.name || ''} ${t.className || ''}`.toLowerCase();
+                            if (/(search|filtro|filter|busca|sort|ordem|meta|corte|global-month)/.test(idCls)) return;
+                            if (t.dataset) t.dataset.userEditedAt = String(Date.now());
+                        }, true);
+                    }
+
+                    const wrapMethod = (obj, methodName, resolveContainer) => {
+                        if (!obj || typeof obj[methodName] !== 'function') return;
+                        const orig = obj[methodName];
+                        if (orig._scrollPreservedWrapped) return;
+                        const wrapped = function (...args) {
+                            const targetContainer = (args[0] && args[0].nodeType === 1)
+                                ? args[0]
+                                : (typeof resolveContainer === 'function' ? resolveContainer(args) : null);
+                            return app.ui._withPreservedTabState(targetContainer, () => orig.apply(this, args));
+                        };
+                        wrapped._scrollPreservedWrapped = true;
+                        obj[methodName] = wrapped;
+                    };
+
+                    Object.keys(this).forEach(k => {
+                        if (k.startsWith('renderView_') && typeof this[k] === 'function') {
+                            wrapMethod(this, k, () => document.getElementById('view-container-' + (app.currentTab || '')));
+                        }
+                    });
+
+                    const standaloneTargets = [
+                        [app.ataDiariaDev, 'renderView', () => document.getElementById('view-container-' + (app.currentTab || 'ata_diaria_dev'))],
+                        [app.pdcaTeste, 'renderView', () => document.getElementById('pdca-root')?.closest('.tab-view-container') || document.getElementById('view-container-pdca_teste')],
+                        [app.chamadosGlpi, 'renderView', () => document.getElementById('view-container-chamados_glpi')],
+                        [app.faltasIntegracao, 'renderView', () => document.getElementById('view-container-faltas_integracao')],
+                        [app.demandasGestao, 'renderView', () => document.getElementById('view-container-' + (app.currentTab || ''))],
+                        [app.visaoGerencialExec, 'renderView', () => document.getElementById('view-container-visao_gerencial_dev')],
+                        [app.mintZenTeste, 'renderView', () => document.getElementById('view-container-mint_zen_teste')],
+                        [app.laudosAtendimento, 'renderViewEmitir', () => document.getElementById('view-container-laudos_atendimento')],
+                        [app.laudosAtendimento, 'renderViewGestao', () => document.getElementById('view-container-gestao_laudos')]
+                    ];
+                    standaloneTargets.forEach(([mod, fnName, resolver]) => wrapMethod(mod, fnName, resolver));
+                },
+
                 refreshCurrentView() {
                     if(!document.getElementById('view-app').classList.contains('hidden')) {
-                        this.renderTab(app.currentTab, true);
+                        this.renderTab(app.currentTab, true, { silent: true });
                     }
                 },
 
@@ -26778,10 +27060,15 @@ storage: {
 
                     if (tabId === 'gestao_equipe' || tabId === 'operacoes') { tabId = 'hierarquia'; }
                     if (tabId === 'treinamento_capacitacao' || tabId === 'csat_nps') { tabId = 'treinamentos'; }
+                    if (!this._autoScrollWrapped) this._installAutoScrollPreservation();
                     if (tabId === 'minhas_atas') { tabId = 'ata_reuniao'; }
+                    if (tabId === 'operacoes') { tabId = 'hierarquia'; }
                     if (!app.isAdmin && app.currentUser) {
                         const allowedTabs = this.getEffectiveUserTabs(app.currentUser);
-                        if (allowedTabs.length > 0 && !allowedTabs.includes(tabId)) {
+                        const hasScopedAccess = allowedTabs.includes(tabId)
+                            || (typeof app.hasAdminAccess === 'function' && app.hasAdminAccess(tabId))
+                            || (tabId === 'demandas_gestores' && app.demandasGestao && typeof app.demandasGestao.canAccess === 'function' && app.demandasGestao.canAccess());
+                        if (allowedTabs.length > 0 && !hasScopedAccess) {
                             tabId = allowedTabs[0];
                         }
                     }
@@ -26840,24 +27127,40 @@ storage: {
                             : 'max-w-[1920px] w-[98%] mx-auto px-2 sm:px-4 lg:px-6 py-8 w-full relative z-10 flex-1';
                     }
                     const mainContainer = document.getElementById('content-container');
-                    
+                    const existingViewDiv = document.getElementById('view-container-' + tabId);
+                    const isSilentBg = Boolean(opts && opts.silent);
+                    const prevRenderedTab = this._lastRenderedTabId || null;
+                    const isSameTab = Boolean(prevRenderedTab === tabId && existingViewDiv);
+
+                    if (!isSameTab && prevRenderedTab) {
+                        this._tabScrollMemory[prevRenderedTab] = {
+                            x: window.scrollX || window.pageXOffset || 0,
+                            y: window.scrollY || window.pageYOffset || 0
+                        };
+                    }
+                    const sameTabSnap = isSameTab ? this._captureTabUiSnapshot(existingViewDiv) : null;
+                    if (isSameTab && sameTabSnap && sameTabSnap.prevHeight > 0) {
+                        existingViewDiv.style.minHeight = sameTabSnap.prevHeight + 'px';
+                        if (existingViewDiv.dataset) existingViewDiv.dataset.preserveMinHeight = '1';
+                    }
+
                     // Remove abas inativas do DOM para liberar memória e evitar peso com milhares de elementos ocultos
                     const allViews = mainContainer.querySelectorAll('.tab-view-container');
                     allViews.forEach(v => {
                         if (v.id !== 'view-container-' + tabId) {
                             v.remove();
-                        } else {
+                        } else if (!isSameTab) {
                             v.classList.add('hidden');
                         }
                     });
 
                     let viewDiv = document.getElementById('view-container-' + tabId);
-                    const isSilentBg = Boolean(opts && opts.silent);
-                    const prevRenderedTab = this._lastRenderedTabId || null;
-                    const shouldAnimateEntrance = !isSilentBg && (Boolean(opts && opts.animate) || !viewDiv || prevRenderedTab !== tabId);
-                    const prevScrollY = isSilentBg ? (window.scrollY || 0) : null;
+                    const shouldAnimateEntrance = !isSilentBg && !isSameTab && (Boolean(opts && opts.animate) || !viewDiv);
                     this._lastRenderedTabId = tabId;
+                    if (!this._preserveStateContainers) this._preserveStateContainers = new Set();
+                    if (isSameTab && viewDiv) this._preserveStateContainers.add(viewDiv);
                     
+                    try {
                     if(!viewDiv || forceRefresh) {
                         if (!viewDiv) {
                             viewDiv = document.createElement('div');
@@ -26885,7 +27188,14 @@ storage: {
                             else if(tabId === 'palavras_cruzadas') this.renderView_PalavrasCruzadas(viewDiv);
                             else if(tabId === 'meu_painel') this.renderView_MeuPainel(viewDiv);
                             else if(tabId === 'dashboard_adm') this.renderView_DashboardAdm(viewDiv);
-                            else if(tabId === 'analitico_visao_geral') this.renderView_AnaliticoVisaoGeral(viewDiv);
+                            else if(tabId === 'analitico_visao_geral') {
+                                this.renderView_AnaliticoVisaoGeral(viewDiv);
+                                if (!app._monitoriasLoadedFromCloud && app.storage && typeof app.storage.ensureMonitoriasLoaded === 'function') {
+                                    app.storage.ensureMonitoriasLoaded().then(() => {
+                                        if (app.currentTab === 'analitico_visao_geral') app.ui.renderTab('analitico_visao_geral', true, { silent: true });
+                                    });
+                                }
+                            }
                             else if(tabId === 'hierarquia' || tabId === 'operacoes') this.renderView_Hierarquia(viewDiv);
                             else if(tabId === 'faltas_integracao') { if (app.faltasIntegracao) app.faltasIntegracao.renderView(viewDiv); }
                             else if(tabId === 'span_operacoes') this.renderView_Span(viewDiv);
@@ -27071,8 +27381,25 @@ storage: {
                         // Se voltar pra aba (memória) e tava lendário, reativa overlay
                         this.renderView_MeuPainel(viewDiv); // Força render no Meu_Painel para checar o overlay state sempre
                     }
+                    } finally {
+                        if (isSameTab && viewDiv && this._preserveStateContainers) {
+                            this._preserveStateContainers.delete(viewDiv);
+                        }
+                    }
                     
                     viewDiv.classList.remove('hidden');
+
+                    // Preserva rolagem, listas internas, detalhes abertos e foco na mesma aba (ou restaura memória no histórico)
+                    if (isSameTab && sameTabSnap) {
+                        this._restoreTabUiSnapshot(viewDiv, sameTabSnap, { restoreFocus: true });
+                    } else if (opts && opts.fromHistory && this._tabScrollMemory && this._tabScrollMemory[tabId]) {
+                        const mem = this._tabScrollMemory[tabId];
+                        requestAnimationFrame(() => {
+                            try { window.scrollTo({ left: mem.x || 0, top: mem.y || 0, behavior: 'instant' }); } catch (e) { window.scrollTo(mem.x || 0, mem.y || 0); }
+                        });
+                    } else if (!isSameTab && prevRenderedTab && !(opts && opts.preserveScroll)) {
+                        try { window.scrollTo({ left: 0, top: 0, behavior: 'instant' }); } catch (e) { window.scrollTo(0, 0); }
+                    }
 
                     // Sincroniza filtros e estado na URL, histórico de abas, digitação suave e alternadores de senha
                     try {
@@ -27091,9 +27418,6 @@ storage: {
                             } else if (typeof app.mintZenTeste.refreshIcons === 'function') {
                                 app.mintZenTeste.refreshIcons();
                             }
-                        }
-                        if (isSilentBg && prevScrollY !== null && Math.abs((window.scrollY || 0) - prevScrollY) > 4) {
-                            try { window.scrollTo({ top: prevScrollY, behavior: 'instant' }); } catch (e) { window.scrollTo(0, prevScrollY); }
                         }
                     });
                 },
@@ -31599,8 +31923,31 @@ storage: {
                 },
 
 
+                toggleVgGovDropdown(forceClose = false) {
+                    const menu = document.getElementById('vg-gov-dropdown');
+                    if (!menu) return;
+                    if (forceClose) {
+                        menu.classList.add('hidden');
+                        return;
+                    }
+                    menu.classList.toggle('hidden');
+                    if (!this._vgGovOutsideBound && typeof document !== 'undefined') {
+                        this._vgGovOutsideBound = true;
+                        document.addEventListener('click', (e) => {
+                            const wrap = document.getElementById('vg-gov-wrap');
+                            const dd = document.getElementById('vg-gov-dropdown');
+                            if (dd && !dd.classList.contains('hidden') && (!wrap || !wrap.contains(e.target))) {
+                                dd.classList.add('hidden');
+                            }
+                        });
+                    }
+                },
+
                 renderView_AnaliticoVisaoGeral(container) {
                     if(!app.hasAdminAccess('analitico_visao_geral')) return;
+                    if (app.admin && typeof app.admin._ensureHeadcountRHLoaded === 'function') {
+                        app.admin._ensureHeadcountRHLoaded();
+                    }
                     app.visaoGeralData = app.storage.normalizeVisaoGeralKeys(app.visaoGeralData || {});
                     const ignorados = Array.isArray(app.config.ignoredSetoresRH) ? app.config.ignoredSetoresRH : [];
                     const dePara = app.config.deParaSetoresVG || {};
@@ -31627,107 +31974,97 @@ storage: {
                     const metasSetoresMon = app.config.metasSetoresVG_Monitor || {};
                     const metasSetoresSup = app.config.metasSetoresVG_Supervisor || {};
 
-                    // Top Bar Header com input de meta específico do cargo
+                    // Top Bar inline compacto para parâmetro de meta (hierarquia 90/10 neutra)
                     let metaTopHtml = '';
                     if (cargoFilter === 'monitor') {
                         metaTopHtml = `
-                            <div class="flex items-center gap-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 shadow-sm" title="Regra padrão de monitorias por operador para MONITORES">
-                                <span class="text-[10px] font-black uppercase text-indigo-600 dark:text-indigo-400 whitespace-nowrap"><i class="fa-solid fa-headset mr-1"></i>Meta Monitor/Op:</span>
-                                <input type="number" min="0" step="1" value="${metaPadraoMon}" onchange="app.ui.salvarMetaSetorVG('__PADRAO__', this.value, 'monitor')" class="w-14 p-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-center text-xs font-black text-indigo-600 dark:text-indigo-400 outline-none focus:border-indigo-500">
+                            <div class="inline-flex items-center gap-1.5 h-8 bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 rounded-lg px-2.5" title="Regra padrão de monitorias por operador para MONITORES">
+                                <span class="text-[11px] font-semibold text-[#64748B] dark:text-slate-400 whitespace-nowrap">Meta Mon./Op:</span>
+                                <input type="number" min="0" step="1" value="${metaPadraoMon}" onchange="app.ui.salvarMetaSetorVG('__PADRAO__', this.value, 'monitor')" class="w-12 h-6 rounded bg-white dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-600 text-center text-xs font-bold text-[#0F172A] dark:text-white outline-none focus:border-slate-400 tabular-nums">
                             </div>
                         `;
                     } else if (cargoFilter === 'supervisor') {
                         metaTopHtml = `
-                            <div class="flex items-center gap-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 shadow-sm" title="Regra padrão de monitorias por operador para SUPERVISORES">
-                                <span class="text-[10px] font-black uppercase text-purple-600 dark:text-purple-400 whitespace-nowrap"><i class="fa-solid fa-user-tie mr-1"></i>Meta Supervisor/Op:</span>
-                                <input type="number" min="0" step="1" value="${metaPadraoSup}" onchange="app.ui.salvarMetaSetorVG('__PADRAO__', this.value, 'supervisor')" class="w-14 p-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-center text-xs font-black text-purple-600 dark:text-purple-400 outline-none focus:border-purple-500">
+                            <div class="inline-flex items-center gap-1.5 h-8 bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 rounded-lg px-2.5" title="Regra padrão de monitorias por operador para SUPERVISORES">
+                                <span class="text-[11px] font-semibold text-[#64748B] dark:text-slate-400 whitespace-nowrap">Meta Sup./Op:</span>
+                                <input type="number" min="0" step="1" value="${metaPadraoSup}" onchange="app.ui.salvarMetaSetorVG('__PADRAO__', this.value, 'supervisor')" class="w-12 h-6 rounded bg-white dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-600 text-center text-xs font-bold text-[#0F172A] dark:text-white outline-none focus:border-slate-400 tabular-nums">
                             </div>
                         `;
                     } else {
                         metaTopHtml = `
-                            <div class="flex items-center gap-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 shadow-sm" title="Metas padrão de Monitores e Supervisores somadas na visão consolidada">
-                                <div class="flex items-center gap-1">
-                                    <span class="text-[10px] font-black uppercase text-indigo-600 dark:text-indigo-400 whitespace-nowrap"><i class="fa-solid fa-headset mr-1"></i>Mon:</span>
-                                    <input type="number" min="0" step="1" value="${metaPadraoMon}" onchange="app.ui.salvarMetaSetorVG('__PADRAO__', this.value, 'monitor')" class="w-11 p-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-center text-xs font-black text-indigo-600 dark:text-indigo-400 outline-none focus:border-indigo-500" title="Meta Monitor/Op">
-                                </div>
-                                <span class="text-slate-300 dark:text-slate-600 font-bold">+</span>
-                                <div class="flex items-center gap-1">
-                                    <span class="text-[10px] font-black uppercase text-purple-600 dark:text-purple-400 whitespace-nowrap"><i class="fa-solid fa-user-tie mr-1"></i>Sup:</span>
-                                    <input type="number" min="0" step="1" value="${metaPadraoSup}" onchange="app.ui.salvarMetaSetorVG('__PADRAO__', this.value, 'supervisor')" class="w-11 p-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-center text-xs font-black text-purple-600 dark:text-purple-400 outline-none focus:border-purple-500" title="Meta Supervisor/Op">
-                                </div>
-                                <span class="text-slate-300 dark:text-slate-600 font-bold">=</span>
-                                <span class="text-xs font-black text-slate-700 dark:text-slate-200 tabular-nums" title="Meta Total Combinada por operador">${metaPadraoJunto}/op</span>
+                            <div class="inline-flex items-center gap-1.5 h-8 bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 rounded-lg px-2.5" title="Metas padrão de Monitores e Supervisores somadas na visão consolidada">
+                                <span class="text-[11px] font-semibold text-[#64748B] dark:text-slate-400 whitespace-nowrap">Mon:</span>
+                                <input type="number" min="0" step="1" value="${metaPadraoMon}" onchange="app.ui.salvarMetaSetorVG('__PADRAO__', this.value, 'monitor')" class="w-10 h-6 rounded bg-white dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-600 text-center text-xs font-bold text-[#0F172A] dark:text-white outline-none focus:border-slate-400 tabular-nums" title="Meta Monitor/Op">
+                                <span class="text-xs text-[#64748B]">+</span>
+                                <span class="text-[11px] font-semibold text-[#64748B] dark:text-slate-400 whitespace-nowrap">Sup:</span>
+                                <input type="number" min="0" step="1" value="${metaPadraoSup}" onchange="app.ui.salvarMetaSetorVG('__PADRAO__', this.value, 'supervisor')" class="w-10 h-6 rounded bg-white dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-600 text-center text-xs font-bold text-[#0F172A] dark:text-white outline-none focus:border-slate-400 tabular-nums" title="Meta Supervisor/Op">
+                                <span class="text-xs text-[#64748B]">=</span>
+                                <span class="text-xs font-bold text-[#0F172A] dark:text-white tabular-nums" title="Meta Total Combinada por operador">${metaPadraoJunto}/op</span>
                             </div>
                         `;
                     }
 
+                    const govPendTotal = qtdOrfaosQual + qtdPendentesOp;
+
                     let html = `
-                        <div class="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 p-6 mb-6 shadow-sm">
-                            <div class="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
-                                <div>
-                                    <div class="flex items-center gap-2 mb-1.5">
-                                        <span class="px-2.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-[10px] font-black uppercase tracking-widest border border-indigo-200/60 dark:border-indigo-800/60">
-                                            <i class="fa-solid fa-building-columns mr-1"></i> Inteligência Setorial • Governança
-                                        </span>
-                                    </div>
-                                    <h2 class="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">Visão Geral Executiva Setorial (RH vs Qualidade)</h2>
-                                    <p class="text-slate-500 dark:text-slate-400 text-xs md:text-sm mt-0.5">Triangulação corporativa de produtividade de monitorias, dimensionamento de metas e cobertura por operação.</p>
+                        <div class="bg-white dark:bg-slate-800/95 rounded-2xl border border-[#E2E8F0] dark:border-slate-700/80 px-5 py-3.5 mb-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                            <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
+                                <div class="min-w-0">
+                                    <h2 class="text-lg sm:text-xl font-bold text-[#0F172A] dark:text-white tracking-tight leading-snug">Visão Geral Executiva Setorial (RH vs Qualidade)</h2>
+                                    <p class="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">Produtividade de monitorias, metas e cobertura por operação.</p>
                                 </div>
 
-                                <!-- Barra de Ferramentas de Governança e Importação -->
-                                <div class="flex flex-wrap items-center gap-2.5 w-full xl:w-auto justify-start xl:justify-end">
-                                    <!-- Seletor Rápido de Mês Isolado (Igual ao Controle de Monitorias) -->
-                                    <div class="flex items-center gap-2 bg-indigo-50/80 dark:bg-slate-900 px-3.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800/80 shadow-xs" title="Mês de Referência dos Arquivos da Visão Geral Setorial">
-                                        <i class="fa-regular fa-calendar-days text-indigo-600 dark:text-indigo-400 text-xs"></i>
-                                        <span class="text-[10px] font-black uppercase text-indigo-700 dark:text-indigo-300">Mês:</span>
-                                        <input type="month" value="${app.currentMonth}" onchange="app.changeMonth(this.value)" class="bg-transparent text-xs font-black text-indigo-700 dark:text-indigo-200 outline-none uppercase cursor-pointer" title="Selecione o mês para alternar entre os arquivos e relatórios de cada período">
+                                <!-- Ações Split à Direita: Período + Governança Dropdown + Único CTA Primário -->
+                                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                    <label class="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 text-xs font-semibold text-[#0F172A] dark:text-slate-200 cursor-pointer hover:border-slate-300 transition" title="Mês de Referência dos Arquivos da Visão Setorial">
+                                        <i class="fa-regular fa-calendar-days text-[#64748B] text-xs"></i>
+                                        <input type="month" value="${app.currentMonth}" onchange="app.changeMonth(this.value)" class="bg-transparent text-xs font-semibold text-[#0F172A] dark:text-slate-100 outline-none cursor-pointer">
+                                    </label>
+
+                                    <div class="relative inline-block" id="vg-gov-wrap">
+                                        <button type="button" id="vg-gov-btn" onclick="event.stopPropagation(); app.ui.toggleVgGovDropdown()" class="h-9 px-3 rounded-lg bg-white dark:bg-slate-800 hover:bg-[#F8FAFC] dark:hover:bg-slate-700 text-[#0F172A] dark:text-slate-200 border border-[#E2E8F0] dark:border-slate-700 text-xs font-semibold transition flex items-center gap-2 cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.04)]" title="Ferramentas de governança e manutenção">
+                                            <i class="fa-solid fa-gear text-[#64748B] text-xs"></i>
+                                            <span>Governança</span>
+                                            ${govPendTotal > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 text-[10px] font-bold tabular-nums">${govPendTotal}</span>` : ''}
+                                            <i class="fa-solid fa-chevron-down text-[10px] text-[#64748B]"></i>
+                                        </button>
+
+                                        <div id="vg-gov-dropdown" class="hidden absolute right-0 mt-1.5 w-64 rounded-xl bg-white dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 shadow-lg py-1.5 z-50">
+                                            <button type="button" onclick="app.ui.toggleVgGovDropdown(true); app.ui.abrirModalDeParaVisaoGeral()" class="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#0F172A] dark:text-slate-200 hover:bg-[#F8FAFC] dark:hover:bg-slate-700/60 flex items-center justify-between gap-2 transition cursor-pointer">
+                                                <span class="flex items-center gap-2"><i class="fa-solid fa-link text-[#64748B] w-3.5 text-center"></i>DE/PARA Operações</span>
+                                                ${qtdOrfaosQual > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 text-[10px] font-bold tabular-nums">${qtdOrfaosQual}</span>` : ''}
+                                            </button>
+                                            <button type="button" onclick="app.ui.toggleVgGovDropdown(true); app.ui.abrirModalValidarOperadoresVG()" class="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#0F172A] dark:text-slate-200 hover:bg-[#F8FAFC] dark:hover:bg-slate-700/60 flex items-center justify-between gap-2 transition cursor-pointer">
+                                                <span class="flex items-center gap-2"><i class="fa-solid fa-user-check text-[#64748B] w-3.5 text-center"></i>Validar Cargo</span>
+                                                ${qtdPendentesOp > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 text-[10px] font-bold tabular-nums">${qtdPendentesOp}</span>` : ''}
+                                            </button>
+                                            <button type="button" onclick="app.ui.toggleVgGovDropdown(true); app.ui.abrirModalDebugMetasVG('todos')" class="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#0F172A] dark:text-slate-200 hover:bg-[#F8FAFC] dark:hover:bg-slate-700/60 flex items-center gap-2 transition cursor-pointer">
+                                                <i class="fa-solid fa-stethoscope text-[#64748B] w-3.5 text-center"></i>
+                                                <span>Diagnóstico (Metas 0%)</span>
+                                            </button>
+                                            <button type="button" onclick="app.ui.toggleVgGovDropdown(true); app.ui.abrirModalOcultosVisaoGeral()" class="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#0F172A] dark:text-slate-200 hover:bg-[#F8FAFC] dark:hover:bg-slate-700/60 flex items-center justify-between gap-2 transition cursor-pointer">
+                                                <span class="flex items-center gap-2"><i class="fa-solid fa-eye-slash text-[#64748B] w-3.5 text-center"></i>Ocultos</span>
+                                                <span class="text-[11px] font-semibold text-[#64748B] tabular-nums">(${ignorados.length})</span>
+                                            </button>
+                                        </div>
                                     </div>
 
-                                    <div class="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/90 dark:bg-slate-900/80 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
-                                        <button onclick="app.ui.abrirModalDebugMetasVG('todos')" class="h-9 px-3 rounded-lg bg-white dark:bg-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-amber-600 dark:text-amber-400 border border-slate-200/80 dark:border-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-xs" title="Auditar e Diagnosticar Operações com Progresso em 0%">
-                                            <i class="fa-solid fa-bug text-xs"></i>
-                                            <span>Diagnóstico</span>
-                                        </button>
-
-                                        <button onclick="app.ui.abrirModalValidarOperadoresVG()" class="relative h-9 px-3 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border ${qtdPendentesOp > 0 ? 'border-amber-400 text-amber-700 dark:text-amber-300 font-black' : 'border-slate-200/80 dark:border-slate-700 font-bold'} text-xs transition flex items-center gap-1.5 shadow-xs" title="Classificar aplicadores com cargo 'OPERADOR'">
-                                            <i class="fa-solid fa-user-check ${qtdPendentesOp > 0 ? 'text-amber-500' : 'text-slate-400'} text-xs"></i>
-                                            <span>Validar Cargo</span>
-                                            ${qtdPendentesOp > 0 ? `<span class="bg-amber-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full animate-pulse tabular-nums">${qtdPendentesOp}</span>` : ''}
-                                        </button>
-
-                                        <button onclick="app.ui.abrirModalDeParaVisaoGeral()" class="relative h-9 px-3 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border ${qtdOrfaosQual > 0 ? 'border-amber-400 text-amber-700 font-black' : 'border-slate-200/80 dark:border-slate-700 font-bold'} text-xs transition flex items-center gap-1.5 shadow-xs" title="Vincular Nomes de Operações via Tabela DE/PARA">
-                                            <i class="fa-solid fa-link text-slate-400 text-xs"></i>
-                                            <span>DE/PARA</span>
-                                            ${qtdOrfaosQual > 0 ? `<span class="bg-amber-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full animate-pulse tabular-nums">${qtdOrfaosQual}</span>` : ''}
-                                        </button>
-
-                                        <button onclick="app.ui.abrirModalOcultosVisaoGeral()" class="h-9 px-3 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-xs" title="Gerenciar operações ocultadas permanentemente">
-                                            <i class="fa-solid fa-eye-slash text-slate-400 text-xs"></i>
-                                            <span>Ocultos</span> <span class="text-[10px] text-slate-400 tabular-nums">(${ignorados.length})</span>
-                                        </button>
-                                    </div>
-
-                                    <label class="h-10 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-extrabold cursor-pointer transition-all shadow-sm flex items-center gap-2 text-xs tracking-wide shrink-0">
-                                        <i class="fa-solid fa-cloud-arrow-up text-sm"></i>
-                                        <span>Importar CSV Qualidade</span>
+                                    <label class="h-9 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-semibold cursor-pointer transition-all shadow-sm flex items-center gap-2 text-xs tracking-wide shrink-0">
+                                        <i class="fa-solid fa-cloud-arrow-up text-xs"></i>
+                                        <span>Importar CSV</span>
                                         <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.processarCSVVisaoGeral(this)" onclick="this.value = null">
                                     </label>
                                 </div>
                             </div>
                         </div>
                         ${qtdPendentesOp > 0 ? `
-                            <div class="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                                <div class="flex items-center gap-3">
-                                    <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                                        <i class="fa-solid fa-triangle-exclamation text-lg"></i>
-                                    </div>
-                                    <div>
-                                        <div class="text-xs font-black text-amber-800 dark:text-amber-200">Atenção: ${qtdPendentesOp} Aplicador(es) com Cargo "OPERADOR"</div>
-                                        <div class="text-xs text-amber-700/80 dark:text-amber-300/80 mt-0.5">Defina se atuam como Monitor ou Supervisor para que as metas sejam distribuídas corretamente. Fica gravado no banco.</div>
-                                    </div>
+                            <div class="mb-3 px-4 py-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-3">
+                                <div class="flex items-center gap-2.5 text-xs">
+                                    <i class="fa-solid fa-triangle-exclamation text-amber-600 dark:text-amber-400"></i>
+                                    <span class="font-semibold text-amber-900 dark:text-amber-200"><b>${qtdPendentesOp}</b> aplicador(es) com cargo "OPERADOR" aguardando definição entre Monitor e Supervisor.</span>
                                 </div>
-                                <button onclick="app.ui.abrirModalValidarOperadoresVG()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black shadow-md shadow-amber-500/20 transition flex items-center gap-2 shrink-0">
-                                    <i class="fa-solid fa-user-check"></i> Validar Operadores
+                                <button onclick="app.ui.abrirModalValidarOperadoresVG()" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-100/70 text-xs font-semibold transition cursor-pointer">
+                                    Validar Cargo
                                 </button>
                             </div>
                         ` : ''}
@@ -31880,6 +32217,27 @@ storage: {
                             });
                         });
 
+                        // Calcula cruzamento completo nominal: Operadores Avaliados x Cada Operador da Base de RH
+                        const cruzamentoRH = this._buildCruzamentoSetorialRHOperadores({
+                            cargoFilter,
+                            relatorioFinal,
+                            dePara,
+                            ignorados,
+                            qualidadeRaw
+                        });
+                        relatorioFinal.forEach(r => {
+                            const cov = cruzamentoRH.porSetor[r.setor];
+                            const hasSetorCov = Boolean(cov && (cov.avaliados > 0 || cov.rhTotal > 0));
+                            const covRh = cov ? cov.rhTotal : 0;
+                            r.opsRhTotal = (cruzamentoRH.hasFullNominalRH && covRh > 0) ? covRh : Math.max(covRh, r.hCount || 0);
+                            r.opsAvaliados = cov ? cov.avaliados : 0;
+                            r.opsSemMon = Math.max(0, r.opsRhTotal - r.opsAvaliados);
+                            r.coberturaOpsPct = (hasSetorCov && r.opsRhTotal > 0) ? Math.min(100, Math.round((r.opsAvaliados / r.opsRhTotal) * 100)) : 0;
+                            r.mediaMonPorOpAbrangido = r.opsAvaliados > 0 ? (r.realizadas / r.opsAvaliados) : 0;
+                            r.mediaMonPorOpBase = r.opsRhTotal > 0 ? (r.realizadas / r.opsRhTotal) : 0;
+                            r.hasAbrangenciaNominal = hasSetorCov && (r.opsAvaliados > 0 || cruzamentoRH.hasNominalRH);
+                        });
+
                         // KPIs Globais (sobre setores ativos não ocultos)
                         const totalSetores = relatorioFinal.length;
                         const totalHC = relatorioFinal.reduce((acc, r) => acc + r.hCount, 0);
@@ -31926,103 +32284,52 @@ storage: {
                             return b.hCount - a.hCount;
                         });
 
-                        // Resumo Executivo no Topo (KPIs Padronizados)
+                        // 2. Grade de KPIs: Faixa Única 4x1 Compacta (sem caixas de ícone grandes)
                         html += `
-                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                                <div class="bg-white dark:bg-slate-800/90 p-5 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm flex flex-col justify-between">
-                                    <div class="flex items-start justify-between gap-3">
-                                        <div>
-                                            <div class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Operações Ativas</div>
-                                            <div class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tabular-nums">${totalSetores}</div>
-                                        </div>
-                                        <div class="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center text-base shrink-0 border border-indigo-200/60 dark:border-indigo-800/50"><i class="fa-solid fa-layer-group"></i></div>
-                                    </div>
-                                    <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/60 flex justify-between items-center">
-                                        <span>Efetivo Mapeado (RH)</span>
-                                        <strong class="text-slate-800 dark:text-slate-200 tabular-nums">${totalHC} op.</strong>
-                                    </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+                                <div class="bg-white dark:bg-slate-800/95 py-3.5 px-4 rounded-xl border border-[#E2E8F0] dark:border-slate-700/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+                                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">Operações Ativas</div>
+                                    <div class="text-[22px] sm:text-2xl font-bold text-[#0F172A] dark:text-white tabular-nums mt-0.5 leading-tight">${totalSetores}</div>
+                                    <div class="text-xs text-[#64748B] dark:text-slate-400 mt-1 tabular-nums">${totalHC} op.</div>
                                 </div>
-                                <div class="bg-white dark:bg-slate-800/90 p-5 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm flex flex-col justify-between">
-                                    <div class="flex items-start justify-between gap-3">
-                                        <div>
-                                            <div class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Avaliações vs Meta</div>
-                                            <div class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tabular-nums">${totalRealizadas} <span class="text-sm font-semibold text-slate-400">/ ${totalMeta}</span></div>
-                                        </div>
-                                        <div class="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center text-base shrink-0 border border-blue-200/60 dark:border-blue-800/50"><i class="fa-solid fa-clipboard-check"></i></div>
-                                    </div>
-                                    <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/60 truncate" title="${subtituloMetaKpi}">${subtituloMetaKpi}</div>
+                                <div class="bg-white dark:bg-slate-800/95 py-3.5 px-4 rounded-xl border border-[#E2E8F0] dark:border-slate-700/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+                                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">Avaliações vs Meta</div>
+                                    <div class="text-[22px] sm:text-2xl font-bold text-[#0F172A] dark:text-white tabular-nums mt-0.5 leading-tight">${totalRealizadas} <span class="text-sm font-medium text-[#64748B]">/ ${totalMeta}</span></div>
+                                    <div class="text-xs text-[#64748B] dark:text-slate-400 mt-1 truncate" title="${subtituloMetaKpi}">${subtituloMetaKpi}</div>
                                 </div>
-                                <div class="bg-white dark:bg-slate-800/90 p-5 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm flex flex-col justify-between">
-                                    <div class="flex items-start justify-between gap-3">
-                                        <div>
-                                            <div class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Cobertura Global</div>
-                                            <div class="text-2xl md:text-3xl font-black ${parseFloat(pctGeral) >= 100 ? 'text-emerald-600 dark:text-emerald-400' : (parseFloat(pctGeral) >= 80 ? 'text-blue-600 dark:text-blue-400' : 'text-amber-600 dark:text-amber-400')} tabular-nums">${pctGeral}%</div>
-                                        </div>
-                                        <div class="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center text-base shrink-0 border border-emerald-200/60 dark:border-emerald-800/50"><i class="fa-solid fa-bullseye"></i></div>
-                                    </div>
-                                    <div class="w-full h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full mt-3 overflow-hidden">
-                                        <div class="h-full ${parseFloat(pctGeral) >= 100 ? 'bg-emerald-500' : 'bg-indigo-500'} rounded-full" style="width: ${Math.min(100, parseFloat(pctGeral))}%"></div>
-                                    </div>
+                                <div onclick="app.ui.abrirSetorialAbrangencia()" class="bg-white dark:bg-slate-800/95 py-3.5 px-4 rounded-xl border border-[#E2E8F0] dark:border-slate-700/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between cursor-pointer hover:border-[#CBD5E1] transition" title="Abrir lista de operações e abrangência">
+                                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">Cobertura Global</div>
+                                    <div class="text-[22px] sm:text-2xl font-bold text-[#0F172A] dark:text-white tabular-nums mt-0.5 leading-tight">${pctGeral}%</div>
+                                    <div class="text-xs text-[#64748B] dark:text-slate-400 mt-1 tabular-nums">${(cruzamentoRH.hasNominalRH || cruzamentoRH.totalAvaliadosGeral > 0) ? `${cruzamentoRH.coberturaEfetivaPct}% abrangidos (${cruzamentoRH.totalAvaliadosEfetivo} de ${cruzamentoRH.totalBaseEfetiva} op.)` : 'Ver abrangência por operação'}</div>
                                 </div>
-                                <div class="bg-white dark:bg-slate-800/90 p-5 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm flex flex-col justify-between">
-                                    <div class="flex items-start justify-between gap-3">
-                                        <div>
-                                            <div class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Nota Média Qualidade</div>
-                                            <div class="text-2xl md:text-3xl font-black ${parseFloat(mediaGeral) >= 90 ? 'text-emerald-600 dark:text-emerald-400' : (parseFloat(mediaGeral) >= 80 ? 'text-blue-600 dark:text-blue-400' : 'text-red-500')} tabular-nums">${mediaGeral}</div>
-                                        </div>
-                                        <div class="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center text-base shrink-0 border border-amber-200/60 dark:border-amber-800/50"><i class="fa-solid fa-star"></i></div>
-                                    </div>
-                                    <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/60">Média ponderada das operações</div>
+                                <div class="bg-white dark:bg-slate-800/95 py-3.5 px-4 rounded-xl border border-[#E2E8F0] dark:border-slate-700/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+                                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">Nota Média Qualidade</div>
+                                    <div class="text-[22px] sm:text-2xl font-bold text-[#0F172A] dark:text-white tabular-nums mt-0.5 leading-tight">${mediaGeral}</div>
+                                    <div class="text-xs text-[#64748B] dark:text-slate-400 mt-1">Média ponderada das operações</div>
                                 </div>
                             </div>
 
-                            <!-- Painel de Controle e Filtragem Setorial -->
-                            <div class="bg-white dark:bg-slate-800/90 p-5 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm mb-6 flex flex-col gap-4">
-                                <!-- Linha 1: Visão por Cargo + Regra de Meta Padrão + Busca -->
-                                <div class="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3">
-                                    <div class="flex flex-wrap items-center gap-3">
-                                        <div class="flex items-center gap-2">
-                                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-400 whitespace-nowrap"><i class="fa-solid fa-user-tag mr-1"></i>Visão por Cargo:</span>
-                                            <div class="flex rounded-xl bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200 dark:border-slate-700">
-                                                <button onclick="app.ui.setVisaoGeralCargoFilter('monitor')" class="px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition-all flex items-center gap-2 ${cargoFilter === 'monitor' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:text-indigo-600'}">
-                                                    <i class="fa-solid fa-headset text-[11px]"></i> Monitor <span class="px-1.5 py-0.5 rounded-full text-[10px] ${cargoFilter === 'monitor' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'} tabular-nums font-bold">${totalGeralMon}</span>
-                                                </button>
-                                                <button onclick="app.ui.setVisaoGeralCargoFilter('supervisor')" class="px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition-all flex items-center gap-2 ${cargoFilter === 'supervisor' ? 'bg-purple-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:text-purple-600'}">
-                                                    <i class="fa-solid fa-user-tie text-[11px]"></i> Supervisor <span class="px-1.5 py-0.5 rounded-full text-[10px] ${cargoFilter === 'supervisor' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'} tabular-nums font-bold">${totalGeralSup}</span>
-                                                </button>
-                                                <button onclick="app.ui.setVisaoGeralCargoFilter('junto')" class="px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition-all flex items-center gap-2 ${cargoFilter === 'junto' ? 'bg-slate-800 text-white dark:bg-slate-700 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:text-slate-800'}">
-                                                    <i class="fa-solid fa-users-viewfinder text-[11px]"></i> Consolidado <span class="px-1.5 py-0.5 rounded-full text-[10px] ${cargoFilter === 'junto' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'} tabular-nums font-bold">${totalGeralAvaliacoes}</span>
-                                                </button>
-                                            </div>
-                                        </div>
+                            <!-- 3. Toolbar Unificada de 2 Linhas (acoplada diretamente à tabela no modo Tabela) -->
+                            <div class="bg-white dark:bg-slate-800/95 rounded-2xl border border-[#E2E8F0] dark:border-slate-700/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${this.visaoGeralViewMode === 'table' && listaFiltrada.length > 0 ? 'overflow-hidden' : 'mb-4'}">
+                                <!-- Linha 1: Escopo (Segmented Control neutro) + Parâmetro & Ordenação -->
+                                <div class="px-4 py-2.5 border-b border-[#E2E8F0] dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
+                                    <div class="inline-flex flex-wrap items-center rounded-lg bg-[#F1F5F9] dark:bg-slate-900 p-1 gap-0.5">
+                                        <button type="button" onclick="app.ui.setVisaoGeralCargoFilter('monitor')" class="h-7 px-3 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer tabular-nums ${cargoFilter === 'monitor' ? 'bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white border border-[#E2E8F0] dark:border-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)]' : 'text-[#64748B] dark:text-slate-400 hover:text-[#0F172A] border border-transparent'}">
+                                            <span>Monitor</span><span class="text-[11px] font-bold opacity-75">(${totalGeralMon})</span>
+                                        </button>
+                                        <button type="button" onclick="app.ui.setVisaoGeralCargoFilter('supervisor')" class="h-7 px-3 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer tabular-nums ${cargoFilter === 'supervisor' ? 'bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white border border-[#E2E8F0] dark:border-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)]' : 'text-[#64748B] dark:text-slate-400 hover:text-[#0F172A] border border-transparent'}">
+                                            <span>Supervisor</span><span class="text-[11px] font-bold opacity-75">(${totalGeralSup})</span>
+                                        </button>
+                                        <button type="button" onclick="app.ui.setVisaoGeralCargoFilter('junto')" class="h-7 px-3 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer tabular-nums ${cargoFilter === 'junto' ? 'bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white border border-[#E2E8F0] dark:border-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)]' : 'text-[#64748B] dark:text-slate-400 hover:text-[#0F172A] border border-transparent'}">
+                                            <span>Consolidado</span><span class="text-[11px] font-bold opacity-75">(${totalGeralAvaliacoes})</span>
+                                        </button>
+                                    </div>
+
+                                    <div class="flex flex-wrap items-center gap-2.5">
                                         ${metaTopHtml}
-                                    </div>
-
-                                    <div class="relative flex-1 xl:max-w-sm">
-                                        <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                        <input type="text" value="${this.visaoGeralSearch || ''}" oninput="app.ui.visaoGeralSearch = this.value; app.ui.renderTab('analitico_visao_geral', true); const el = document.getElementById('vg-search-input'); if(el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); }" id="vg-search-input" placeholder="Filtrar operação ou setor..." class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none focus:border-indigo-500 dark:text-white">
-                                    </div>
-                                </div>
-
-                                <!-- Linha 2: Filtros Rápidos de Status + Ordenação + Alternador de Exibição -->
-                                <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-700/60">
-                                    <div class="flex flex-wrap items-center gap-1.5">
-                                        <span class="text-[10px] font-bold uppercase text-slate-400 mr-1"><i class="fa-solid fa-sliders mr-1"></i>Status:</span>
-                                        ${[
-                                            { id: 'todos', label: 'Todos (' + relatorioFinal.length + ')' },
-                                            { id: 'com_mon', label: 'Com Avaliação' },
-                                            { id: 'sem_mon', label: 'Zerados (0)' },
-                                            { id: 'batida', label: 'Meta >= 100%' },
-                                            { id: 'pendente', label: 'Abaixo da Meta' }
-                                        ].map(f => `
-                                            <button onclick="app.ui.visaoGeralFilterStatus = '${f.id}'; try{localStorage.setItem('soft_vg_status','${f.id}');}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all border ${this.visaoGeralFilterStatus === f.id ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'}">${f.label}</button>
-                                        `).join('')}
-                                    </div>
-
-                                    <div class="flex flex-wrap items-center gap-3">
-                                        <div class="flex items-center gap-2">
-                                            <span class="text-[10px] font-bold uppercase text-slate-400"><i class="fa-solid fa-arrow-down-wide-short mr-1"></i>Ordenar:</span>
-                                            <select onchange="app.ui.visaoGeralSort = this.value; try{localStorage.setItem('soft_vg_sort',this.value);}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="p-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer">
+                                        <div class="inline-flex items-center gap-1.5">
+                                            <span class="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">Ordenar:</span>
+                                            <select onchange="app.ui.visaoGeralSort = this.value; try{localStorage.setItem('soft_vg_sort',this.value);}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="h-8 px-2.5 rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 text-xs font-semibold text-[#0F172A] dark:text-slate-200 outline-none cursor-pointer">
                                                 <option value="realizadas_desc" ${sortKey === 'realizadas_desc' ? 'selected' : ''}>Mais Avaliações Realizadas</option>
                                                 <option value="pct_desc" ${sortKey === 'pct_desc' ? 'selected' : ''}>Maior % Atingimento</option>
                                                 <option value="pct_asc" ${sortKey === 'pct_asc' ? 'selected' : ''}>Menor % Atingimento (Críticos)</option>
@@ -32033,29 +32340,58 @@ storage: {
                                                 <option value="az" ${sortKey === 'az' ? 'selected' : ''}>Ordem Alfabética (A - Z)</option>
                                             </select>
                                         </div>
-
-                                        <div class="flex rounded-xl bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200 dark:border-slate-700">
-                                            <button onclick="app.ui.visaoGeralViewMode = 'cards'; try{localStorage.setItem('soft_vg_view','cards');}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${this.visaoGeralViewMode !== 'table' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-sm' : 'text-slate-500'}" title="Visualizar em Cards"><i class="fa-solid fa-grip mr-1"></i>Cards</button>
-                                            <button onclick="app.ui.visaoGeralViewMode = 'table'; try{localStorage.setItem('soft_vg_view','table');}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${this.visaoGeralViewMode === 'table' ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-sm' : 'text-slate-500'}" title="Visualizar em Tabela"><i class="fa-solid fa-table-list mr-1"></i>Tabela</button>
-                                        </div>
                                     </div>
                                 </div>
-                            </div>
+
+                                <!-- Linha 2: Busca Curta + Pills Leves (borda 1px) + Abas de Exibição -->
+                                <div class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 ${this.visaoGeralViewMode === 'table' && listaFiltrada.length > 0 ? 'border-b border-[#E2E8F0] dark:border-slate-700/80' : ''}">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <div class="relative w-full sm:w-[240px]">
+                                            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B] text-xs"></i>
+                                            <input type="text" value="${this.visaoGeralSearch || ''}" oninput="app.ui.visaoGeralSearch = this.value; app.ui.renderTab('analitico_visao_geral', true); const el = document.getElementById('vg-search-input'); if(el){ el.focus({preventScroll:true}); el.setSelectionRange(el.value.length, el.value.length); }" id="vg-search-input" placeholder="Filtrar operação..." class="w-full h-8 pl-8 pr-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 text-xs font-medium text-[#0F172A] dark:text-white placeholder:text-[#64748B] outline-none focus:border-slate-400">
+                                        </div>
+
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            ${[
+                                                { id: 'todos', label: 'Todos (' + relatorioFinal.length + ')' },
+                                                { id: 'com_mon', label: 'Com Avaliação' },
+                                                { id: 'sem_mon', label: 'Zerados' },
+                                                { id: 'batida', label: 'Meta >= 100%' },
+                                                { id: 'pendente', label: 'Abaixo da Meta' }
+                                            ].map(f => `
+                                                <button type="button" onclick="app.ui.visaoGeralFilterStatus = '${f.id}'; try{localStorage.setItem('soft_vg_status','${f.id}');}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="h-7 px-2.5 rounded-lg text-[11px] transition-all border cursor-pointer ${this.visaoGeralFilterStatus === f.id ? 'bg-[#F8FAFC] dark:bg-slate-700/70 text-[#0F172A] dark:text-white border-[#94A3B8] dark:border-slate-500 font-semibold' : 'bg-transparent text-[#64748B] dark:text-slate-400 border-[#E2E8F0] dark:border-slate-700 hover:border-[#CBD5E1] hover:text-[#0F172A] font-medium'}">${f.label}</button>
+                                            `).join('')}
+                                        </div>
+                                    </div>
+
+                                    <div class="inline-flex flex-wrap rounded-lg bg-[#F1F5F9] dark:bg-slate-900 p-1 gap-0.5">
+                                        <button type="button" onclick="app.ui.visaoGeralViewMode = 'table'; try{localStorage.setItem('soft_vg_view','table');}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="h-7 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${this.visaoGeralViewMode === 'table' ? 'bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white border border-[#E2E8F0] dark:border-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)]' : 'text-[#64748B] dark:text-slate-400 hover:text-[#0F172A] border border-transparent'}" title="Visualizar em Tabela"><i class="fa-solid fa-table-list text-[11px]"></i><span>Tabela</span></button>
+                                        <button type="button" onclick="app.ui.visaoGeralViewMode = 'cards'; try{localStorage.setItem('soft_vg_view','cards');}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="h-7 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${!['table', 'abrangencia', 'operadores'].includes(this.visaoGeralViewMode) ? 'bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white border border-[#E2E8F0] dark:border-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)]' : 'text-[#64748B] dark:text-slate-400 hover:text-[#0F172A] border border-transparent'}" title="Visualizar em Cards"><i class="fa-solid fa-grip text-[11px]"></i><span>Cards</span></button>
+                                        <button type="button" onclick="app.ui.visaoGeralViewMode = 'abrangencia'; try{localStorage.setItem('soft_vg_view','abrangencia');}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="h-7 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${this.visaoGeralViewMode === 'abrangencia' ? 'bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white border border-[#E2E8F0] dark:border-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)]' : 'text-[#64748B] dark:text-slate-400 hover:text-[#0F172A] border border-transparent'}" title="Lista de operações com operadores abrangidos, % e média de monitoria por operador"><i class="fa-solid fa-chart-bar text-[11px]"></i><span>Abrangência</span></button>
+                                        <button type="button" onclick="app.ui.visaoGeralViewMode = 'operadores'; try{localStorage.setItem('soft_vg_view','operadores');}catch(e){} app.ui.renderTab('analitico_visao_geral', true)" class="h-7 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${this.visaoGeralViewMode === 'operadores' ? 'bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white border border-[#E2E8F0] dark:border-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)]' : 'text-[#64748B] dark:text-slate-400 hover:text-[#0F172A] border border-transparent'}" title="Visão nominal colaborador a colaborador (Base RH x Avaliados)"><i class="fa-solid fa-users-rectangle text-[11px]"></i><span>Operadores</span>${(cruzamentoRH.hasNominalRH || cruzamentoRH.totalAvaliadosGeral > 0) ? `<span class="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#E2E8F0]/80 dark:bg-slate-700 text-[#0F172A] dark:text-slate-200 tabular-nums">${cruzamentoRH.totalAvaliadosEfetivo}/${cruzamentoRH.totalBaseEfetiva}</span>` : ''}</button>
+                                    </div>
+                                </div>
+                            ${this.visaoGeralViewMode === 'table' && listaFiltrada.length > 0 ? '' : '</div>'}
                         `;
 
-                        if (listaFiltrada.length === 0) {
-                            html += `<div class="p-12 text-center bg-white dark:bg-slate-800 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-slate-400 text-sm">Nenhuma operação encontrada para os filtros selecionados.</div>`;
+                        if (this.visaoGeralViewMode === 'abrangencia') {
+                            html += this._renderAbrangenciaOperacoesHtml(listaFiltrada, cruzamentoRH, cargoFilter, totalRealizadas, totalHC);
+                        } else if (this.visaoGeralViewMode === 'operadores') {
+                            html += this._renderCruzamentoSetorialOperadoresHtml(cruzamentoRH, relatorioFinal, cargoFilter, termoBusca);
+                        } else if (listaFiltrada.length === 0) {
+                            html += `<div class="p-12 text-center bg-white dark:bg-slate-800 rounded-2xl border border-dashed border-[#E2E8F0] dark:border-slate-700 text-[#64748B] text-sm">Nenhuma operação encontrada para os filtros selecionados.</div>`;
                         } else if (this.visaoGeralViewMode === 'table') {
-                            // MODO TABELA EXECUTIVA COMPACTA
+                            // MODO TABELA EXECUTIVA ACOPLADA À TOOLBAR
                             const labelCargoRegra = cargoFilter === 'monitor' ? 'Mon/Op' : (cargoFilter === 'supervisor' ? 'Sup/Op' : 'Total/Op');
                             html += `
-                                <div class="bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl rounded-3xl border border-white/75 dark:border-slate-700/80 shadow-sm overflow-hidden">
                                     <div class="overflow-x-auto custom-scrollbar">
                                         <table class="w-full text-left border-collapse text-sm">
-                                            <thead class="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                            <thead class="bg-[#F8FAFC] dark:bg-slate-900/60 border-b border-[#E2E8F0] dark:border-slate-700 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
                                                 <tr>
                                                     <th class="py-3.5 px-5">Operação / Setor</th>
                                                     <th class="py-3.5 px-4 text-center">Equipe (RH)</th>
+                                                    <th class="py-3.5 px-4 text-center">Abrangência</th>
+                                                    <th class="py-3.5 px-4 text-center">Média Mon./Op.</th>
                                                     <th class="py-3.5 px-4 text-center">Regra (${labelCargoRegra})</th>
                                                     <th class="py-3.5 px-4 text-center">Realizadas / Meta</th>
                                                     <th class="py-3.5 px-4 text-center">Média Qualidade</th>
@@ -32078,7 +32414,25 @@ storage: {
                                                             <div>${r.setor}</div>
                                                             ${r.origensVinculadas && r.origensVinculadas.length > 0 ? `<div class="text-[10px] font-bold text-indigo-500 mt-0.5"><i class="fa-solid fa-link mr-1"></i>DE: ${r.origensVinculadas.join(', ')}</div>` : ''}
                                                         </td>
-                                                        <td class="py-3.5 px-4 text-center"><span class="bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold px-2.5 py-1 rounded-lg tabular-nums">${r.hCount} op.</span></td>
+                                                        <td class="py-3.5 px-4 text-center">
+                                                            <span class="bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold px-2.5 py-1 rounded-lg tabular-nums">${r.hCount} op.</span>
+                                                        </td>
+                                                        <td class="py-3.5 px-4 text-center tabular-nums">
+                                                            ${r.opsAvaliados > 0 ? `
+                                                                <button type="button" onclick="app.ui.abrirSetorialOperadoresPorSetor('${sSafe}')" class="inline-flex flex-col items-center hover:underline cursor-pointer" title="Ver lista nominal desta operação">
+                                                                    <span class="text-xs font-black text-indigo-600 dark:text-indigo-400">${r.opsAvaliados} de ${r.opsRhTotal} (${r.coberturaOpsPct}%)</span>
+                                                                    <span class="text-[10px] text-slate-400 font-semibold">${r.opsSemMon} sem aval.</span>
+                                                                </button>
+                                                            ` : `<span class="text-[11px] font-semibold text-slate-400">${r.realizadas > 0 ? 'Reimporte CSV' : `0 de ${r.opsRhTotal} (0%)`}</span>`}
+                                                        </td>
+                                                        <td class="py-3.5 px-4 text-center tabular-nums">
+                                                            ${r.opsAvaliados > 0 ? `
+                                                                <div class="text-xs font-black text-slate-800 dark:text-white">${r.mediaMonPorOpAbrangido.toFixed(1).replace('.', ',')} <span class="text-[10px] font-semibold text-slate-400">mon./op.</span></div>
+                                                                <div class="text-[10px] text-slate-400 font-semibold">Base: ${r.mediaMonPorOpBase.toFixed(1).replace('.', ',')}</div>
+                                                            ` : `
+                                                                <div class="text-xs font-bold text-slate-600 dark:text-slate-300">${r.mediaMonPorOpBase.toFixed(1).replace('.', ',')} <span class="text-[10px] font-semibold text-slate-400">base</span></div>
+                                                            `}
+                                                        </td>
                                                         <td class="py-3.5 px-4 text-center">
                                                             ${cargoFilter === 'junto' ? `
                                                                 <span class="text-xs font-black text-slate-700 dark:text-slate-200 tabular-nums px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700" title="Mon: ${r.metaOpMon} + Sup: ${r.metaOpSup}">${r.metaPorOp}/op</span>
@@ -32175,13 +32529,24 @@ storage: {
                                             `}
                                         </div>
 
-                                        <div class="mt-auto pt-3 border-t border-slate-100 dark:border-slate-700/70">
-                                            <div class="flex justify-between items-center mb-1.5">
-                                                <span class="text-[10px] font-bold text-slate-400 uppercase">Atingimento da Meta</span>
-                                                <span class="text-xs font-black ${pctTextColor} tabular-nums">${r.pctMeta}%</span>
-                                            </div>
-                                            <div class="w-full h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
-                                                <div class="h-full ${barColor} rounded-full transition-all duration-500" style="width: ${Math.min(100, r.pctMetaNum)}%"></div>
+                                        <div class="mt-auto pt-3 border-t border-slate-100 dark:border-slate-700/70 space-y-2">
+                                            <button type="button" onclick="${r.opsAvaliados > 0 || cruzamentoRH.hasNominalRH ? `app.ui.abrirSetorialOperadoresPorSetor('${sSafe}')` : `app.ui.abrirSetorialAbrangencia()`}" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/80 transition cursor-pointer tabular-nums" title="Ver operadores abrangidos e média de monitoria por operador">
+                                                ${r.opsAvaliados > 0 ? `
+                                                    <span><i class="fa-solid fa-user-check mr-1"></i>Abrangidos: ${r.opsAvaliados}/${r.opsRhTotal} (${r.coberturaOpsPct}%) &bull; ${r.mediaMonPorOpAbrangido.toFixed(1).replace('.', ',')} mon/op</span>
+                                                    <span class="font-black">&rarr;</span>
+                                                ` : `
+                                                    <span><i class="fa-solid fa-users mr-1"></i>Média base: ${r.mediaMonPorOpBase.toFixed(1).replace('.', ',')} mon/op (${r.opsRhTotal} op.)</span>
+                                                    <span class="font-black">${r.realizadas > 0 ? 'Abrang.' : '0%'}</span>
+                                                `}
+                                            </button>
+                                            <div>
+                                                <div class="flex justify-between items-center mb-1.5">
+                                                    <span class="text-[10px] font-bold text-slate-400 uppercase">Atingimento da Meta</span>
+                                                    <span class="text-xs font-black ${pctTextColor} tabular-nums">${r.pctMeta}%</span>
+                                                </div>
+                                                <div class="w-full h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
+                                                    <div class="h-full ${barColor} rounded-full transition-all duration-500" style="width: ${Math.min(100, r.pctMetaNum)}%"></div>
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
@@ -32192,6 +32557,862 @@ storage: {
                     }
 
                     container.innerHTML = html;
+                },
+
+                visaoGeralOpSetorFilter: 'TODOS',
+                visaoGeralOpStatusFilter: 'todos',
+                visaoGeralOpSort: 'zerados_first',
+
+                abrirSetorialAbrangencia() {
+                    this.visaoGeralViewMode = 'abrangencia';
+                    try { localStorage.setItem('soft_vg_view', 'abrangencia'); } catch (e) {}
+                    this.renderTab('analitico_visao_geral', true);
+                },
+
+                abrirSetorialOperadoresPorSetor(setor = 'TODOS') {
+                    this.visaoGeralViewMode = 'operadores';
+                    this.visaoGeralOpSetorFilter = setor || 'TODOS';
+                    try { localStorage.setItem('soft_vg_view', 'operadores'); } catch (e) {}
+                    this.renderTab('analitico_visao_geral', true);
+                },
+
+                _buildCruzamentoSetorialRHOperadores({ cargoFilter, relatorioFinal, dePara, ignorados, qualidadeRaw }) {
+                    const normTxt = (s) => (app.utils && typeof app.utils.fixEncoding === 'function' ? app.utils.fixEncoding(String(s || '')) : String(s || ''))
+                        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+                    const normMat = (m) => {
+                        const raw = String(m || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+                        return raw.replace(/^0+/, '') || raw;
+                    };
+                    const cleanNomeMatch = (n) => {
+                        let s = normTxt(n).replace(/^\d+\s*[-–—]\s*/, '');
+                        if (s.includes(',')) {
+                            const pts = s.split(',').map(x => x.trim()).filter(Boolean);
+                            if (pts.length >= 2) s = `${pts.slice(1).join(' ')} ${pts[0]}`.trim();
+                        }
+                        return s.replace(/[^A-Z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+                    };
+
+                    const setorMetaMap = new Map();
+                    (relatorioFinal || []).forEach(r => setorMetaMap.set(r.setor, r));
+
+                    // 1. Coleta Avaliações Nominais (CSV da Visão Setorial, Controle de Monitorias ou Apresentação)
+                    const avalMap = new Map();
+                    const matToNomeBridge = { ...(app.config?.rhNomePorMatricula || {}) };
+                    const nomeToMatBridge = { ...(app.config?.rhMatriculaPorNome || {}) };
+                    if (Object.keys(matToNomeBridge).length === 0) {
+                        try {
+                            const lsMap = localStorage.getItem('soft_rh_nome_por_matricula');
+                            if (lsMap) Object.assign(matToNomeBridge, JSON.parse(lsMap) || {});
+                        } catch (e) {}
+                    }
+                    if (app.analiseCSVDinamicoData?.consolidado?.rhNomePorMatricula) {
+                        Object.entries(app.analiseCSVDinamicoData.consolidado.rhNomePorMatricula).forEach(([k, v]) => {
+                            if (!matToNomeBridge[k] && v) matToNomeBridge[k] = v;
+                        });
+                    }
+                    Object.values(app.apresentacoesList || {}).forEach(ap => {
+                        const rnm = ap && ap.consolidado && ap.consolidado.rhNomePorMatricula;
+                        if (rnm && typeof rnm === 'object') {
+                            Object.entries(rnm).forEach(([k, v]) => {
+                                if (!matToNomeBridge[k] && v) matToNomeBridge[k] = v;
+                            });
+                        }
+                    });
+
+                    const registerAval = ({ setor, nome, matricula, monCount, monSoma, supCount, supSoma, totCount, totSoma, source }) => {
+                        const setorDest = dePara[setor] || setor;
+                        const safeS = app.storage ? app.storage.sanitizeFirebaseKey(setorDest) : setorDest;
+                        const upperS = normTxt(setorDest);
+                        if (ignorados.includes(setorDest) || ignorados.includes(safeS) || ignorados.includes(upperS)) return;
+
+                        let matClean = normMat(matricula);
+                        let nomeClean = cleanNomeMatch(nome);
+                        if (!matClean && nomeClean && nomeToMatBridge[nomeClean]) matClean = normMat(nomeToMatBridge[nomeClean]);
+                        if (!nomeClean && matClean && matToNomeBridge[matClean]) nomeClean = cleanNomeMatch(matToNomeBridge[matClean]);
+                        const key = matClean ? `M:${matClean}` : `N:${nomeClean}`;
+                        if (!key || key === 'M:' || key === 'N:') return;
+
+                        const prev = avalMap.get(key) || {
+                            key,
+                            nome: nomeClean || matClean,
+                            matricula: String(matricula || matClean || '').trim(),
+                            setor: setorDest,
+                            monCount: 0,
+                            monSoma: 0,
+                            supCount: 0,
+                            supSoma: 0,
+                            totCount: 0,
+                            totSoma: 0,
+                            source
+                        };
+                        prev.monCount += (monCount || 0);
+                        prev.monSoma += (monSoma || 0);
+                        prev.supCount += (supCount || 0);
+                        prev.supSoma += (supSoma || 0);
+                        prev.totCount += (totCount || 0);
+                        prev.totSoma += (totSoma || 0);
+                        if (!prev.setor && setorDest) prev.setor = setorDest;
+                        avalMap.set(key, prev);
+                    };
+
+                    let evalSource = 'none';
+                    let hasSetorialNominal = false;
+                    Object.entries(qualidadeRaw || {}).forEach(([sQual, item]) => {
+                        if (!item || !item.operadores || typeof item.operadores !== 'object') return;
+                        const entries = Object.values(item.operadores);
+                        if (entries.length > 0) hasSetorialNominal = true;
+                        entries.forEach(op => {
+                            if (!op) return;
+                            registerAval({
+                                setor: sQual,
+                                nome: op.nome,
+                                matricula: op.matricula,
+                                monCount: op.monitor?.count || 0,
+                                monSoma: op.monitor?.somaNotas || 0,
+                                supCount: op.supervisor?.count || 0,
+                                supSoma: op.supervisor?.somaNotas || 0,
+                                totCount: op.count || 0,
+                                totSoma: op.somaNotas || 0,
+                                source: 'csv_setorial'
+                            });
+                        });
+                    });
+
+                    if (hasSetorialNominal) {
+                        evalSource = 'csv_setorial';
+                    } else if (app.monitoriasData && app.monitoriasData.detalhes && Array.isArray(app.monitoriasData.detalhes.linhas) && app.monitoriasData.detalhes.linhas.length > 0) {
+                        evalSource = 'monitorias_linhas';
+                        app.monitoriasData.detalhes.linhas.forEach(l => {
+                            if (!l || !l.operador) return;
+                            const isSup = /sup|gest|coord|lider/i.test(String(l.cargoAplicador || l.cargo || ''));
+                            const nota = Number(l.nota) || 0;
+                            const sRaw = String(l.operacao || l.setor || 'GERAL').toUpperCase().trim();
+                            registerAval({
+                                setor: sRaw,
+                                nome: l.operador,
+                                matricula: l.matriculaOperador || l.matricula || '',
+                                monCount: isSup ? 0 : 1,
+                                monSoma: isSup ? 0 : nota,
+                                supCount: isSup ? 1 : 0,
+                                supSoma: isSup ? nota : 0,
+                                totCount: 1,
+                                totSoma: nota,
+                                source: 'monitorias_linhas'
+                            });
+                        });
+                    } else if (app.analiseCSVDinamicoData?.consolidado?.operadores) {
+                        evalSource = 'apresentacao_resultados';
+                        Object.values(app.analiseCSVDinamicoData.consolidado.operadores).forEach(op => {
+                            if (!op || !op.nome) return;
+                            const avals = Array.isArray(op.avaliacoes) ? op.avaliacoes : [];
+                            const tot = avals.length || (Array.isArray(op.notas) ? op.notas.length : 0);
+                            const soma = avals.length
+                                ? avals.reduce((s, a) => s + (Number(a.nota) || 0), 0)
+                                : (Array.isArray(op.notas) ? op.notas.reduce((s, n) => s + (Number(n) || 0), 0) : 0);
+                            if (tot > 0) {
+                                registerAval({
+                                    setor: String(op.setor || 'GERAL').toUpperCase(),
+                                    nome: op.nome,
+                                    matricula: op.matricula || '',
+                                    monCount: tot,
+                                    monSoma: soma,
+                                    supCount: 0,
+                                    supSoma: 0,
+                                    totCount: tot,
+                                    totSoma: soma,
+                                    source: 'apresentacao_resultados'
+                                });
+                            }
+                        });
+                    }
+
+                    // Índices rápidos de busca das avaliações
+                    const avalByMat = new Map();
+                    const avalByName = new Map();
+                    avalMap.forEach(av => {
+                        const m = normMat(av.matricula);
+                        if (m) avalByMat.set(m, av);
+                        const n = cleanNomeMatch(av.nome);
+                        if (n) avalByName.set(n, av);
+                    });
+
+                    // 2. Coleta Base Nominal do RH (mês ativo -> geral -> localStorage -> reconstrução automática via rhNomePorMatricula/apresentações -> fallback avalMap)
+                    let rhOps = [];
+                    let rhSourceType = 'none';
+                    if (app.config?.rhOperadoresPorMes && Array.isArray(app.config.rhOperadoresPorMes[app.currentMonth]) && app.config.rhOperadoresPorMes[app.currentMonth].length > 0) {
+                        rhOps = app.config.rhOperadoresPorMes[app.currentMonth];
+                        rhSourceType = 'full_rh';
+                    } else if (Array.isArray(app.config?.rhOperadores) && app.config.rhOperadores.length > 0) {
+                        rhOps = app.config.rhOperadores;
+                        rhSourceType = 'full_rh';
+                    } else {
+                        try {
+                            const lsRh = localStorage.getItem('soft_rh_operadores_backup');
+                            const parsedRh = lsRh ? JSON.parse(lsRh) : [];
+                            if (Array.isArray(parsedRh) && parsedRh.length > 0) {
+                                rhOps = parsedRh;
+                                rhSourceType = 'full_rh';
+                                if (app.config) app.config.rhOperadores = parsedRh;
+                            }
+                        } catch (e) {}
+                    }
+
+                    // 2b. Constrói índice unificado de operação (avaliações, apresentações, usuários, outros meses de RH e supervisores)
+                    const setorHintByKey = new Map();
+                    const supOpsCount = new Map();
+                    const addSupHint = (supName, secName) => {
+                        const sKey = cleanNomeMatch(supName);
+                        const sec = normTxt(secName || '');
+                        if (!sKey || !sec || sec.startsWith('SEM OPERAC')) return;
+                        if (!supOpsCount.has(sKey)) supOpsCount.set(sKey, new Set());
+                        supOpsCount.get(sKey).add(dePara[sec] || sec);
+                    };
+
+                    avalMap.forEach(av => {
+                        if (!av || !av.setor) return;
+                        const sNorm = normTxt(av.setor);
+                        if (!sNorm || sNorm.startsWith('SEM OPERAC')) return;
+                        const m = normMat(av.matricula);
+                        const n = cleanNomeMatch(av.nome);
+                        if (m) setorHintByKey.set(`M:${m}`, sNorm);
+                        if (n) setorHintByKey.set(`N:${n}`, sNorm);
+                    });
+                    Object.values(app.apresentacoesList || {}).forEach(ap => {
+                        const secDef = normTxt(ap?.setor || '');
+                        const opsObj = ap?.consolidado?.operadores;
+                        if (opsObj && typeof opsObj === 'object') {
+                            Object.values(opsObj).forEach(op => {
+                                const sec = normTxt(op?.setor || secDef || '');
+                                if (!sec || sec.startsWith('SEM OPERAC')) return;
+                                const m = normMat(op?.matricula);
+                                const n = cleanNomeMatch(op?.nome);
+                                const dest = dePara[sec] || sec;
+                                if (m && !setorHintByKey.has(`M:${m}`)) setorHintByKey.set(`M:${m}`, dest);
+                                if (n && !setorHintByKey.has(`N:${n}`)) setorHintByKey.set(`N:${n}`, dest);
+                            });
+                        }
+                        const rankArr = ap?.consolidado?.rankOperadores;
+                        if (Array.isArray(rankArr)) {
+                            rankArr.forEach(op => {
+                                const sec = normTxt(op?.setor || secDef || '');
+                                if (!sec || sec.startsWith('SEM OPERAC')) return;
+                                const m = normMat(op?.matricula);
+                                const n = cleanNomeMatch(op?.nome);
+                                const dest = dePara[sec] || sec;
+                                if (m && !setorHintByKey.has(`M:${m}`)) setorHintByKey.set(`M:${m}`, dest);
+                                if (n && !setorHintByKey.has(`N:${n}`)) setorHintByKey.set(`N:${n}`, dest);
+                            });
+                        }
+                    });
+                    (app.users || []).forEach(u => {
+                        const sec = normTxt(u?.operacao || u?.setor || '');
+                        if (!sec || sec.startsWith('SEM OPERAC')) return;
+                        const dest = dePara[sec] || sec;
+                        const m = normMat(u?.matricula);
+                        const n = cleanNomeMatch(u?.nome);
+                        if (m && !setorHintByKey.has(`M:${m}`)) setorHintByKey.set(`M:${m}`, dest);
+                        if (n && !setorHintByKey.has(`N:${n}`)) setorHintByKey.set(`N:${n}`, dest);
+                        if (u?.supervisor) addSupHint(u.supervisor, dest);
+                        if (/sup|lider|gestor|coord/i.test(String(u?.cargo || u?.tipoAcesso || ''))) addSupHint(u?.nome, dest);
+                    });
+                    Object.values(app.config?.rhOperadoresPorMes || {}).forEach(arr => {
+                        if (!Array.isArray(arr)) return;
+                        arr.forEach(op => {
+                            const sec = normTxt(op?.setor || '');
+                            if (!sec || sec.startsWith('SEM OPERAC')) return;
+                            const dest = dePara[sec] || sec;
+                            const m = normMat(op?.matricula);
+                            const n = cleanNomeMatch(op?.nome);
+                            if (m && !setorHintByKey.has(`M:${m}`)) setorHintByKey.set(`M:${m}`, dest);
+                            if (n && !setorHintByKey.has(`N:${n}`)) setorHintByKey.set(`N:${n}`, dest);
+                            if (op?.supervisor) addSupHint(op.supervisor, dest);
+                        });
+                    });
+
+                    const supToSetorMap = new Map();
+                    supOpsCount.forEach((secSet, supKey) => {
+                        if (secSet.size === 1) {
+                            supToSetorMap.set(supKey, Array.from(secSet)[0]);
+                        }
+                    });
+
+                    if (rhOps.length === 0 && Object.keys(matToNomeBridge).length > 0) {
+                        const dedupLegacy = new Map();
+                        const tempoMap = app.config?.tempoDeCasa || {};
+                        Object.entries(matToNomeBridge).forEach(([matRaw, nomeRaw]) => {
+                            const nomeClean = cleanNomeMatch(nomeRaw);
+                            const matSemZero = normMat(matRaw);
+                            if (!matSemZero && !nomeClean) return;
+                            const dedupKey = matSemZero ? `M:${matSemZero}` : `N:${nomeClean}`;
+                            const matTxt = String(matRaw || '').trim();
+                            const prev = dedupLegacy.get(dedupKey);
+                            // Prefere a matrícula mais informativa (ex.: 6 dígitos / original)
+                            if (prev && prev.matricula.length >= matTxt.length) return;
+                            const diasRaw = tempoMap[matTxt] ?? tempoMap[matSemZero] ?? tempoMap[nomeClean] ?? tempoMap[String(nomeRaw || '').trim()];
+                            const setorHint = setorHintByKey.get(`M:${matSemZero}`) || setorHintByKey.get(`N:${nomeClean}`) || '';
+                            dedupLegacy.set(dedupKey, {
+                                matricula: matTxt || matSemZero,
+                                nome: String(nomeRaw || matTxt).trim(),
+                                setor: setorHint,
+                                supervisor: '',
+                                diasCasa: (diasRaw !== undefined && diasRaw !== null && !isNaN(Number(diasRaw))) ? Number(diasRaw) : null
+                            });
+                        });
+                        if (dedupLegacy.size > 0) {
+                            rhOps = Array.from(dedupLegacy.values());
+                            rhSourceType = 'reconstructed_rh';
+                        }
+                    }
+
+                    const hasFullNominalRH = (rhSourceType === 'full_rh');
+                    let hasNominalRH = (rhSourceType === 'full_rh' || rhSourceType === 'reconstructed_rh');
+
+                    const matchedAvalKeys = new Set();
+                    const porSetor = {};
+                    const rows = [];
+
+                    const pickCountAndSoma = (av) => {
+                        if (!av) return { real: 0, soma: 0 };
+                        if (cargoFilter === 'monitor') return { real: av.monCount, soma: av.monSoma };
+                        if (cargoFilter === 'supervisor') return { real: av.supCount, soma: av.supSoma };
+                        return { real: av.totCount, soma: av.totSoma };
+                    };
+
+                    rhOps.forEach(rh => {
+                        if (!rh) return;
+                        const matKey = normMat(rh.matricula);
+                        const nomeClean = cleanNomeMatch(rh.nome);
+                        const nomeBridgeMat = nomeClean && nomeToMatBridge[nomeClean] ? normMat(nomeToMatBridge[nomeClean]) : '';
+                        const av = (matKey && avalByMat.get(matKey))
+                            || (nomeBridgeMat && avalByMat.get(nomeBridgeMat))
+                            || (nomeClean && avalByName.get(nomeClean))
+                            || null;
+
+                        if (av) matchedAvalKeys.add(av.key);
+
+                        const rawRhSetor = normTxt(rh.setor || '');
+                        const isPlaceholderSetor = !rawRhSetor || rawRhSetor.startsWith('SEM OPERAC');
+                        let setorResolvido = !isPlaceholderSetor ? (dePara[rawRhSetor] || rawRhSetor) : '';
+                        if (!setorResolvido && av && av.setor && !normTxt(av.setor).startsWith('SEM OPERAC')) {
+                            setorResolvido = av.setor;
+                        }
+                        if (!setorResolvido && matKey) setorResolvido = setorHintByKey.get(`M:${matKey}`) || '';
+                        if (!setorResolvido && nomeBridgeMat) setorResolvido = setorHintByKey.get(`M:${nomeBridgeMat}`) || '';
+                        if (!setorResolvido && nomeClean) setorResolvido = setorHintByKey.get(`N:${nomeClean}`) || '';
+                        if (!setorResolvido && rh.supervisor) {
+                            const supKey = cleanNomeMatch(rh.supervisor);
+                            if (supKey && supToSetorMap.has(supKey)) setorResolvido = supToSetorMap.get(supKey);
+                        }
+                        const setorLimpo = normTxt(setorResolvido || 'SEM OPERAÇÃO');
+                        const safeS = app.storage ? app.storage.sanitizeFirebaseKey(setorLimpo) : setorLimpo;
+                        if (ignorados.includes(setorLimpo) || ignorados.includes(safeS)) return;
+
+                        const { real, soma } = pickCountAndSoma(av);
+                        const setorMeta = setorMetaMap.get(setorLimpo);
+                        const metaPorOp = setorMeta ? Number(setorMeta.metaPorOp || 2) : (cargoFilter === 'supervisor' ? 4 : (cargoFilter === 'junto' ? 6 : 2));
+                        const faltam = Math.max(0, metaPorOp - real);
+                        const mediaNota = real > 0 ? (soma / real) : null;
+                        const statusKey = real === 0 ? 'nao_avaliado' : (real >= metaPorOp ? 'meta_batida' : 'parcial');
+
+                        if (!porSetor[setorLimpo]) {
+                            porSetor[setorLimpo] = { rhTotal: 0, avaliados: 0, semAval: 0, metaBatida: 0 };
+                        }
+                        porSetor[setorLimpo].rhTotal++;
+                        if (real > 0) porSetor[setorLimpo].avaliados++;
+                        else porSetor[setorLimpo].semAval++;
+                        if (real >= metaPorOp && metaPorOp > 0) porSetor[setorLimpo].metaBatida++;
+
+                        rows.push({
+                            matricula: rh.matricula || '-',
+                            nome: rh.nome || rh.matricula || '-',
+                            setor: setorLimpo,
+                            supervisor: rh.supervisor || '',
+                            diasCasa: rh.diasCasa !== undefined && rh.diasCasa !== null ? Number(rh.diasCasa) : null,
+                            monCount: av ? av.monCount : 0,
+                            supCount: av ? av.supCount : 0,
+                            realizadas: real,
+                            metaPorOp,
+                            faltam,
+                            mediaNota,
+                            statusKey
+                        });
+                    });
+
+                    // Avaliados fora da Base de RH atual
+                    const foraRhRows = [];
+                    avalMap.forEach(av => {
+                        if (matchedAvalKeys.has(av.key)) return;
+                        const { real, soma } = pickCountAndSoma(av);
+                        if (real <= 0) return;
+                        const setorMeta = setorMetaMap.get(av.setor);
+                        const metaPorOp = setorMeta ? Number(setorMeta.metaPorOp || 2) : 2;
+                        foraRhRows.push({
+                            matricula: av.matricula || '-',
+                            nome: av.nome,
+                            setor: av.setor || 'NÃO IDENTIFICADO',
+                            supervisor: '',
+                            diasCasa: null,
+                            monCount: av.monCount,
+                            supCount: av.supCount,
+                            realizadas: real,
+                            metaPorOp,
+                            faltam: Math.max(0, metaPorOp - real),
+                            mediaNota: soma / real,
+                            statusKey: 'fora_rh'
+                        });
+                    });
+
+                    // Contabiliza avaliados únicos por setor usando avalMap + headcountRH
+                    const avalCountPorSetorGeral = {};
+                    let totalAvaliadosGeral = 0;
+                    avalMap.forEach(av => {
+                        const { real } = pickCountAndSoma(av);
+                        if (real <= 0) return;
+                        totalAvaliadosGeral++;
+                        const sDest = normTxt(av.setor || 'SEM OPERAÇÃO');
+                        avalCountPorSetorGeral[sDest] = (avalCountPorSetorGeral[sDest] || 0) + 1;
+                    });
+                    Object.entries(avalCountPorSetorGeral).forEach(([sDest, cnt]) => {
+                        if (!porSetor[sDest]) {
+                            const sMeta = setorMetaMap.get(sDest);
+                            const hc = sMeta ? Number(sMeta.hCount || 0) : 0;
+                            porSetor[sDest] = { rhTotal: hc, avaliados: cnt, semAval: Math.max(0, hc - cnt), metaBatida: 0 };
+                        } else if (!hasFullNominalRH && porSetor[sDest].avaliados === 0) {
+                            porSetor[sDest].avaliados = cnt;
+                        }
+                    });
+
+                    const totalHeadcountAtivo = (relatorioFinal || []).reduce((acc, r) => acc + Number(r.hCount || 0), 0);
+
+                    // Caso ainda não haja lista RH nominal nem dicionário rhNomePorMatricula, promove os avaliados conhecidos para exibição nominal imediata (sem tela bloqueada)
+                    if (!hasNominalRH && avalMap.size > 0) {
+                        rhSourceType = 'aval_only';
+                        hasNominalRH = true;
+                        avalMap.forEach(av => {
+                            const { real, soma } = pickCountAndSoma(av);
+                            if (real <= 0) return;
+                            const sDest = normTxt(av.setor || 'SEM OPERAÇÃO');
+                            const setorMeta = setorMetaMap.get(sDest);
+                            const metaPorOp = setorMeta ? Number(setorMeta.metaPorOp || 2) : (cargoFilter === 'supervisor' ? 4 : (cargoFilter === 'junto' ? 6 : 2));
+                            rows.push({
+                                matricula: av.matricula || '-',
+                                nome: av.nome || av.matricula || '-',
+                                setor: sDest,
+                                supervisor: '',
+                                diasCasa: null,
+                                monCount: av.monCount,
+                                supCount: av.supCount,
+                                realizadas: real,
+                                metaPorOp,
+                                faltam: Math.max(0, metaPorOp - real),
+                                mediaNota: soma / real,
+                                statusKey: real >= metaPorOp ? 'meta_batida' : 'parcial'
+                            });
+                        });
+                    }
+
+                    const totalRhOps = rows.length;
+                    const totalAvaliadosRh = rows.filter(r => r.realizadas > 0).length;
+                    const totalSemMon = rows.filter(r => r.realizadas === 0).length;
+                    const totalParcial = rows.filter(r => r.statusKey === 'parcial').length;
+                    const totalMetaBatida = rows.filter(r => r.statusKey === 'meta_batida').length;
+
+                    const totalBaseEfetiva = hasFullNominalRH ? totalRhOps : Math.max(totalHeadcountAtivo, totalRhOps);
+                    const totalAvaliadosEfetivo = hasFullNominalRH ? totalAvaliadosRh : totalAvaliadosGeral;
+                    const coberturaNominalPct = totalBaseEfetiva > 0 ? Math.min(100, Math.round((totalAvaliadosEfetivo / totalBaseEfetiva) * 100)) : 0;
+                    const coberturaEfetivaPct = totalBaseEfetiva > 0 ? Math.min(100, Math.round((totalAvaliadosEfetivo / totalBaseEfetiva) * 100)) : 0;
+
+                    this._lastCruzamentoSetorialRH = {
+                        hasNominalRH,
+                        hasFullNominalRH,
+                        rhSourceType,
+                        evalSource,
+                        porSetor,
+                        rows,
+                        foraRhRows,
+                        totalRhOps,
+                        totalAvaliadosRh,
+                        totalAvaliadosGeral,
+                        totalBaseEfetiva,
+                        totalAvaliadosEfetivo,
+                        coberturaEfetivaPct,
+                        totalSemMon,
+                        totalParcial,
+                        totalMetaBatida,
+                        coberturaNominalPct
+                    };
+                    return this._lastCruzamentoSetorialRH;
+                },
+
+                _renderAbrangenciaOperacoesHtml(listaFiltrada, cruzamento, cargoFilter, totalRealizadas, totalHC) {
+                    const esc = (app.utils && typeof app.utils.escapeHtml === 'function')
+                        ? app.utils.escapeHtml
+                        : (v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+                    const fmtNum = (n, dec = 1) => Number(n || 0).toFixed(dec).replace('.', ',');
+                    const baseTotalOp = cruzamento.totalBaseEfetiva > 0 ? cruzamento.totalBaseEfetiva : totalHC;
+                    const abrangTotalOp = cruzamento.totalAvaliadosEfetivo;
+                    const pctGlobalAbr = baseTotalOp > 0 ? Math.min(100, Math.round((abrangTotalOp / baseTotalOp) * 100)) : 0;
+                    const mediaMonPorOpAbrGlobal = abrangTotalOp > 0 ? (totalRealizadas / abrangTotalOp) : 0;
+                    const mediaMonPorOpBaseGlobal = baseTotalOp > 0 ? (totalRealizadas / baseTotalOp) : 0;
+                    const cargoLbl = cargoFilter === 'monitor' ? 'Monitor' : (cargoFilter === 'supervisor' ? 'Supervisor' : 'Consolidado');
+
+                    const precisaReimportCsv = totalRealizadas > 0 && cruzamento.evalSource === 'none';
+
+                    return `
+                        <div class="space-y-5">
+                            <!-- Card Consolidado Espelho da Visão Coordenadores -->
+                            <div class="bg-white dark:bg-slate-800/95 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 p-5 md:p-6 shadow-sm">
+                                <div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-700/70">
+                                    <div>
+                                        <div class="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400">Abrangência &amp; Média de Monitorias (${cargoLbl})</div>
+                                        <h3 class="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">Lista de Operações &mdash; Base RH vs. Operadores Abrangidos</h3>
+                                    </div>
+                                    <button type="button" onclick="app.ui.exportarAbrangenciaOperacoesExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition flex items-center gap-2 cursor-pointer">
+                                        <i class="fa-solid fa-file-excel"></i> Exportar Lista (.xlsx)
+                                    </button>
+                                </div>
+
+                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-4 tabular-nums">
+                                    <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70">
+                                        <div class="text-[10px] font-black uppercase text-slate-400">Total de Monitorias</div>
+                                        <div class="text-3xl font-black text-slate-900 dark:text-white mt-1">${totalRealizadas}</div>
+                                        <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1">${listaFiltrada.length} operação(ões) no filtro</div>
+                                    </div>
+                                    <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70">
+                                        <div class="text-[10px] font-black uppercase text-slate-400">Operadores Abrangidos</div>
+                                        <div class="text-3xl font-black text-indigo-600 dark:text-indigo-400 mt-1">${abrangTotalOp} <span class="text-sm font-bold text-slate-400">de ${baseTotalOp} op.</span></div>
+                                        <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1">${Math.max(0, baseTotalOp - abrangTotalOp)} ainda sem monitoria</div>
+                                    </div>
+                                    <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70">
+                                        <div class="text-[10px] font-black uppercase text-slate-400">% da Base Avaliada</div>
+                                        <div class="text-3xl font-black ${pctGlobalAbr >= 80 ? 'text-emerald-600 dark:text-emerald-400' : (pctGlobalAbr >= 50 ? 'text-blue-600 dark:text-blue-400' : 'text-amber-600 dark:text-amber-400')} mt-1">${pctGlobalAbr}%</div>
+                                        <div class="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full mt-2 overflow-hidden">
+                                            <div class="h-full bg-indigo-600 rounded-full" style="width: ${pctGlobalAbr}%"></div>
+                                        </div>
+                                    </div>
+                                    <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70">
+                                        <div class="text-[10px] font-black uppercase text-slate-400">Média por Operador</div>
+                                        <div class="text-3xl font-black text-slate-900 dark:text-white mt-1">${abrangTotalOp > 0 ? fmtNum(mediaMonPorOpAbrGlobal) : fmtNum(mediaMonPorOpBaseGlobal)} <span class="text-xs font-bold text-slate-400">mon./op.</span></div>
+                                        <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1">${abrangTotalOp > 0 ? `Base RH completa: ${fmtNum(mediaMonPorOpBaseGlobal)} mon./op.` : 'Calculada sobre o efetivo RH'}</div>
+                                    </div>
+                                </div>
+
+                                ${precisaReimportCsv ? `
+                                    <div class="mt-4 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+                                        <span><i class="fa-solid fa-circle-info mr-1.5"></i>Os dados salvos anteriormente nesta aba continham apenas os totais por setor. Reimporte o <b>CSV Qualidade</b> acima para identificar exatamente quantos operadores únicos foram abrangidos em cada operação.</span>
+                                    </div>
+                                ` : ''}
+                            </div>
+
+                            <!-- Lista Completa de Operações -->
+                            <div class="bg-white/95 dark:bg-slate-900/85 rounded-3xl border border-slate-200/80 dark:border-slate-700/80 shadow-sm overflow-hidden">
+                                <div class="overflow-x-auto custom-scrollbar">
+                                    <table class="w-full text-left border-collapse text-xs">
+                                        <thead class="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                            <tr>
+                                                <th class="py-3.5 px-5">Operação / Setor</th>
+                                                <th class="py-3.5 px-4 text-center">Base RH (Total)</th>
+                                                <th class="py-3.5 px-4 text-center">Op. Abrangidos</th>
+                                                <th class="py-3.5 px-4 text-center w-44">% Abrangência</th>
+                                                <th class="py-3.5 px-4 text-center">Sem Aval.</th>
+                                                <th class="py-3.5 px-4 text-center">Monitorias</th>
+                                                <th class="py-3.5 px-4 text-center">Média Mon./Op.</th>
+                                                <th class="py-3.5 px-4 text-center">Nota Média</th>
+                                                <th class="py-3.5 px-5 text-right">Detalhar</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                            ${listaFiltrada.length === 0 ? `<tr><td colspan="9" class="py-10 text-center text-slate-400 italic">Nenhuma operação encontrada.</td></tr>` : listaFiltrada.map(r => {
+                                                const sSafe = String(r.setor).replace(/'/g, "\\'");
+                                                const covBar = r.coberturaOpsPct >= 80 ? 'bg-emerald-500' : (r.coberturaOpsPct >= 50 ? 'bg-indigo-500' : 'bg-amber-500');
+                                                const covTxt = r.coberturaOpsPct >= 80 ? 'text-emerald-600 dark:text-emerald-400' : (r.coberturaOpsPct >= 50 ? 'text-indigo-600 dark:text-indigo-400' : 'text-amber-600 dark:text-amber-400');
+                                                const mediaCol = r.realizadas === 0 ? 'text-slate-400' : (r.mediaNotaNum >= 90 ? 'text-emerald-600 dark:text-emerald-400' : (r.mediaNotaNum >= 80 ? 'text-blue-600 dark:text-blue-400' : 'text-rose-600 dark:text-rose-400'));
+                                                return `
+                                                    <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
+                                                        <td class="py-3.5 px-5 font-extrabold text-slate-800 dark:text-white">
+                                                            <div>${esc(r.setor)}</div>
+                                                            ${r.origensVinculadas && r.origensVinculadas.length > 0 ? `<div class="text-[10px] font-bold text-indigo-500 mt-0.5">DE: ${esc(r.origensVinculadas.join(', '))}</div>` : ''}
+                                                        </td>
+                                                        <td class="py-3.5 px-4 text-center font-bold text-slate-700 dark:text-slate-200 tabular-nums">${r.opsRhTotal} op.</td>
+                                                        <td class="py-3.5 px-4 text-center font-black text-indigo-600 dark:text-indigo-400 tabular-nums">
+                                                            ${r.opsAvaliados > 0 ? `${r.opsAvaliados} <span class="text-[10px] font-semibold text-slate-400">/ ${r.opsRhTotal}</span>` : `<span class="text-slate-400 font-semibold">${r.realizadas > 0 ? '--' : '0'}</span>`}
+                                                        </td>
+                                                        <td class="py-3.5 px-4 tabular-nums">
+                                                            <div class="flex items-center gap-2.5">
+                                                                <div class="flex-1 h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                                                                    <div class="h-full ${covBar} rounded-full" style="width: ${r.opsAvaliados > 0 ? r.coberturaOpsPct : 0}%"></div>
+                                                                </div>
+                                                                <span class="text-xs font-black ${r.opsAvaliados > 0 ? covTxt : 'text-slate-400'} w-10 text-right">${r.opsAvaliados > 0 ? `${r.coberturaOpsPct}%` : '--'}</span>
+                                                            </div>
+                                                        </td>
+                                                        <td class="py-3.5 px-4 text-center font-bold tabular-nums ${r.opsSemMon > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}">${r.opsAvaliados > 0 ? r.opsSemMon : r.opsRhTotal}</td>
+                                                        <td class="py-3.5 px-4 text-center font-black text-slate-800 dark:text-white tabular-nums">${r.realizadas} <span class="text-[10px] font-normal text-slate-400">/ ${r.meta}</span></td>
+                                                        <td class="py-3.5 px-4 text-center tabular-nums">
+                                                            ${r.opsAvaliados > 0 ? `
+                                                                <div class="font-black text-slate-800 dark:text-white">${fmtNum(r.mediaMonPorOpAbrangido)} <span class="text-[10px] font-semibold text-slate-400">por aval.</span></div>
+                                                                <div class="text-[10px] text-slate-400 font-semibold">${fmtNum(r.mediaMonPorOpBase)} na base RH</div>
+                                                            ` : `<div class="font-bold text-slate-600 dark:text-slate-300">${fmtNum(r.mediaMonPorOpBase)} <span class="text-[10px] font-semibold text-slate-400">base RH</span></div>`}
+                                                        </td>
+                                                        <td class="py-3.5 px-4 text-center font-black text-sm tabular-nums ${mediaCol}">${r.realizadas > 0 ? r.mediaNota : '-'}</td>
+                                                        <td class="py-3.5 px-5 text-right">
+                                                            <button type="button" onclick="app.ui.abrirSetorialOperadoresPorSetor('${sSafe}')" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold cursor-pointer transition">
+                                                                Operadores &rarr;
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                `;
+                                            }).join('')}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                },
+
+                exportarAbrangenciaOperacoesExcel() {
+                    if (typeof XLSX === 'undefined') return this.showAlert('Erro', 'Biblioteca Excel não carregada.', 'error');
+                    const cz = this._lastCruzamentoSetorialRH;
+                    const ignorados = Array.isArray(app.config.ignoredSetoresRH) ? app.config.ignoredSetoresRH : [];
+                    const setores = Object.keys(app.config?.headcountRH || {}).concat(Object.keys(app.visaoGeralData || {}));
+                    const uniq = Array.from(new Set(setores)).filter(s => !ignorados.includes(s)).sort();
+                    const dataRows = uniq.map(s => {
+                        const cov = cz?.porSetor?.[s];
+                        const vg = app.visaoGeralData?.[s];
+                        const hc = cov?.rhTotal || app.getHeadcountOperacao?.(s) || 0;
+                        const av = cov?.avaliados || 0;
+                        const real = vg?.count || 0;
+                        const pct = hc > 0 ? Math.min(100, Math.round((av / hc) * 100)) : 0;
+                        return {
+                            'Operação / Setor': s,
+                            'Base RH (Total Op.)': hc,
+                            'Op. Abrangidos': av,
+                            '% Abrangência': `${pct}%`,
+                            'Sem Avaliação': Math.max(0, hc - av),
+                            'Monitorias Realizadas': real,
+                            'Média Mon./Op. Abrangido': av > 0 ? parseFloat((real / av).toFixed(2)) : 0,
+                            'Média Mon./Op. Base RH': hc > 0 ? parseFloat((real / hc).toFixed(2)) : 0
+                        };
+                    });
+                    const wb = XLSX.utils.book_new();
+                    const ws = XLSX.utils.json_to_sheet(dataRows);
+                    XLSX.utils.book_append_sheet(wb, ws, 'Abrangência por Operação');
+                    XLSX.writeFile(wb, `Abrangencia_Operacoes_Setorial_${app.currentMonth || 'periodo'}.xlsx`);
+                },
+
+                _renderCruzamentoSetorialOperadoresHtml(cruzamento, relatorioFinal, cargoFilter, termoBusca) {
+                    const esc = (app.utils && typeof app.utils.escapeHtml === 'function')
+                        ? app.utils.escapeHtml
+                        : (v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+                    const setorFiltro = this.visaoGeralOpSetorFilter || 'TODOS';
+                    const statusFiltro = this.visaoGeralOpStatusFilter || 'todos';
+                    const sortOp = this.visaoGeralOpSort || 'zerados_first';
+
+                    const basePool = statusFiltro === 'fora_rh' ? cruzamento.foraRhRows : cruzamento.rows;
+                    const setoresOpts = Array.from(new Set([
+                        ...cruzamento.rows.map(r => r.setor),
+                        ...relatorioFinal.map(r => r.setor)
+                    ])).filter(Boolean).sort();
+
+                    let listaOps = basePool.filter(o => {
+                        if (setorFiltro !== 'TODOS' && o.setor !== setorFiltro) return false;
+                        if (statusFiltro !== 'todos' && statusFiltro !== 'fora_rh' && o.statusKey !== statusFiltro) return false;
+                        if (termoBusca) {
+                            const hay = `${o.matricula} ${o.nome} ${o.setor} ${o.supervisor || ''}`.toUpperCase();
+                            if (!hay.includes(termoBusca)) return false;
+                        }
+                        return true;
+                    });
+
+                    listaOps.sort((a, b) => {
+                        if (sortOp === 'zerados_first') return (a.realizadas === 0 ? 0 : 1) - (b.realizadas === 0 ? 0 : 1) || a.realizadas - b.realizadas || a.nome.localeCompare(b.nome, 'pt-BR');
+                        if (sortOp === 'faltam_desc') return b.faltam - a.faltam || a.nome.localeCompare(b.nome, 'pt-BR');
+                        if (sortOp === 'nota_asc') return (a.mediaNota === null ? 999 : a.mediaNota) - (b.mediaNota === null ? 999 : b.mediaNota);
+                        if (sortOp === 'nota_desc') return (b.mediaNota === null ? -1 : b.mediaNota) - (a.mediaNota === null ? -1 : a.mediaNota);
+                        if (sortOp === 'real_desc') return b.realizadas - a.realizadas || a.nome.localeCompare(b.nome, 'pt-BR');
+                        return a.nome.localeCompare(b.nome, 'pt-BR');
+                    });
+
+                    if (!cruzamento.hasNominalRH && cruzamento.foraRhRows.length === 0) {
+                        return `
+                            <div class="bg-white dark:bg-slate-800/90 rounded-2xl border border-amber-200 dark:border-amber-800/60 p-8 text-center space-y-4 shadow-sm">
+                                <div class="w-14 h-14 mx-auto rounded-2xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center text-2xl">
+                                    <i class="fa-solid fa-users-slash"></i>
+                                </div>
+                                <h3 class="text-base font-extrabold text-slate-800 dark:text-white">Lista nominal da Base de RH ainda não carregada</h3>
+                                <p class="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto">Para cruzar cada colaborador nominalmente (avaliados vs. não avaliados), importe a planilha da <b>Base de RH</b> aqui mesmo${cruzamento.evalSource === 'none' ? ' e importe o <b>CSV Qualidade</b> acima' : ''}.</p>
+                                <div class="flex justify-center">
+                                    <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm cursor-pointer transition">
+                                        <i class="fa-solid fa-upload"></i>
+                                        <span>Importar Base de RH (.xlsx / .csv)</span>
+                                        <input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
+                                    </label>
+                                </div>
+                            </div>
+                        `;
+                    }
+
+                    const sourceBadge = cruzamento.evalSource === 'csv_setorial'
+                        ? '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">Fonte: CSV Qualidade Setorial</span>'
+                        : (cruzamento.evalSource === 'none'
+                            ? '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800">Reimporte o CSV Qualidade para detalhar avaliações por operador</span>'
+                            : '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800">Cruzamento via Base de Monitorias</span>');
+
+                    const rhHintBanner = cruzamento.rhSourceType === 'reconstructed_rh'
+                        ? `<div class="px-3.5 py-2.5 rounded-xl bg-sky-50/90 dark:bg-sky-950/35 border border-sky-200/80 dark:border-sky-800/60 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-800 dark:text-sky-200">
+                            <span><i class="fa-solid fa-circle-info mr-1.5"></i>Lista nominal reconstruída com os cadastros de RH já salvos no portal. Se quiser vincular 100% do setor dos colaboradores sem avaliação, atualize a planilha da <b>Base de RH</b> pelo botão acima.</span>
+                        </div>`
+                        : (cruzamento.rhSourceType === 'aval_only'
+                            ? `<div class="px-3.5 py-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200">
+                                <span><i class="fa-solid fa-triangle-exclamation mr-1.5"></i>Exibindo os <b>${cruzamento.totalAvaliadosEfetivo}</b> colaboradores avaliados encontrados. Para listar também os <b>${Math.max(0, cruzamento.totalBaseEfetiva - cruzamento.totalAvaliadosEfetivo)}</b> operadores zerados da Base de RH (${cruzamento.totalBaseEfetiva}), clique em <b>Atualizar Base RH</b> ao lado.</span>
+                            </div>`
+                            : '');
+
+                    const isAvalOnly = cruzamento.rhSourceType === 'aval_only';
+                    const semMonDisplay = isAvalOnly ? Math.max(0, cruzamento.totalBaseEfetiva - cruzamento.totalAvaliadosEfetivo) : cruzamento.totalSemMon;
+                    const totalTabDisplay = isAvalOnly ? cruzamento.totalAvaliadosEfetivo : cruzamento.totalRhOps;
+                    const avalTabDisplay = isAvalOnly ? cruzamento.totalAvaliadosEfetivo : cruzamento.totalAvaliadosRh;
+                    const statusPills = [
+                        { id: 'todos', lbl: `${isAvalOnly ? 'Avaliados' : 'Todos'} (${totalTabDisplay})` },
+                        ...(!isAvalOnly ? [{ id: 'nao_avaliado', lbl: `Sem Avaliação (${cruzamento.totalSemMon})` }] : []),
+                        { id: 'parcial', lbl: `Parcial (${cruzamento.totalParcial})` },
+                        { id: 'meta_batida', lbl: `Meta Batida (${cruzamento.totalMetaBatida})` },
+                        ...(cruzamento.foraRhRows.length > 0 ? [{ id: 'fora_rh', lbl: `Fora da Base RH (${cruzamento.foraRhRows.length})` }] : [])
+                    ];
+
+                    return `
+                        <div class="space-y-4">
+                            <!-- Destaque de Cobertura Nominal igual ao Print -->
+                            <div class="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 p-5 shadow-sm space-y-4">
+                                <div class="flex flex-wrap items-center justify-between gap-3">
+                                    <div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <h3 class="text-sm font-black uppercase tracking-wider text-slate-800 dark:text-white">Cobertura Completa: Operadores Avaliados &times; Base de RH</h3>
+                                            ${sourceBadge}
+                                        </div>
+                                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                                            <strong class="text-slate-800 dark:text-white">${avalTabDisplay} de ${cruzamento.totalBaseEfetiva} op.</strong> da Base de RH avaliados (${cruzamento.coberturaNominalPct}%) &bull; <strong class="text-rose-600 dark:text-rose-400">${semMonDisplay} sem avaliação (0)</strong>
+                                        </p>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <label class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-xs transition flex items-center gap-2 cursor-pointer">
+                                            <i class="fa-solid fa-upload"></i> ${cruzamento.hasFullNominalRH ? 'Atualizar Base RH' : 'Importar Base RH'}
+                                            <input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
+                                        </label>
+                                        <button type="button" onclick="app.ui.exportarCruzamentoSetorialRHExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition flex items-center gap-2 cursor-pointer">
+                                            <i class="fa-solid fa-file-excel"></i> Exportar Excel (.xlsx)
+                                        </button>
+                                    </div>
+                                </div>
+
+                                ${rhHintBanner}
+
+                                <div class="w-full h-2.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
+                                    <div class="h-full bg-gradient-to-r from-indigo-500 to-emerald-500 rounded-full transition-all" style="width: ${cruzamento.coberturaNominalPct}%"></div>
+                                </div>
+
+                                <!-- Controles específicos do cruzamento nominal -->
+                                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-700/70">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        ${statusPills.map(sp => `
+                                            <button type="button" onclick="app.ui.visaoGeralOpStatusFilter = '${sp.id}'; app.ui.renderTab('analitico_visao_geral', true)" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${statusFiltro === sp.id ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs' : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'}">${sp.lbl}</button>
+                                        `).join('')}
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <select onchange="app.ui.visaoGeralOpSetorFilter = this.value; app.ui.renderTab('analitico_visao_geral', true)" class="p-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer max-w-[220px]">
+                                            <option value="TODOS" ${setorFiltro === 'TODOS' ? 'selected' : ''}>Todas as Operações (${setoresOpts.length})</option>
+                                            ${setoresOpts.map(s => `<option value="${esc(s)}" ${setorFiltro === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+                                        </select>
+                                        <select onchange="app.ui.visaoGeralOpSort = this.value; app.ui.renderTab('analitico_visao_geral', true)" class="p-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer">
+                                            <option value="zerados_first" ${sortOp === 'zerados_first' ? 'selected' : ''}>Sem Avaliação Primeiro</option>
+                                            <option value="faltam_desc" ${sortOp === 'faltam_desc' ? 'selected' : ''}>Mais Pendentes p/ Meta</option>
+                                            <option value="nota_asc" ${sortOp === 'nota_asc' ? 'selected' : ''}>Menor Média de Nota</option>
+                                            <option value="nota_desc" ${sortOp === 'nota_desc' ? 'selected' : ''}>Maior Média de Nota</option>
+                                            <option value="real_desc" ${sortOp === 'real_desc' ? 'selected' : ''}>Mais Avaliações</option>
+                                            <option value="az" ${sortOp === 'az' ? 'selected' : ''}>Ordem Alfabética (A-Z)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Tabela Completa Operador x Base RH -->
+                            <div class="bg-white/90 dark:bg-slate-900/80 rounded-3xl border border-slate-200/80 dark:border-slate-700/80 shadow-sm overflow-hidden">
+                                <div class="overflow-x-auto max-h-[640px] custom-scrollbar">
+                                    <table class="w-full text-left border-collapse text-xs">
+                                        <thead class="bg-slate-50 dark:bg-slate-900 sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                            <tr>
+                                                <th class="py-3.5 px-4">Matrícula</th>
+                                                <th class="py-3.5 px-4">Colaborador</th>
+                                                <th class="py-3.5 px-4">Operação / Setor (RH)</th>
+                                                <th class="py-3.5 px-4 text-center">Tempo Casa</th>
+                                                <th class="py-3.5 px-4 text-center">Avaliações / Meta</th>
+                                                <th class="py-3.5 px-4 text-center">Faltam</th>
+                                                <th class="py-3.5 px-4 text-right">Média Nota</th>
+                                                <th class="py-3.5 px-4 text-right">Situação</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                            ${listaOps.length === 0 ? `<tr><td colspan="8" class="py-10 text-center text-slate-400 italic">Nenhum operador encontrado para os filtros aplicados.</td></tr>` : listaOps.map(o => {
+                                                const stBadge = o.statusKey === 'meta_batida'
+                                                    ? '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">Meta Batida</span>'
+                                                    : (o.statusKey === 'parcial'
+                                                        ? '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">Parcial</span>'
+                                                        : (o.statusKey === 'fora_rh'
+                                                            ? '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-purple-100 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800">Fora da Base RH</span>'
+                                                            : '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800">Sem Avaliação</span>'));
+                                                const notaCol = o.mediaNota === null ? 'text-slate-400' : (o.mediaNota >= 90 ? 'text-emerald-600 dark:text-emerald-400' : (o.mediaNota >= 80 ? 'text-blue-600 dark:text-blue-400' : 'text-rose-600 dark:text-rose-400'));
+                                                const tempoStr = o.diasCasa !== null ? (typeof this.formatCoordTempoCasa === 'function' ? this.formatCoordTempoCasa(o.diasCasa) : `${o.diasCasa}d`) : '-';
+                                                return `
+                                                    <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/45 transition-colors">
+                                                        <td class="py-3 px-4 font-bold text-slate-500 dark:text-slate-400 tabular-nums">${esc(o.matricula)}</td>
+                                                        <td class="py-3 px-4 font-extrabold text-slate-800 dark:text-white">${esc(o.nome)}${o.supervisor ? `<div class="text-[10px] font-semibold text-slate-400">Sup: ${esc(o.supervisor)}</div>` : ''}</td>
+                                                        <td class="py-3 px-4 font-bold text-slate-600 dark:text-slate-300">${esc(o.setor)}</td>
+                                                        <td class="py-3 px-4 text-center text-slate-500 dark:text-slate-400 tabular-nums">${esc(tempoStr)}</td>
+                                                        <td class="py-3 px-4 text-center font-black text-slate-800 dark:text-white tabular-nums">
+                                                            ${o.realizadas} <span class="text-slate-400 font-medium">/ ${o.metaPorOp}</span>
+                                                            ${cargoFilter === 'junto' ? `<div class="text-[10px] font-semibold text-slate-400">Mon: ${o.monCount} &bull; Sup: ${o.supCount}</div>` : ''}
+                                                        </td>
+                                                        <td class="py-3 px-4 text-center font-black tabular-nums ${o.faltam > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}">${o.faltam}</td>
+                                                        <td class="py-3 px-4 text-right font-black tabular-nums ${notaCol}">${o.mediaNota !== null ? o.mediaNota.toFixed(1).replace('.', ',') : '-'}</td>
+                                                        <td class="py-3 px-4 text-right">${stBadge}</td>
+                                                    </tr>
+                                                `;
+                                            }).join('')}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                },
+
+                exportarCruzamentoSetorialRHExcel() {
+                    if (typeof XLSX === 'undefined') {
+                        return this.showAlert('Erro', 'Biblioteca Excel não carregada.', 'error');
+                    }
+                    const cz = this._lastCruzamentoSetorialRH;
+                    if (!cz || (cz.rows.length === 0 && cz.foraRhRows.length === 0)) {
+                        return this.showAlert('Aviso', 'Sem cruzamento nominal carregado para exportar.', 'info');
+                    }
+                    const statusLabel = { meta_batida: 'Meta Batida', parcial: 'Parcial', nao_avaliado: 'Sem Avaliação', fora_rh: 'Fora da Base RH' };
+                    const allRows = [...cz.rows, ...cz.foraRhRows].map(o => ({
+                        'Matrícula': o.matricula,
+                        'Colaborador': o.nome,
+                        'Operação / Setor (RH)': o.setor,
+                        'Supervisor': o.supervisor || '',
+                        'Dias de Casa': o.diasCasa !== null ? o.diasCasa : '',
+                        'Avaliações (Monitor)': o.monCount,
+                        'Avaliações (Supervisor)': o.supCount,
+                        'Avaliações Consideradas': o.realizadas,
+                        'Meta por Operador': o.metaPorOp,
+                        'Faltam p/ Meta': o.faltam,
+                        'Média Nota': o.mediaNota !== null ? parseFloat(o.mediaNota.toFixed(2)) : '',
+                        'Situação': statusLabel[o.statusKey] || o.statusKey
+                    }));
+                    const wb = XLSX.utils.book_new();
+                    const ws = XLSX.utils.json_to_sheet(allRows);
+                    XLSX.utils.book_append_sheet(wb, ws, 'Cobertura RH x Avaliados');
+                    XLSX.writeFile(wb, `Cobertura_Setorial_RH_${app.currentMonth || 'periodo'}.xlsx`);
                 },
 
                 cadastrosFilterStatus: 'todos',
@@ -45528,6 +46749,454 @@ storage: {
                         }
                     }
                 },
+                _monAbrStatusFilter: 'todos',
+                _monAbrSetorFilter: 'TODOS',
+                _monAbrSort: 'zerados_first',
+                _monAbrSearch: '',
+
+                _getMonitorAbrangenciaData(user, myLinhas = []) {
+                    if (!user || (typeof app.isUserOperador === 'function' && app.isUserOperador(user))) return null;
+                    if (app.admin && typeof app.admin._ensureHeadcountRHLoaded === 'function') app.admin._ensureHeadcountRHLoaded();
+                    if (typeof app.syncOperacoesFromSetorial === 'function') app.syncOperacoesFromSetorial();
+
+                    const normTxt = (s) => (app.utils && typeof app.utils.fixEncoding === 'function' ? app.utils.fixEncoding(String(s || '')) : String(s || ''))
+                        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+                    const normMat = (m) => {
+                        const raw = String(m || '').replace(/^#+/, '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+                        return raw.replace(/^0+/, '') || raw;
+                    };
+
+                    const deParaRaw = app.config?.deParaSetoresVG || {};
+                    const dePara = {};
+                    Object.entries(deParaRaw).forEach(([k, v]) => {
+                        const kn = normTxt(k);
+                        const vn = normTxt(v);
+                        if (kn && vn) dePara[kn] = vn;
+                    });
+                    const ignorados = (Array.isArray(app.config?.ignoredSetoresRH) ? app.config.ignoredSetoresRH : []).map(normTxt);
+                    const headcounts = app.config?.headcountRH || {};
+                    const qualidadeRaw = app.storage ? app.storage.normalizeVisaoGeralKeys(app.visaoGeralData || {}) : (app.visaoGeralData || {});
+                    const agrupadas = Array.isArray(app.config?.operacoesAgrupadas) ? app.config.operacoesAgrupadas : [];
+
+                    // 1. Coleta operações vinculadas ao monitor (Span / Cadastro -> fallback linhas avaliadas pelo monitor)
+                    const spanInfo = typeof app.getSpanAnalytics === 'function' ? app.getSpanAnalytics(user) : null;
+                    const rawLinked = [
+                        ...(Array.isArray(spanInfo?.operacoes) ? spanInfo.operacoes : []),
+                        ...(Array.isArray(user.operacoes) ? user.operacoes : Object.values(user.operacoes || {})),
+                        ...(user.operacao ? [user.operacao] : []),
+                        ...(user.setor ? [user.setor] : [])
+                    ].filter(Boolean);
+
+                    if (rawLinked.length === 0 && Array.isArray(myLinhas) && myLinhas.length > 0) {
+                        myLinhas.forEach(l => {
+                            const s = l && (l.operacao || l.setor);
+                            if (s) rawLinked.push(s);
+                        });
+                    }
+                    if (rawLinked.length === 0) return null;
+
+                    const allowedOpsSet = new Set();
+                    const addAllowedToken = (name) => {
+                        const t = normTxt(name);
+                        if (!t) return;
+                        allowedOpsSet.add(t);
+                        if (dePara[t]) allowedOpsSet.add(dePara[t]);
+                        if (typeof app.resolverNomeOperacao === 'function') {
+                            const r = normTxt(app.resolverNomeOperacao(t));
+                            if (r) allowedOpsSet.add(r);
+                        }
+                    };
+                    rawLinked.forEach(op => {
+                        const t = normTxt(op);
+                        addAllowedToken(t);
+                        agrupadas.forEach(g => {
+                            if (!g) return;
+                            const gn = normTxt(g.nome);
+                            const origs = Array.isArray(g.origens) ? g.origens.map(normTxt) : [];
+                            if (gn === t || origs.includes(t) || origs.some(o => dePara[o] === t)) {
+                                addAllowedToken(gn);
+                                origs.forEach(addAllowedToken);
+                            }
+                        });
+                        Object.entries(dePara).forEach(([orig, dest]) => {
+                            if (dest === t || orig === t) {
+                                addAllowedToken(orig);
+                                addAllowedToken(dest);
+                            }
+                        });
+                    });
+                    if (allowedOpsSet.size === 0) return null;
+
+                    const isOpAllowed = (name) => {
+                        const t = normTxt(name);
+                        if (!t) return false;
+                        if (allowedOpsSet.has(t)) return true;
+                        if (dePara[t] && allowedOpsSet.has(dePara[t])) return true;
+                        if (typeof app.resolverNomeOperacao === 'function') {
+                            const res = normTxt(app.resolverNomeOperacao(t));
+                            if (res && allowedOpsSet.has(res)) return true;
+                        }
+                        return false;
+                    };
+
+                    // 2. Consolida qualidadeRaw + headcounts (espelhando regra oficial da Visão Setorial para Monitor)
+                    const metaPadraoMon = app.config?.metaPadraoVG_Monitor !== undefined ? parseFloat(app.config.metaPadraoVG_Monitor) : 2;
+                    const metasSetoresMon = app.config?.metasSetoresVG_Monitor || {};
+                    const qualidade = {};
+                    Object.keys(qualidadeRaw).forEach(sQual => {
+                        const sNorm = normTxt(sQual);
+                        const destinoRH = dePara[sNorm] || sNorm;
+                        if (!qualidade[destinoRH]) {
+                            qualidade[destinoRH] = { count: 0, somaNotas: 0, monitor: { count: 0, somaNotas: 0 }, origens: [] };
+                        }
+                        const item = qualidadeRaw[sQual] || {};
+                        const itemTot = item.count || 0;
+                        const itemSoma = item.somaNotas || 0;
+                        const monCount = item.monitor ? (item.monitor.count || 0) : (item.supervisor ? 0 : itemTot);
+                        const monSoma = item.monitor ? (item.monitor.somaNotas || 0) : (item.supervisor ? 0 : itemSoma);
+                        qualidade[destinoRH].count += itemTot;
+                        qualidade[destinoRH].somaNotas += itemSoma;
+                        qualidade[destinoRH].monitor.count += monCount;
+                        qualidade[destinoRH].monitor.somaNotas += monSoma;
+                        if (dePara[sNorm] && !qualidade[destinoRH].origens.includes(sNorm)) {
+                            qualidade[destinoRH].origens.push(sNorm);
+                        }
+                    });
+
+                    const todosSetoresSet = new Set([
+                        ...Object.keys(headcounts).map(normTxt),
+                        ...Object.keys(qualidade)
+                    ]);
+                    const relatorioFinal = [];
+                    todosSetoresSet.forEach(setor => {
+                        if (!setor || ignorados.includes(setor)) return;
+                        const dQualidade = qualidade[setor] || { count: 0, somaNotas: 0, monitor: { count: 0, somaNotas: 0 }, origens: [] };
+                        const origensVinculadas = Object.keys(dePara).filter(k => dePara[k] === setor);
+                        let hCount = parseInt(headcounts[setor]) || (typeof app.getHeadcountOperacao === 'function' ? app.getHeadcountOperacao(setor) : 0) || 0;
+                        const mSetor = parseFloat(metasSetoresMon[setor]);
+                        const metaPorOp = (!isNaN(mSetor) && mSetor > 0) ? mSetor : (metaPadraoMon > 0 ? metaPadraoMon : 2);
+                        const realizadas = dQualidade.monitor.count;
+                        const somaNotas = dQualidade.monitor.somaNotas;
+                        relatorioFinal.push({
+                            setor,
+                            hCount,
+                            metaPorOp,
+                            realizadas,
+                            somaNotas,
+                            mediaNotaNum: realizadas > 0 ? (somaNotas / realizadas) : 0,
+                            origensVinculadas
+                        });
+                    });
+
+                    const cruzamentoRH = this._buildCruzamentoSetorialRHOperadores({
+                        cargoFilter: 'monitor',
+                        relatorioFinal,
+                        dePara,
+                        ignorados,
+                        qualidadeRaw
+                    });
+
+                    relatorioFinal.forEach(r => {
+                        const cov = cruzamentoRH.porSetor[r.setor];
+                        const covRh = cov ? cov.rhTotal : 0;
+                        r.opsRhTotal = (cruzamentoRH.hasFullNominalRH && covRh > 0) ? covRh : Math.max(covRh, r.hCount || 0);
+                        r.opsAvaliados = cov ? cov.avaliados : 0;
+                        r.opsSemMon = Math.max(0, r.opsRhTotal - r.opsAvaliados);
+                        r.coberturaOpsPct = r.opsRhTotal > 0 ? Math.min(100, Math.round((r.opsAvaliados / r.opsRhTotal) * 100)) : 0;
+                        r.mediaMonPorOpAbrangido = r.opsAvaliados > 0 ? (r.realizadas / r.opsAvaliados) : 0;
+                        r.mediaMonPorOpBase = r.opsRhTotal > 0 ? (r.realizadas / r.opsRhTotal) : 0;
+                    });
+
+                    // Garante exibição de operação vinculada mesmo se ainda não houver avaliações no mês
+                    const setoresMonitor = relatorioFinal.filter(r => isOpAllowed(r.setor) || (r.origensVinculadas || []).some(isOpAllowed));
+                    rawLinked.forEach(rawOp => {
+                        const opNorm = normTxt(rawOp);
+                        const dest = dePara[opNorm] || (typeof app.resolverNomeOperacao === 'function' ? normTxt(app.resolverNomeOperacao(opNorm)) : opNorm) || opNorm;
+                        if (!dest || ignorados.includes(dest)) return;
+                        const matchingGroup = agrupadas.find(g => g && (normTxt(g.nome) === opNorm || normTxt(g.nome) === dest));
+                        const groupOrigs = matchingGroup && Array.isArray(matchingGroup.origens)
+                            ? matchingGroup.origens.map(o => dePara[normTxt(o)] || normTxt(o)).filter(Boolean)
+                            : [];
+                        const alreadyCoveredByGroup = groupOrigs.length > 0 && groupOrigs.some(orig =>
+                            setoresMonitor.some(s => s.setor === orig || (s.origensVinculadas || []).includes(orig))
+                        );
+                        if (!alreadyCoveredByGroup && !setoresMonitor.some(s => s.setor === dest || (s.origensVinculadas || []).includes(dest))) {
+                            const cov = cruzamentoRH.porSetor[dest];
+                            const hc = (cov && cov.rhTotal) || (typeof app.getHeadcountOperacao === 'function' ? app.getHeadcountOperacao(dest) : 0) || 0;
+                            const mS = parseFloat(metasSetoresMon[dest]);
+                            const metaPorOp = (!isNaN(mS) && mS > 0) ? mS : (metaPadraoMon > 0 ? metaPadraoMon : 2);
+                            const avs = cov ? cov.avaliados : 0;
+                            setoresMonitor.push({
+                                setor: dest,
+                                hCount: hc,
+                                metaPorOp,
+                                realizadas: 0,
+                                somaNotas: 0,
+                                mediaNotaNum: 0,
+                                origensVinculadas: [],
+                                opsRhTotal: hc,
+                                opsAvaliados: avs,
+                                opsSemMon: Math.max(0, hc - avs),
+                                coberturaOpsPct: hc > 0 ? Math.min(100, Math.round((avs / hc) * 100)) : 0,
+                                mediaMonPorOpAbrangido: 0,
+                                mediaMonPorOpBase: 0
+                            });
+                        }
+                    });
+                    setoresMonitor.sort((a, b) => a.coberturaOpsPct - b.coberturaOpsPct || a.setor.localeCompare(b.setor, 'pt-BR'));
+
+                    // Indexa quantas avaliações deste próprio monitor cada operador já recebeu no mês
+                    const myCountByMat = new Map();
+                    const myCountByName = new Map();
+                    (myLinhas || []).forEach(l => {
+                        const m = normMat(l?.matriculaOperador || l?.matricula);
+                        const n = normTxt(l?.operador);
+                        if (m) myCountByMat.set(m, (myCountByMat.get(m) || 0) + 1);
+                        if (n) myCountByName.set(n, (myCountByName.get(n) || 0) + 1);
+                    });
+
+                    const seenOpKeys = new Set();
+                    const operadoresMonitor = [];
+                    [...(cruzamentoRH.rows || []), ...(cruzamentoRH.foraRhRows || [])].forEach(o => {
+                        if (!o || !isOpAllowed(o.setor)) return;
+                        const mKey = normMat(o.matricula);
+                        const nKey = normTxt(o.nome);
+                        const dedupK = (mKey && mKey !== '-') ? `M:${mKey}` : `N:${nKey}|${normTxt(o.setor)}`;
+                        if (seenOpKeys.has(dedupK)) return;
+                        seenOpKeys.add(dedupK);
+                        const minhasAvals = (mKey && myCountByMat.get(mKey)) || (nKey && myCountByName.get(nKey)) || 0;
+                        operadoresMonitor.push({ ...o, minhasAvals });
+                    });
+
+                    const totalBaseOps = setoresMonitor.reduce((acc, s) => acc + (s.opsRhTotal || 0), 0) || operadoresMonitor.length;
+                    const totalAvalOps = cruzamentoRH.hasFullNominalRH
+                        ? operadoresMonitor.filter(o => o.realizadas > 0).length
+                        : Math.max(operadoresMonitor.filter(o => o.realizadas > 0).length, setoresMonitor.reduce((acc, s) => acc + (s.opsAvaliados || 0), 0));
+                    const totalSemMon = cruzamentoRH.hasFullNominalRH
+                        ? operadoresMonitor.filter(o => o.realizadas === 0).length
+                        : Math.max(0, totalBaseOps - totalAvalOps);
+                    const totalRealizadasSetores = setoresMonitor.reduce((acc, s) => acc + (s.realizadas || 0), 0)
+                        || operadoresMonitor.reduce((acc, o) => acc + (o.realizadas || 0), 0);
+                    const coberturaPct = totalBaseOps > 0 ? Math.min(100, Math.round((totalAvalOps / totalBaseOps) * 100)) : 0;
+                    const mediaMonPorOp = totalAvalOps > 0 ? (totalRealizadasSetores / totalAvalOps) : 0;
+
+                    this._lastMonitorAbrangenciaData = {
+                        setoresMonitor,
+                        operadoresMonitor,
+                        hasFullNominalRH: cruzamentoRH.hasFullNominalRH,
+                        rhSourceType: cruzamentoRH.rhSourceType,
+                        totalBaseOps,
+                        totalAvalOps,
+                        totalSemMon,
+                        totalParcial: operadoresMonitor.filter(o => o.statusKey === 'parcial').length,
+                        totalMetaBatida: operadoresMonitor.filter(o => o.statusKey === 'meta_batida').length,
+                        coberturaPct,
+                        mediaMonPorOp
+                    };
+                    return this._lastMonitorAbrangenciaData;
+                },
+
+                _renderMonitorAbrangenciaHtml(abrData) {
+                    if (!abrData || (abrData.setoresMonitor.length === 0 && abrData.operadoresMonitor.length === 0)) return '';
+                    const esc = (v) => (app.utils && typeof app.utils.escapeHtml === 'function')
+                        ? app.utils.escapeHtml(String(v ?? ''))
+                        : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                    const fmtNum = (n, dec = 1) => Number(n || 0).toFixed(dec).replace('.', ',');
+
+                    const setorFiltro = this._monAbrSetorFilter || 'TODOS';
+                    const statusFiltro = this._monAbrStatusFilter || 'todos';
+                    const sortKey = this._monAbrSort || 'zerados_first';
+                    const busca = (this._monAbrSearch || '').trim().toUpperCase();
+
+                    const setoresOpts = Array.from(new Set([
+                        ...abrData.setoresMonitor.map(s => s.setor),
+                        ...abrData.operadoresMonitor.map(o => o.setor)
+                    ])).filter(Boolean).sort();
+
+                    let listaOps = abrData.operadoresMonitor.filter(o => {
+                        if (setorFiltro !== 'TODOS' && o.setor !== setorFiltro) return false;
+                        if (statusFiltro !== 'todos' && o.statusKey !== statusFiltro) return false;
+                        if (busca) {
+                            const hay = `${o.matricula} ${o.nome} ${o.setor} ${o.supervisor || ''}`.toUpperCase();
+                            if (!hay.includes(busca)) return false;
+                        }
+                        return true;
+                    });
+
+                    listaOps.sort((a, b) => {
+                        if (sortKey === 'zerados_first') return (a.realizadas === 0 ? 0 : 1) - (b.realizadas === 0 ? 0 : 1) || a.realizadas - b.realizadas || a.nome.localeCompare(b.nome, 'pt-BR');
+                        if (sortKey === 'faltam_desc') return b.faltam - a.faltam || a.nome.localeCompare(b.nome, 'pt-BR');
+                        if (sortKey === 'nota_asc') return (a.mediaNota === null ? 999 : a.mediaNota) - (b.mediaNota === null ? 999 : b.mediaNota);
+                        if (sortKey === 'real_desc') return b.realizadas - a.realizadas || a.nome.localeCompare(b.nome, 'pt-BR');
+                        return a.nome.localeCompare(b.nome, 'pt-BR');
+                    });
+
+                    const statusPills = [
+                        { id: 'todos', lbl: `Todos (${abrData.operadoresMonitor.length})` },
+                        ...(abrData.hasFullNominalRH || abrData.totalSemMon > 0 ? [{ id: 'nao_avaliado', lbl: `Sem Avaliação (${abrData.operadoresMonitor.filter(o => o.realizadas === 0).length})` }] : []),
+                        { id: 'parcial', lbl: `Parcial (${abrData.totalParcial})` },
+                        { id: 'meta_batida', lbl: `Meta Batida (${abrData.totalMetaBatida})` }
+                    ];
+
+                    return `
+                        <div id="mon-abrangencia-root" class="mt-6 space-y-5">
+                            <div class="rounded-3xl bg-white/85 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">
+                                <div class="flex flex-wrap items-center justify-between gap-3">
+                                    <div>
+                                        <div class="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5 mb-1">
+                                            <i class="fa-solid fa-users-viewfinder"></i> Suas Operações Vinculadas
+                                        </div>
+                                        <h3 class="text-lg sm:text-xl font-extrabold text-slate-800 dark:text-white tracking-tight">Abrangência de Operadores</h3>
+                                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                                            <strong class="text-slate-800 dark:text-slate-200">${abrData.totalAvalOps} de ${abrData.totalBaseOps} op.</strong> abrangidos (${abrData.coberturaPct}%) &bull; <strong class="text-rose-600 dark:text-rose-400">${abrData.totalSemMon} sem avaliação</strong> &bull; Média <strong class="text-slate-800 dark:text-slate-200">${fmtNum(abrData.mediaMonPorOp, 1)} mon./op.</strong>
+                                        </p>
+                                    </div>
+                                    ${abrData.operadoresMonitor.length > 0 ? `
+                                        <button type="button" onclick="app.ui.exportarMonitorAbrangenciaExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition flex items-center gap-2 cursor-pointer">
+                                            <i class="fa-solid fa-file-excel"></i> Exportar Excel (.xlsx)
+                                        </button>
+                                    ` : ''}
+                                </div>
+
+                                <div class="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                                    <div class="h-full bg-gradient-to-r from-indigo-500 to-emerald-500 rounded-full transition-all" style="width: ${abrData.coberturaPct}%"></div>
+                                </div>
+
+                                ${abrData.setoresMonitor.length > 0 ? `
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+                                        ${abrData.setoresMonitor.map(s => {
+                                            const activeCard = setorFiltro === s.setor;
+                                            const sSafe = String(s.setor).replace(/'/g, "\\'");
+                                            return `
+                                                <button type="button" onclick="app.ui._monAbrSetorFilter = (app.ui._monAbrSetorFilter === '${sSafe}' ? 'TODOS' : '${sSafe}'); app.ui._refreshMonitorAbrangenciaInPlace();" class="text-left p-3.5 rounded-2xl border transition cursor-pointer ${activeCard ? 'bg-indigo-50/70 dark:bg-indigo-950/35 border-indigo-400 dark:border-indigo-700 shadow-xs' : 'bg-slate-50/80 dark:bg-slate-800/60 border-slate-200/80 dark:border-slate-700/80 hover:border-slate-300'}">
+                                                    <div class="flex items-center justify-between gap-2 mb-2">
+                                                        <span class="text-xs font-extrabold text-slate-800 dark:text-white truncate" title="${esc(s.setor)}">${esc(s.setor)}</span>
+                                                        <span class="text-xs font-black tabular-nums ${s.coberturaOpsPct >= 100 ? 'text-emerald-600 dark:text-emerald-400' : (s.coberturaOpsPct >= 70 ? 'text-blue-600 dark:text-blue-400' : 'text-amber-600 dark:text-amber-400')}">${s.coberturaOpsPct}%</span>
+                                                    </div>
+                                                    <div class="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mb-2">
+                                                        <div class="h-full bg-indigo-500 rounded-full" style="width: ${s.coberturaOpsPct}%"></div>
+                                                    </div>
+                                                    <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                                        <span><strong class="text-slate-700 dark:text-slate-200">${s.opsAvaliados}/${s.opsRhTotal}</strong> op. (${s.opsSemMon} sem aval.)</span>
+                                                        <span>Média: <strong class="text-slate-700 dark:text-slate-200">${fmtNum(s.mediaMonPorOpAbrangido, 1)}</strong></span>
+                                                    </div>
+                                                </button>
+                                            `;
+                                        }).join('')}
+                                    </div>
+                                ` : ''}
+
+                                <!-- Filtros nominais da abrangência do monitor -->
+                                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-slate-200/70 dark:border-slate-800">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        ${statusPills.map(sp => `
+                                            <button type="button" onclick="app.ui._monAbrStatusFilter = '${sp.id}'; app.ui._refreshMonitorAbrangenciaInPlace();" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${statusFiltro === sp.id ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white' : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'}">${sp.lbl}</button>
+                                        `).join('')}
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <div class="relative w-full sm:w-56">
+                                            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[10px]"></i>
+                                            <input type="text" id="mon-abr-search-input" value="${esc(this._monAbrSearch || '')}" oninput="app.ui._monAbrSearch = this.value; app.ui._refreshMonitorAbrangenciaInPlace();" placeholder="Buscar operador ou matrícula..." class="w-full h-8 pl-8 pr-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:border-indigo-500">
+                                        </div>
+                                        ${setoresOpts.length > 1 ? `
+                                            <select onchange="app.ui._monAbrSetorFilter = this.value; app.ui._refreshMonitorAbrangenciaInPlace();" class="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer max-w-[200px]">
+                                                <option value="TODOS" ${setorFiltro === 'TODOS' ? 'selected' : ''}>Todas as Minhas Operações (${setoresOpts.length})</option>
+                                                ${setoresOpts.map(s => `<option value="${esc(s)}" ${setorFiltro === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+                                            </select>
+                                        ` : ''}
+                                        <select onchange="app.ui._monAbrSort = this.value; app.ui._refreshMonitorAbrangenciaInPlace();" class="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer">
+                                            <option value="zerados_first" ${sortKey === 'zerados_first' ? 'selected' : ''}>Sem Avaliação Primeiro</option>
+                                            <option value="faltam_desc" ${sortKey === 'faltam_desc' ? 'selected' : ''}>Mais Pendentes p/ Meta</option>
+                                            <option value="nota_asc" ${sortKey === 'nota_asc' ? 'selected' : ''}>Menor Média de Nota</option>
+                                            <option value="real_desc" ${sortKey === 'real_desc' ? 'selected' : ''}>Mais Avaliações</option>
+                                            <option value="az" ${sortKey === 'az' ? 'selected' : ''}>Ordem Alfabética (A-Z)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="overflow-x-auto max-h-[460px] custom-scrollbar rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                                    <table class="w-full text-left border-collapse text-xs">
+                                        <thead class="bg-slate-50 dark:bg-slate-900 sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                            <tr>
+                                                <th class="py-3 px-4">Matrícula</th>
+                                                <th class="py-3 px-4">Operador</th>
+                                                <th class="py-3 px-4">Operação</th>
+                                                <th class="py-3 px-4 text-center">Avaliações / Meta</th>
+                                                <th class="py-3 px-4 text-center">Faltam</th>
+                                                <th class="py-3 px-4 text-right">Média Nota</th>
+                                                <th class="py-3 px-4 text-right">Situação</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                            ${listaOps.length === 0 ? `<tr><td colspan="7" class="py-8 text-center text-slate-400 italic">${abrData.operadoresMonitor.length === 0 ? 'Lista nominal aguardando importação da Base de RH ou avaliações no período.' : 'Nenhum operador encontrado para os filtros selecionados.'}</td></tr>` : listaOps.map(o => {
+                                                const stBadge = o.statusKey === 'meta_batida'
+                                                    ? '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">Meta Batida</span>'
+                                                    : (o.statusKey === 'parcial'
+                                                        ? '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">Parcial</span>'
+                                                        : (o.statusKey === 'fora_rh'
+                                                            ? '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-purple-100 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800">Fora da Base RH</span>'
+                                                            : '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800">Sem Avaliação</span>'));
+                                                const notaCol = o.mediaNota === null ? 'text-slate-400' : (o.mediaNota >= 90 ? 'text-emerald-600 dark:text-emerald-400' : (o.mediaNota >= 80 ? 'text-blue-600 dark:text-blue-400' : 'text-rose-600 dark:text-rose-400'));
+                                                return `
+                                                    <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/45 transition-colors">
+                                                        <td class="py-2.5 px-4 font-bold text-slate-500 dark:text-slate-400 tabular-nums">${esc(o.matricula)}</td>
+                                                        <td class="py-2.5 px-4 font-extrabold text-slate-800 dark:text-white">${esc(o.nome)}${o.supervisor ? `<div class="text-[10px] font-semibold text-slate-400">Sup: ${esc(o.supervisor)}</div>` : ''}</td>
+                                                        <td class="py-2.5 px-4 font-bold text-slate-600 dark:text-slate-300">${esc(o.setor)}</td>
+                                                        <td class="py-2.5 px-4 text-center font-black text-slate-800 dark:text-white tabular-nums">
+                                                            ${o.realizadas} <span class="text-slate-400 font-medium">/ ${o.metaPorOp}</span>
+                                                            ${o.minhasAvals > 0 ? `<div class="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">Suas: ${o.minhasAvals}</div>` : ''}
+                                                        </td>
+                                                        <td class="py-2.5 px-4 text-center font-black tabular-nums ${o.faltam > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}">${o.faltam}</td>
+                                                        <td class="py-2.5 px-4 text-right font-black tabular-nums ${notaCol}">${o.mediaNota !== null ? o.mediaNota.toFixed(1).replace('.', ',') : '-'}</td>
+                                                        <td class="py-2.5 px-4 text-right">${stBadge}</td>
+                                                    </tr>
+                                                `;
+                                            }).join('')}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                },
+
+                _refreshMonitorAbrangenciaInPlace() {
+                    const root = document.getElementById('mon-abrangencia-root');
+                    if (!root || !this._lastMonitorAbrangenciaData) {
+                        this.renderTab('ranking_monitorias', true);
+                        return;
+                    }
+                    this._withPreservedTabState(root, () => {
+                        const wrapper = document.createElement('div');
+                        wrapper.innerHTML = this._renderMonitorAbrangenciaHtml(this._lastMonitorAbrangenciaData);
+                        const nextRoot = wrapper.firstElementChild;
+                        if (nextRoot) root.innerHTML = nextRoot.innerHTML;
+                    });
+                },
+
+                exportarMonitorAbrangenciaExcel() {
+                    if (typeof XLSX === 'undefined') return this.showAlert('Erro', 'Biblioteca Excel não carregada.', 'error');
+                    const abr = this._lastMonitorAbrangenciaData;
+                    if (!abr || abr.operadoresMonitor.length === 0) return this.showAlert('Aviso', 'Sem operadores carregados para exportar.', 'info');
+                    const statusLabel = { meta_batida: 'Meta Batida', parcial: 'Parcial', nao_avaliado: 'Sem Avaliação', fora_rh: 'Fora da Base RH' };
+                    const rows = abr.operadoresMonitor.map(o => ({
+                        'Matrícula': o.matricula,
+                        'Operador': o.nome,
+                        'Operação': o.setor,
+                        'Supervisor': o.supervisor || '',
+                        'Suas Avaliações': o.minhasAvals || 0,
+                        'Avaliações Totais (Monitor)': o.realizadas,
+                        'Meta por Operador': o.metaPorOp,
+                        'Faltam p/ Meta': o.faltam,
+                        'Média Nota': o.mediaNota !== null ? parseFloat(o.mediaNota.toFixed(2)) : '',
+                        'Situação': statusLabel[o.statusKey] || o.statusKey
+                    }));
+                    const wb = XLSX.utils.book_new();
+                    const ws = XLSX.utils.json_to_sheet(rows);
+                    XLSX.utils.book_append_sheet(wb, ws, 'Abrangencia Operadores');
+                    XLSX.writeFile(wb, `Abrangencia_Monitor_${app.currentMonth || 'periodo'}.xlsx`);
+                },
+
                 renderView_RankingMonitorias(container) {
                     const state = app.monitoriasData || {};
                     const isOpMat = (mat) => Boolean(app.admin && typeof app.admin._isMatriculaOperador === 'function' && app.admin._isMatriculaOperador(mat));
@@ -45581,8 +47250,14 @@ storage: {
                         </div>
                     `;
 
+                    const minhasLinhasBoot = (state.detalhes && Array.isArray(state.detalhes.linhas))
+                        ? state.detalhes.linhas.filter(l => normMat(l.matriculaMonitor) === myMatNorm)
+                        : [];
+                    const abrData = this._getMonitorAbrangenciaData(app.currentUser, minhasLinhasBoot);
+                    const abrangenciaHtml = abrData ? this._renderMonitorAbrangenciaHtml(abrData) : '';
+
                     if (!myData) {
-                        html += `<div class="p-12 text-center text-slate-500 dark:text-slate-400 rounded-3xl bg-white/75 dark:bg-slate-900/70 backdrop-blur-xl border-dashed border-2 border-slate-300 dark:border-slate-700">Você ainda não possui dados de monitoria registrados no sistema para este mês.</div>`;
+                        html += `<div class="p-12 text-center text-slate-500 dark:text-slate-400 rounded-3xl bg-white/75 dark:bg-slate-900/70 backdrop-blur-xl border-dashed border-2 border-slate-300 dark:border-slate-700">Você ainda não possui dados de monitoria registrados no sistema para este mês.</div>${abrangenciaHtml}`;
                         container.innerHTML = html;
                         return;
                     }
@@ -45842,7 +47517,7 @@ storage: {
                         }
                     }
 
-                    container.innerHTML = html;
+                    container.innerHTML = html + (abrangenciaHtml || '');
                     
                     setTimeout(() => {
                         const bar = document.getElementById(`anim-prog-bar-${userMatricula}`);
@@ -46372,28 +48047,28 @@ storage: {
                     const defs = {
                         Q1: {
                             titulo: 'Benchmark (Referência)',
-                            regra: `Nota >= ${mNota}% e TMA <= ${mTma}`,
+                            regra: `Nota >= ${mNota} e TMA <= ${mTma}`,
                             dotCls: 'bg-emerald-500',
                             motivo: 'Combina qualidade técnica alta com tempo de atendimento dentro ou abaixo da meta.',
                             acao: 'Qualidade & Treinamento — Utilizar ligações como modelo e multiplicar boas práticas.'
                         },
                         Q2: {
                             titulo: 'Prolixo (Cuidado Excessivo)',
-                            regra: `Nota >= ${mNota}% e TMA > ${mTma}`,
+                            regra: `Nota >= ${mNota} e TMA > ${mTma}`,
                             dotCls: 'bg-purple-500',
                             motivo: 'Aplica bem o procedimento e mantém nota alta, mas demora além da meta por excesso de fala ou lentidão sistêmica.',
                             acao: 'Treinamento — Atuar em objetividade, síntese e agilidade de navegação.'
                         },
                         Q3: {
                             titulo: 'Despachador (Falsa Eficiência)',
-                            regra: `Nota < ${mNota}% e TMA <= ${mTma}`,
+                            regra: `Nota < ${mNota} e TMA <= ${mTma}`,
                             dotCls: 'bg-blue-500',
                             motivo: 'Finaliza rápido dentro do TMA, porém perde qualidade técnica por atalhos ou omissões de procedimento.',
                             acao: 'Qualidade — Auditoria dirigida de conformidade e alinhamento processual.'
                         },
                         Q4: {
                             titulo: 'Atenção Crítica (Duplo Ofensor)',
-                            regra: `Nota < ${mNota}% e TMA > ${mTma}`,
+                            regra: `Nota < ${mNota} e TMA > ${mTma}`,
                             dotCls: 'bg-red-500',
                             motivo: 'Extrapolou o tempo médio e mesmo assim apresentou nota abaixo da meta mínima.',
                             acao: 'Qualidade & Treinamento — Plano intensivo com reciclagem e acompanhamento semanal.'
@@ -46761,7 +48436,7 @@ storage: {
                                     <div class="px-3 py-1 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-2 text-[11px] tabular-nums">
                                         <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${pal.legendBorder}"></span>
                                         <strong class="text-slate-800 dark:text-white">${escL(g.label)}</strong>
-                                        <span class="text-slate-500 dark:text-slate-400">(${g.ops}) &bull; Nota <strong>${g.mediaNota.toFixed(1).replace('.', ',')}%</strong> &bull; TMA <strong>${g.tmaMedioFmt}</strong></span>
+                                        <span class="text-slate-500 dark:text-slate-400">(${g.ops}) &bull; Nota <strong>${g.mediaNota.toFixed(1).replace('.', ',')}</strong> &bull; TMA <strong>${g.tmaMedioFmt}</strong></span>
                                     </div>
                                 `;
                             }).join('');
@@ -46829,7 +48504,7 @@ storage: {
                                         label: ctx => {
                                             const pt = ctx.raw;
                                             const res = [
-                                                ` Nota: ${pt.y}% · TMA: ${pt.tmaFmt}${pt.tmaAtipico ? ' (atípico < 01:30)' : ''} · Amostra: ${pt.qtdAvals} lig.`,
+                                                ` Nota: ${String(pt.y).replace('.', ',')} · TMA: ${pt.tmaFmt}${pt.tmaAtipico ? ' (atípico < 01:30)' : ''} · Amostra: ${pt.qtdAvals} lig.`,
                                                 ` ${pt.quadLabel}`
                                             ];
                                             if (pt.ier !== null) res.push(` IER: ${pt.ier} (${pt.arquetipoTitulo || ''})`);
@@ -46840,7 +48515,7 @@ storage: {
                                             if (pt.prevNota !== null) {
                                                 const diffN = parseFloat((pt.y - pt.prevNota).toFixed(1));
                                                 const mig = (pt.prevQuadLabel && pt.prevQuadLabel !== pt.quadCurto) ? ` (${pt.prevQuadLabel} -> ${pt.quadCurto})` : '';
-                                                res.push(` Trajetória vs ${pt.prevPeriodoLbl}: ${pt.prevNota}% (${diffN >= 0 ? '+' : ''}${diffN} pts)${mig}`);
+                                                res.push(` Trajetória vs ${pt.prevPeriodoLbl}: ${String(pt.prevNota).replace('.', ',')} (${diffN >= 0 ? '+' : ''}${diffN} pts)${mig}`);
                                             }
                                             return res;
                                         }
@@ -46861,10 +48536,10 @@ storage: {
                                     grid: { color: gridColor }
                                 },
                                 y: {
-                                    title: { display: true, text: `Qualidade Técnica (Nota % · Corte: ${metaNota}%)`, color: textColor, font: { size: 11, weight: 'bold' } },
+                                    title: { display: true, text: `Qualidade Técnica (Nota · Corte: ${metaNota})`, color: textColor, font: { size: 11, weight: 'bold' } },
                                     min: minY,
                                     max: 100,
-                                    ticks: { color: textColor, callback: pctTick },
+                                    ticks: { color: textColor, callback: v => String(v) },
                                     grid: { color: gridColor }
                                 }
                             }
@@ -47013,7 +48688,7 @@ storage: {
                                 </div>
                                 <div class="flex items-center gap-2 shrink-0 tabular-nums">
                                     <span class="px-2 py-1 rounded-lg text-[11px] font-black bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">Mon: ${d.notaMonitoria}</span>
-                                    <span class="px-2 py-1 rounded-lg text-[11px] font-black bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">${d.tipoPesquisa}: ${d.valorPesquisa}${d.isAgg ? '%' : ''}</span>
+                                    <span class="px-2 py-1 rounded-lg text-[11px] font-black bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">${d.tipoPesquisa}: ${d.valorPesquisa}${d.isAgg && d.tipoPesquisa !== 'NPS' ? '%' : ''}</span>
                                 </div>
                             </div>
                         `).join('') : '<div class="text-xs text-slate-400 italic py-4 text-center">Nenhuma divergência extrema detectada nas ligações pareadas.</div>';
@@ -47027,7 +48702,7 @@ storage: {
                             <div onclick="document.getElementById('global-modal').classList.add('hidden'); setTimeout(() => app.ui.openOperadorAnaliseModal('${encodeURIComponent(o.nome)}'), 200)" class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-indigo-400 transition flex items-center justify-between gap-3">
                                 <div class="min-w-0">
                                     <div class="font-black text-slate-800 dark:text-white text-xs truncate">${esc(o.nome)}</div>
-                                    <div class="text-[11px] text-slate-500 tabular-nums">Nota: ${o.mediaNota}% &bull; TMA: ${o.tmaFormatado}${o.csat ? ` &bull; CSAT: ${o.csat.pct}%` : ''}${o.nps ? ` &bull; NPS: ${o.nps.score}` : ''}</div>
+                                    <div class="text-[11px] text-slate-500 tabular-nums">Nota: ${String(o.mediaNota).replace('.', ',')} &bull; TMA: ${o.tmaFormatado}${o.csat ? ` &bull; CSAT: ${String(o.csat.pct).replace('.', ',')}%` : ''}${o.nps ? ` &bull; NPS: ${o.nps.score}` : ''}</div>
                                 </div>
                                 <span class="px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 text-xs font-black tabular-nums shrink-0">IER ${o.ier}</span>
                             </div>
@@ -47057,7 +48732,7 @@ storage: {
                                     <div class="text-[11px] text-slate-500 tabular-nums">${o.qtdMonitorias} mon. &bull; ${o.pesqAmostra} resp.</div>
                                 </div>
                                 <div class="flex items-center gap-2 shrink-0 tabular-nums">
-                                    <span class="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-xs font-black text-slate-700 dark:text-slate-200">Nota ${o.mediaNota}%</span>
+                                    <span class="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-xs font-black text-slate-700 dark:text-slate-200">Nota ${String(o.mediaNota).replace('.', ',')}</span>
                                     ${o.csat ? `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300 text-xs font-black">CSAT ${o.csat.pct}%</span>` : ''}
                                     ${o.nps ? `<span class="px-2 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300 text-xs font-black">NPS ${o.nps.score}</span>` : ''}
                                 </div>
@@ -47993,7 +49668,7 @@ storage: {
                                                     </div>
                                                     <div class="flex items-center gap-2 tabular-nums">
                                                         <span class="px-2 py-0.5 rounded bg-blue-100 text-blue-700 font-black">Monitoria: ${dv.notaMonitoria}</span>
-                                                        <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-black">${dv.tipoPesquisa}: ${dv.valorPesquisa}${dv.isAgg ? '%' : ''}</span>
+                                                        <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-black">${dv.tipoPesquisa}: ${dv.valorPesquisa}${dv.isAgg && dv.tipoPesquisa !== 'NPS' ? '%' : ''}</span>
                                                     </div>
                                                 </div>
                                             `).join('')}
@@ -48208,38 +49883,141 @@ storage: {
                     document.getElementById('global-modal').classList.remove('hidden');
                 },
 
-                openFeedbackModal(type) {
+                _computeFeedbackRangeStats(data, targetKind = 'aplicado') {
+                    const bandsDef = [
+                        { id: '0_59', label: '0 a 59,9', min: 0, max: 59.9999, barCls: 'bg-rose-500', pillCls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/60' },
+                        { id: '60_79', label: '60 a 79,9', min: 60, max: 79.9999, barCls: 'bg-amber-500', pillCls: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60' },
+                        { id: '80_89', label: '80 a 89,9', min: 80, max: 89.9999, barCls: 'bg-sky-500', pillCls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/60' },
+                        { id: '90_99', label: '90 a 99,9', min: 90, max: 99.9999, barCls: 'bg-indigo-500', pillCls: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60' },
+                        { id: '100', label: 'Nota 100', min: 100, max: 1000, barCls: 'bg-emerald-500', pillCls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60' }
+                    ];
+                    const bands = bandsDef.map(b => ({ ...b, count: 0, opsMap: new Map() }));
+                    const notasAll = [];
+                    const matchStatus = (stRaw) => {
+                        const s = String(stRaw || '').toLowerCase().trim();
+                        if (targetKind === 'nao_aplicado') return s === 'feedback_nao_aplicado' || s === 'feedback nao aplicado';
+                        if (targetKind === 'monitorado') return s === 'monitorado';
+                        return s === 'feedback_aplicado' || s === 'feedback aplicado';
+                    };
+                    Object.values((data && data.operadores) || {}).forEach(op => {
+                        if (!op || !Array.isArray(op.avaliacoes)) return;
+                        op.avaliacoes.forEach(av => {
+                            if (!av || !matchStatus(av.status)) return;
+                            const n = Number(av.nota);
+                            if (isNaN(n) || !isFinite(n)) return;
+                            notasAll.push(n);
+                            const band = bands.find(b => n >= b.min && n <= b.max) || bands[0];
+                            band.count++;
+                            const prev = band.opsMap.get(op.nome) || { nome: op.nome, qtd: 0, notas: [] };
+                            prev.qtd++;
+                            prev.notas.push(n);
+                            band.opsMap.set(op.nome, prev);
+                        });
+                    });
+                    const total = notasAll.length;
+                    const minNota = total > 0 ? Math.min(...notasAll) : null;
+                    const maxNota = total > 0 ? Math.max(...notasAll) : null;
+                    const mediaNota = total > 0 ? (notasAll.reduce((a, b) => a + b, 0) / total) : null;
+                    return {
+                        total,
+                        minNota,
+                        maxNota,
+                        mediaNota,
+                        bands: bands.map(b => ({
+                            id: b.id,
+                            label: b.label,
+                            barCls: b.barCls,
+                            pillCls: b.pillCls,
+                            count: b.count,
+                            pct: total > 0 ? parseFloat(((b.count / total) * 100).toFixed(1)) : 0,
+                            ops: Array.from(b.opsMap.values()).sort((x, y) => y.qtd - x.qtd)
+                        }))
+                    };
+                },
+
+                openFeedbackModal(type, rangeBandKey = null) {
                     const data = app.analiseCSVDinamicoData?.consolidado;
                     if(!data) return;
+
+                    const rangeStats = this._computeFeedbackRangeStats(data, type);
+                    const activeBand = rangeBandKey ? rangeStats.bands.find(b => b.id === rangeBandKey) : null;
 
                     let lista = [];
                     let cor = ''; let bg = ''; let desc = ''; let icon = '';
 
-                    // Filtra operadores de acordo com o card clicado
-                    Object.values(data.operadores).forEach(op => {
-                        if(type === 'aplicado' && op.feedbacks.aplicado > 0) lista.push({nome: op.nome, qtd: op.feedbacks.aplicado});
-                        else if(type === 'nao_aplicado' && op.feedbacks.nao_aplicado > 0) lista.push({nome: op.nome, qtd: op.feedbacks.nao_aplicado});
-                        else if(type === 'monitorado' && op.feedbacks.monitorado > 0) lista.push({nome: op.nome, qtd: op.feedbacks.monitorado});
-                    });
+                    if (activeBand) {
+                        lista = activeBand.ops.map(o => ({
+                            nome: o.nome,
+                            qtd: o.qtd,
+                            minN: Math.min(...o.notas),
+                            maxN: Math.max(...o.notas)
+                        }));
+                    } else {
+                        // Filtra operadores de acordo com o card clicado
+                        Object.values(data.operadores).forEach(op => {
+                            let matchQtd = 0;
+                            let opNotes = [];
+                            if (Array.isArray(op.avaliacoes)) {
+                                opNotes = op.avaliacoes
+                                    .filter(av => {
+                                        const s = String(av?.status || '').toLowerCase().trim();
+                                        if (type === 'aplicado') return s === 'feedback_aplicado' || s === 'feedback aplicado';
+                                        if (type === 'nao_aplicado') return s === 'feedback_nao_aplicado' || s === 'feedback nao aplicado';
+                                        if (type === 'monitorado') return s === 'monitorado';
+                                        return false;
+                                    })
+                                    .map(av => Number(av.nota))
+                                    .filter(n => !isNaN(n) && isFinite(n));
+                            }
+                            if(type === 'aplicado' && op.feedbacks.aplicado > 0) matchQtd = op.feedbacks.aplicado;
+                            else if(type === 'nao_aplicado' && op.feedbacks.nao_aplicado > 0) matchQtd = op.feedbacks.nao_aplicado;
+                            else if(type === 'monitorado' && op.feedbacks.monitorado > 0) matchQtd = op.feedbacks.monitorado;
+                            if (matchQtd > 0) {
+                                lista.push({
+                                    nome: op.nome,
+                                    qtd: matchQtd,
+                                    minN: opNotes.length ? Math.min(...opNotes) : null,
+                                    maxN: opNotes.length ? Math.max(...opNotes) : null
+                                });
+                            }
+                        });
+                    }
 
                     lista.sort((a,b) => b.qtd - a.qtd); // Do que tem mais pra quem tem menos
 
-                    if(type === 'aplicado') { cor = 'text-emerald-500'; bg = 'bg-emerald-100 dark:bg-emerald-900/30'; desc = 'Feedback Presencial Aplicado'; icon = 'fa-check-double'; }
+                    if(type === 'aplicado') { cor = 'text-emerald-500'; bg = 'bg-emerald-100 dark:bg-emerald-900/30'; desc = activeBand ? `Feedback Presencial Aplicado · Faixa ${activeBand.label}` : 'Feedback Presencial Aplicado'; icon = 'fa-check-double'; }
                     else if(type === 'nao_aplicado') { cor = 'text-blue-500'; bg = 'bg-blue-100 dark:bg-blue-900/30'; desc = 'Feedback Remoto Não Aplicado'; icon = 'fa-paper-plane'; }
                     else if(type === 'monitorado') { cor = 'text-orange-500'; bg = 'bg-orange-100 dark:bg-orange-900/30'; desc = 'Aguardando Validação (Pendentes)'; icon = 'fa-hourglass-half'; }
 
+                    const fmtN = (v) => Number(v).toFixed(1).replace('.', ',');
+                    let rangeHeaderHtml = '';
+                    if (rangeStats.total > 0) {
+                        rangeHeaderHtml = `
+                            <div class="mb-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                                <span><strong class="text-slate-700 dark:text-slate-200">Range de notas:</strong> ${fmtN(rangeStats.minNota)} a ${fmtN(rangeStats.maxNota)}</span>
+                                <span><strong class="text-slate-700 dark:text-slate-200">Média das notas:</strong> ${fmtN(rangeStats.mediaNota)}</span>
+                            </div>
+                        `;
+                    }
+
                     let htmlList = `<div class="space-y-3 max-h-[40vh] overflow-y-auto custom-scrollbar pr-2 mt-4">`;
                     if(lista.length === 0) {
-                        htmlList += `<div class="text-center text-slate-400 italic p-6 border border-slate-200 dark:border-slate-700 border-dashed rounded-xl">Nenhum operador com este status neste mês.</div>`;
+                        htmlList += `<div class="text-center text-slate-400 italic p-6 border border-slate-200 dark:border-slate-700 border-dashed rounded-xl">Nenhum operador com este status neste recorte.</div>`;
                     } else {
                         lista.forEach((op, i) => {
+                            const opRangeTxt = (op.minN !== null && op.maxN !== null)
+                                ? (op.minN === op.maxN ? `Nota ${fmtN(op.minN)}` : `Notas ${fmtN(op.minN)} a ${fmtN(op.maxN)}`)
+                                : '';
                             htmlList += `
                                 <div onclick="document.getElementById('global-modal').classList.add('hidden'); setTimeout(() => app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}'), 300)" class="flex justify-between items-center bg-slate-50 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-slate-400 hover:shadow-md transition-all group">
-                                    <div class="flex items-center gap-4">
+                                    <div class="flex items-center gap-4 min-w-0">
                                         <div class="w-10 h-10 rounded-full ${bg} ${cor} flex items-center justify-center font-black text-sm shrink-0 border border-slate-200/50">${i+1}</div>
-                                        <div class="font-bold text-slate-700 dark:text-slate-200 group-hover:${cor} transition-colors">${op.nome}</div>
+                                        <div class="min-w-0">
+                                            <div class="font-bold text-slate-700 dark:text-slate-200 group-hover:${cor} transition-colors truncate">${op.nome}</div>
+                                            ${opRangeTxt ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">${opRangeTxt}</div>` : ''}
+                                        </div>
                                     </div>
-                                    <div class="text-right">
+                                    <div class="text-right shrink-0 ml-3">
                                         <div class="text-[10px] text-slate-400 uppercase font-bold tracking-widest mb-0.5">Ocorrências</div>
                                         <div class="font-black ${cor} text-xl">${op.qtd}x</div>
                                     </div>
@@ -48280,6 +50058,7 @@ storage: {
                             <p class="text-sm text-slate-600 dark:text-slate-400">Classificação: <strong class="${cor}">${desc}</strong></p>
                             <p class="text-sm text-slate-600 dark:text-slate-400 font-bold bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-lg">Total: ${lista.reduce((a,b)=>a+b.qtd,0)}</p>
                         </div>
+                        ${rangeHeaderHtml}
                         ${chartHtml}
                         ${htmlList}
                     `;
@@ -54994,25 +56773,15 @@ storage: {
                     const mediaNum = parseFloat(mediaOperacaoPonderada) || 0;
                     const confNum = parseFloat(data.conformidadePct) || 0;
 
-                    // Cálculo de variação contra o mês anterior usando mesesEvolutivo
-                    const hasExtraSubFilter = Boolean(
-                        (app.ui.analiseFiltroCargo && app.ui.analiseFiltroCargo !== '') ||
-                        (Array.isArray(app.ui.analiseFiltroCiclo) && app.ui.analiseFiltroCiclo.length > 0) ||
-                        (Array.isArray(app.ui.analiseFiltroMaturidade) && app.ui.analiseFiltroMaturidade.length > 0) ||
-                        (Array.isArray(app.ui.analiseFiltroQuadrante) && app.ui.analiseFiltroQuadrante.length > 0) ||
-                        (Array.isArray(app.ui.analiseFiltroRelatorio) && app.ui.analiseFiltroRelatorio.length > 0) ||
-                        (Array.isArray(app.ui.analiseFiltroAssunto) && app.ui.analiseFiltroAssunto.length > 0) ||
-                        (Array.isArray(app.ui.analiseFiltroLocal) && app.ui.analiseFiltroLocal.length > 0) ||
-                        app.ui.analiseFiltroMonitor ||
-                        app.ui.analiseIncluirDesligados === false
-                    );
+                    // Cálculo de variação contra o mês anterior usando mesesEvolutivo (respeita filtros ativos, exceto recorte parcial por semana)
+                    const hasCycleSliceFilter = Array.isArray(app.ui.analiseFiltroCiclo) && app.ui.analiseFiltroCiclo.length > 0;
                     const sortedMonthsEvol = Object.keys(data.mesesEvolutivo || {})
                         .filter(m => data.mesesEvolutivo[m] && data.mesesEvolutivo[m].totalLinhas > 0)
                         .sort();
                     const filtroMesArr = Array.isArray(app.ui.analiseFiltroMes) ? app.ui.analiseFiltroMes.filter(Boolean) : [];
                     let curMonthRef = null;
                     let prevMonthRef = null;
-                    if (!hasExtraSubFilter && sortedMonthsEvol.length >= 2) {
+                    if (!hasCycleSliceFilter && sortedMonthsEvol.length >= 2) {
                         if (filtroMesArr.length === 1) {
                             const idxM = sortedMonthsEvol.indexOf(filtroMesArr[0]);
                             if (idxM > 0) {
@@ -55030,19 +56799,23 @@ storage: {
 
                     const buildDeltaBadge = (curV, prevV, opts = {}) => {
                         if (!prevEvolObj || curV === null || prevV === null || isNaN(curV) || isNaN(prevV)) return '';
-                        if (!opts.isDiff && prevV === 0) return '';
                         let deltaVal = 0;
                         let txtVal = '';
+                        let isZeroBaseDiff = false;
                         if (opts.isDiff) {
                             deltaVal = curV - prevV;
                             const dDec = opts.decimals !== undefined ? opts.decimals : 1;
                             const suf = opts.suffix || '';
                             txtVal = `${deltaVal > 0 ? '+' : ''}${fmtDecBr(deltaVal, dDec)}${suf}`;
+                        } else if (prevV === 0) {
+                            deltaVal = curV - prevV;
+                            isZeroBaseDiff = true;
+                            txtVal = curV === 0 ? '0' : `${deltaVal > 0 ? '+' : ''}${fmtIntBr(Math.round(deltaVal))}`;
                         } else {
                             deltaVal = ((curV - prevV) / prevV) * 100;
                             txtVal = `${deltaVal > 0 ? '+' : ''}${fmtDecBr(deltaVal, 1)}%`;
                         }
-                        const eps = opts.decimals === 2 ? 0.005 : 0.05;
+                        const eps = opts.decimals === 2 ? 0.005 : (isZeroBaseDiff ? 0.5 : 0.05);
                         const isFlat = Math.abs(deltaVal) < eps;
                         const arrow = isFlat ? '•' : (deltaVal > 0 ? '▲' : '▼');
                         const cls = 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
@@ -55117,7 +56890,7 @@ storage: {
                                 deltaHtml: deltaTotalHtml
                             })}
                             
-                            ${renderDashCard('conformidadePct', 'fa-shield-halved text-blue-600 dark:text-blue-400', 'Conformidade Absoluta', `${fmtDecBr(data.conformidadePct, 1)}%`, 'Ligs em que o operador gabaritou com nota máxima (100).', data.comments?.conformidadePct, {
+                            ${renderDashCard('conformidadePct', 'fa-shield-halved text-blue-600 dark:text-blue-400', 'Notas 100', `${fmtDecBr(data.conformidadePct, 1)}%`, 'Ligs em que o operador gabaritou com nota máxima (100).', data.comments?.conformidadePct, {
                                 colSpan: 'lg:col-span-3',
                                 valueClass: 'text-4xl font-black text-slate-800 dark:text-slate-100',
                                 deltaHtml: deltaConfHtml
@@ -55187,6 +56960,49 @@ storage: {
                                 </div>
                             </div>
                         </div>
+
+                        ${(() => {
+                            const fbRange = app.ui._computeFeedbackRangeStats(data, 'aplicado');
+                            if (!fbRange || fbRange.total === 0) return '';
+                            return `
+                                <div class="analise-card-surface bg-white dark:bg-slate-900 p-5 md:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 mb-8 animate-fade-in">
+                                    <div class="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-100 dark:border-slate-800">
+                                        <div>
+                                            <h3 class="text-xs font-black text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2">
+                                                <i class="fa-solid fa-sliders text-emerald-500"></i>
+                                                <span>Range de Notas que Receberam Feedback</span>
+                                            </h3>
+                                            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Distribuição das notas das monitorias com feedback aplicado (clique na faixa para ver os colaboradores).</p>
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-2 tabular-nums">
+                                            <span class="px-3 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-black text-emerald-700 dark:text-emerald-300">
+                                                Range: ${fmtDecBr(fbRange.minNota, 1)} a ${fmtDecBr(fbRange.maxNota, 1)}
+                                            </span>
+                                            <span class="px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                                Média com FB: ${fmtDecBr(fbRange.mediaNota, 1)}
+                                            </span>
+                                            <span class="px-2.5 py-1 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                                ${fmtIntBr(fbRange.total)} aval. com FB
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                                        ${fbRange.bands.map(b => `
+                                            <button type="button" onclick="app.ui.openFeedbackModal('aplicado', '${b.id}')" class="text-left p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/45 hover:border-emerald-400 dark:hover:border-emerald-600 transition-all cursor-pointer flex flex-col justify-between gap-2">
+                                                <div class="flex items-center justify-between gap-2">
+                                                    <span class="px-2 py-0.5 rounded-lg border text-[10px] font-black tabular-nums ${b.pillCls}">${b.label}</span>
+                                                    <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">${fmtDecBr(b.pct, 1)}%</span>
+                                                </div>
+                                                <div class="text-xl font-black text-slate-800 dark:text-white tabular-nums">${fmtIntBr(b.count)} <span class="text-[11px] font-semibold text-slate-400">FBs</span></div>
+                                                <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                                                    <div class="h-full rounded-full ${b.barCls}" style="width: ${Math.min(100, Math.max(b.count > 0 ? 4 : 0, b.pct))}%"></div>
+                                                </div>
+                                            </button>
+                                        `).join('')}
+                                    </div>
+                                </div>
+                            `;
+                        })()}
                     `);
                     // --- CAPÍTULO 3: EVOLUÇÃO HISTÓRICA (SEMANAS/CICLOS S23..S44 + MESES + CURVA SVG/CHART.JS) ---
                     const evolMesLabelsSafe = Array.isArray(data.evolutivoMesLabels) ? data.evolutivoMesLabels : (data.mesesDisponiveis || []).map(m => app.ui.formatMonthLabel(m));
@@ -55621,10 +57437,10 @@ storage: {
                         const trajAtiva = Boolean(app.ui.tmaMostrarTrajetoria);
 
                         const quadCardsTma = [
-                            { id: 'Q1', titulo: 'Benchmark', count: opsComTMA.filter(o => o.quad.id === 'Q1').length, dot: 'bg-emerald-500', txt: 'text-emerald-600 dark:text-emerald-400', tip: `Nota >= ${metaNota}% e TMA <= ${metaTmaFmt}: alta qualidade dentro do tempo.` },
-                            { id: 'Q2', titulo: 'Prolixo', count: opsComTMA.filter(o => o.quad.id === 'Q2').length, dot: 'bg-purple-500', txt: 'text-purple-600 dark:text-purple-400', tip: `Nota >= ${metaNota}% e TMA > ${metaTmaFmt}: entrega qualidade, mas excede o tempo.` },
-                            { id: 'Q3', titulo: 'Despachador', count: opsComTMA.filter(o => o.quad.id === 'Q3').length, dot: 'bg-blue-500', txt: 'text-blue-600 dark:text-blue-400', tip: `Nota < ${metaNota}% e TMA <= ${metaTmaFmt}: atende rápido, mas com desvios de nota.` },
-                            { id: 'Q4', titulo: 'Atenção Crítica', count: opsComTMA.filter(o => o.quad.id === 'Q4').length, dot: 'bg-red-500', txt: 'text-red-600 dark:text-red-400', tip: `Nota < ${metaNota}% e TMA > ${metaTmaFmt}: duplo ofensor (nota e tempo fora da meta).` }
+                            { id: 'Q1', titulo: 'Benchmark', count: opsComTMA.filter(o => o.quad.id === 'Q1').length, dot: 'bg-emerald-500', txt: 'text-emerald-600 dark:text-emerald-400', tip: `Nota >= ${metaNota} e TMA <= ${metaTmaFmt}: alta qualidade dentro do tempo.` },
+                            { id: 'Q2', titulo: 'Prolixo', count: opsComTMA.filter(o => o.quad.id === 'Q2').length, dot: 'bg-purple-500', txt: 'text-purple-600 dark:text-purple-400', tip: `Nota >= ${metaNota} e TMA > ${metaTmaFmt}: entrega qualidade, mas excede o tempo.` },
+                            { id: 'Q3', titulo: 'Despachador', count: opsComTMA.filter(o => o.quad.id === 'Q3').length, dot: 'bg-blue-500', txt: 'text-blue-600 dark:text-blue-400', tip: `Nota < ${metaNota} e TMA <= ${metaTmaFmt}: atende rápido, mas com desvios de nota.` },
+                            { id: 'Q4', titulo: 'Atenção Crítica', count: opsComTMA.filter(o => o.quad.id === 'Q4').length, dot: 'bg-red-500', txt: 'text-red-600 dark:text-red-400', tip: `Nota < ${metaNota} e TMA > ${metaTmaFmt}: duplo ofensor (nota e tempo fora da meta).` }
                         ];
 
                         const renderDeltaQ = (qid) => {
@@ -55767,7 +57583,7 @@ storage: {
                                                                 <tr onclick="app.ui.openOperadorAnaliseModal('${encodeURIComponent(o.nome)}')" class="hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors ${o.tmaAtipico ? 'opacity-70' : ''}">
                                                                     <td class="py-2 pr-3 font-bold text-slate-400 tabular-nums">${o.tmaAtipico ? '—' : (idx + 1)}</td>
                                                                     <td class="py-2 pr-3 font-bold text-slate-800 dark:text-white">${escC6(o.nome)}</td>
-                                                                    <td class="py-2 px-2 text-right font-bold tabular-nums">${fmtDecBr(o.mediaNota, 1)}%</td>
+                                                                    <td class="py-2 px-2 text-right font-bold tabular-nums">${fmtDecBr(o.mediaNota, 1)}</td>
                                                                     <td class="py-2 px-2 text-right font-bold tabular-nums ${o.tmaAtipico ? 'text-amber-600' : ''}" title="${o.tmaAtipico ? 'Amostra atípica (< 01:30)' : (!o.elegivelBonusTma ? 'Bônus de 20% do TMA travado: Nota ou Pesquisa abaixo da meta' : 'TMA elegível ao bônus no IER')}">${o.tmaFormatado}${o.tmaAtipico ? ' *' : ''}</td>
                                                                     <td class="py-2 px-2 text-right tabular-nums">${o.csat ? `${fmtDecBr(o.csat.pct, 1)}%` : '<span class="text-slate-400">N/A</span>'}</td>
                                                                     <td class="py-2 px-2 text-right tabular-nums">${o.nps ? `${fmtDecBr(o.nps.score, 0)}` : '<span class="text-slate-400">N/A</span>'}</td>
@@ -55841,7 +57657,7 @@ storage: {
                                             <div class="text-xl font-black ${corAccent} tabular-nums mt-0.5">${fmtDecBr(mod.mediaNota, 1)}</div>
                                         </div>
                                         <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
-                                            <div class="text-[10px] font-bold uppercase text-slate-400">Conformidade 100%</div>
+                                            <div class="text-[10px] font-bold uppercase text-slate-400">Notas 100</div>
                                             <div class="text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">${fmtDecBr(mod.conformidadePct, 1)}%</div>
                                         </div>
                                         <div class="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-700/70 p-3">
@@ -55946,10 +57762,10 @@ storage: {
                             const tSatOps = Math.max(1, satStats.totalOps);
                             const totalOpsBaseSat = (Array.isArray(data.rankOperadores) && data.rankOperadores.length) || Object.keys(data.operadores || {}).length || satStats.totalOps;
                             const qMatrixCards = [
-                                { id: 'Q1', titulo: 'Encantador Real', diag: 'Nota >= 80% e Pesquisa Alta: fluxo cumprido e cliente satisfeito.', foco: 'Referência', count: satStats.quadCounts.Q1, dot: 'bg-emerald-500', txt: 'text-emerald-600 dark:text-emerald-400' },
-                                { id: 'Q2', titulo: 'Falso Positivo', diag: 'Nota < 80% e Pesquisa Alta: agrada o cliente, mas quebra regras críticas.', foco: 'Trein./Conduta', count: satStats.quadCounts.Q2, dot: 'bg-amber-500', txt: 'text-amber-600 dark:text-amber-400' },
-                                { id: 'Q3', titulo: 'Técnico Impessoal', diag: 'Nota >= 80% e Pesquisa Baixa: cumpre checklist, falta conexão/empatia.', foco: 'Roteiro/Proc.', count: satStats.quadCounts.Q3, dot: 'bg-blue-500', txt: 'text-blue-600 dark:text-blue-400' },
-                                { id: 'Q4', titulo: 'Detrator Crítico', diag: 'Nota < 80% e Pesquisa Baixa: falha técnica e relacional simultânea.', foco: 'Prioridade Q&T', count: satStats.quadCounts.Q4, dot: 'bg-red-500', txt: 'text-red-600 dark:text-red-400' }
+                                { id: 'Q1', titulo: 'Encantador Real', diag: 'Nota >= 80 e Pesquisa Alta: fluxo cumprido e cliente satisfeito.', foco: 'Referência', count: satStats.quadCounts.Q1, dot: 'bg-emerald-500', txt: 'text-emerald-600 dark:text-emerald-400' },
+                                { id: 'Q2', titulo: 'Falso Positivo', diag: 'Nota < 80 e Pesquisa Alta: agrada o cliente, mas quebra regras críticas.', foco: 'Trein./Conduta', count: satStats.quadCounts.Q2, dot: 'bg-amber-500', txt: 'text-amber-600 dark:text-amber-400' },
+                                { id: 'Q3', titulo: 'Técnico Impessoal', diag: 'Nota >= 80 e Pesquisa Baixa: cumpre checklist, falta conexão/empatia.', foco: 'Roteiro/Proc.', count: satStats.quadCounts.Q3, dot: 'bg-blue-500', txt: 'text-blue-600 dark:text-blue-400' },
+                                { id: 'Q4', titulo: 'Detrator Crítico', diag: 'Nota < 80 e Pesquisa Baixa: falha técnica e relacional simultânea.', foco: 'Prioridade Q&T', count: satStats.quadCounts.Q4, dot: 'bg-red-500', txt: 'text-red-600 dark:text-red-400' }
                             ];
 
                             html += wrapCapitulo('qualidadexsatisfacao', `
@@ -56025,12 +57841,12 @@ storage: {
                                         <div class="rounded-2xl bg-slate-50/60 dark:bg-slate-800/35 border border-slate-200/70 dark:border-slate-700/70 p-4 space-y-2">
                                             <div class="flex flex-wrap items-center justify-between gap-2">
                                                 <div class="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400">
-                                                    <span>Dispersão: Nota de Qualidade &times; ${satStats.metricaAtiva === 'nps' ? 'NPS' : (satStats.metricaAtiva === 'csat' ? 'CSAT (%)' : 'Satisfação Combinada (%)')}</span>
+                                                    <span>Dispersão: Nota de Qualidade &times; ${satStats.metricaAtiva === 'nps' ? 'NPS' : (satStats.metricaAtiva === 'csat' ? 'CSAT (%)' : 'Satisfação Combinada')}</span>
                                                     <span class="w-4 h-4 rounded-full bg-slate-200/80 dark:bg-slate-700 text-slate-500 dark:text-slate-300 inline-flex items-center justify-center text-[10px] cursor-help normal-case" title="Tamanho da bolha proporcional ao volume (monitorias + pesquisas). Clique em um operador para abrir o detalhamento.">
                                                         <i class="fa-regular fa-circle-question"></i>
                                                     </span>
                                                 </div>
-                                                <span class="text-[11px] text-slate-400 tabular-nums">Cortes: Nota ${satStats.metaNota}% &bull; ${satStats.metricaAtiva === 'nps' ? `NPS ${satStats.metaNPS}` : (satStats.metricaAtiva === 'csat' ? `CSAT ${satStats.metaCSAT}%` : `${satStats.cortePesqExibido}%`)}</span>
+                                                <span class="text-[11px] text-slate-400 tabular-nums">Cortes: Nota ${satStats.metaNota} &bull; ${satStats.metricaAtiva === 'nps' ? `NPS ${satStats.metaNPS}` : (satStats.metricaAtiva === 'csat' ? `CSAT ${satStats.metaCSAT}%` : `Índice ${satStats.cortePesqExibido}`)}</span>
                                             </div>
                                             <div class="relative w-full h-72 md:h-80">
                                                 <canvas id="chart-qualidade-satisfacao-dispersao" class="w-full h-full"></canvas>
@@ -56264,7 +58080,7 @@ storage: {
                     // NOVO CAPÍTULO: DISTRIBUIÇÃO E FREQUÊNCIA DE NOTAS
                     if (data.notasDistribuicao) {
                         html += wrapCapitulo('distribuicaodenotas', `
-                            ${renderChapterTitle('Distribuição de Notas', `Visão quantitativa de todas as notas absolutas aplicadas na operação (${data.totalLinhas} avaliações · Média Geral Ponderada: ${mediaOperacaoPonderada}%).`, 'fa-ranking-star', 'orange')}
+                            ${renderChapterTitle('Distribuição de Notas', `Visão quantitativa de todas as notas absolutas aplicadas na operação (${data.totalLinhas} avaliações · Média Geral Ponderada: ${mediaOperacaoPonderada}).`, 'fa-ranking-star', 'orange')}
                             
                             <div class="hideable-box relative grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6 animate-fade-in">
                                 <div class="lg:col-span-2 bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 p-5 shadow-sm">
@@ -63067,7 +64883,7 @@ storage: {
                     let totalSupervisor = 0;
 
                     linhas.forEach(row => {
-                        const getVal = (keywords, exactList = []) => {
+                        const getVal = (keywords, exactList = [], exclude = []) => {
                             if (exactList.length > 0) {
                                 for (const pref of exactList) {
                                     const foundExact = Object.keys(row).find(k => {
@@ -63083,6 +64899,7 @@ storage: {
                                 const found = Object.keys(row).find(k => {
                                     const kClean = String(k || '').replace(/[\r\n]+/g, ' ').trim();
                                     const norm = app.utils.fixEncoding(kClean).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z]/g, '');
+                                    if (exclude.length > 0 && exclude.some(ex => norm.includes(ex))) return false;
                                     return norm.includes(kw);
                                 });
                                 if (found && row[found] !== undefined && String(row[found]).trim() !== "") {
@@ -63097,6 +64914,18 @@ storage: {
                             ['OPERAÇÃO/SETOR', 'OPERAÇÃO / SETOR', 'OPERACAO/SETOR', 'OPERACAO / SETOR', 'OPERACAO', 'OPERAÇÃO', 'SETOR']
                         );
                         const notaRaw = getVal(['NOTAMONITORIA', 'NOTA', 'RESULTADO', 'PONTUACAO']);
+
+                        // Captura operador avaliado (nome + matrícula) para cruzamento nominal com a Base de RH
+                        const opNomeRaw = getVal(
+                            ['OPERADOR', 'COLABORADOR', 'ATENDENTE', 'AGENTE', 'FUNCIONARIO', 'NOME'],
+                            ['OPERADOR', 'COLABORADOR', 'NOME COMPLETO', 'NOME DO OPERADOR', 'NOME', 'ATENDENTE', 'AGENTE'],
+                            ['MONITOR', 'SUPERVISOR', 'AVALIADOR', 'APLICADOR', 'CLIENTE', 'GESTOR', 'COORDENADOR']
+                        );
+                        const opMatRaw = getVal(
+                            ['MATRICULA', 'MATRCULA', 'CHAPA', 'RE', 'LOGIN', 'IDOPERADOR'],
+                            ['MATRICULA', 'MATRÍCULA', 'MATRICULA OPERADOR', 'CHAPA', 'RE'],
+                            ['MONITOR', 'SUPERVISOR', 'AVALIADOR', 'APLICADOR']
+                        );
 
                         // Captura a coluna CARGO|APLICADOR ou suas variações
                         const cargoRaw = getVal(
@@ -63172,7 +65001,8 @@ storage: {
                                         count: 0,
                                         somaNotas: 0,
                                         monitor: { count: 0, somaNotas: 0 },
-                                        supervisor: { count: 0, somaNotas: 0 }
+                                        supervisor: { count: 0, somaNotas: 0 },
+                                        operadores: {}
                                     };
                                 }
                                 if (!app.visaoGeralData[setorLimpo].monitor) {
@@ -63180,6 +65010,9 @@ storage: {
                                 }
                                 if (!app.visaoGeralData[setorLimpo].supervisor) {
                                     app.visaoGeralData[setorLimpo].supervisor = { count: 0, somaNotas: 0 };
+                                }
+                                if (!app.visaoGeralData[setorLimpo].operadores) {
+                                    app.visaoGeralData[setorLimpo].operadores = {};
                                 }
 
                                 app.visaoGeralData[setorLimpo].count++;
@@ -63195,6 +65028,45 @@ storage: {
                                     app.visaoGeralData[setorLimpo].supervisor.somaNotas += notaFormatada;
                                     totalSupervisor++;
                                 }
+
+                                // Registra avaliação nominal do operador
+                                let opNomeStr = opNomeRaw !== undefined ? app.utils.fixEncoding(String(opNomeRaw)).replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim() : '';
+                                let opMatStr = opMatRaw !== undefined ? String(opMatRaw).replace(/[.#$\[\]]/g, '').trim() : '';
+                                const leadMatch = opNomeStr.match(/^\s*([A-Za-z0-9]+)\s*[-–—]\s*(.+)$/);
+                                if (leadMatch) {
+                                    if (!opMatStr) opMatStr = leadMatch[1].trim();
+                                    opNomeStr = leadMatch[2].trim();
+                                }
+                                const opNomeUpper = opNomeStr.toUpperCase();
+                                const opMatUpper = opMatStr.toUpperCase();
+                                const opKeyRaw = opMatUpper || opNomeUpper.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]/g, '_');
+                                const opKey = app.storage ? app.storage.sanitizeFirebaseKey(opKeyRaw) : opKeyRaw;
+                                if (opKey && (opNomeUpper || opMatUpper)) {
+                                    const opsDict = app.visaoGeralData[setorLimpo].operadores;
+                                    if (!opsDict[opKey]) {
+                                        opsDict[opKey] = {
+                                            key: opKey,
+                                            nome: opNomeUpper || opMatUpper,
+                                            matricula: opMatUpper,
+                                            count: 0,
+                                            somaNotas: 0,
+                                            monitor: { count: 0, somaNotas: 0 },
+                                            supervisor: { count: 0, somaNotas: 0 }
+                                        };
+                                    }
+                                    const opEntry = opsDict[opKey];
+                                    if (!opEntry.matricula && opMatUpper) opEntry.matricula = opMatUpper;
+                                    if ((!opEntry.nome || opEntry.nome === opMatUpper) && opNomeUpper) opEntry.nome = opNomeUpper;
+                                    opEntry.count++;
+                                    opEntry.somaNotas += notaFormatada;
+                                    if (cargoGrupo === 'Monitor') {
+                                        opEntry.monitor.count++;
+                                        opEntry.monitor.somaNotas += notaFormatada;
+                                    } else {
+                                        opEntry.supervisor.count++;
+                                        opEntry.supervisor.somaNotas += notaFormatada;
+                                    }
+                                }
                             }
                         }
                     });
@@ -63202,15 +65074,55 @@ storage: {
                     return { totalLidas, totalMonitor, totalSupervisor };
                 },
 
+                _ensureHeadcountRHLoaded() {
+                    if (!app.config) app.config = {};
+                    if (app.config.headcountRH && Object.keys(app.config.headcountRH).length > 0) return app.config.headcountRH;
+                    const porMes = app.config.headcountRHPorMes || {};
+                    if (porMes[app.currentMonth] && Object.keys(porMes[app.currentMonth]).length > 0) {
+                        app.config.headcountRH = { ...porMes[app.currentMonth] };
+                        return app.config.headcountRH;
+                    }
+                    const mesFallback = Object.keys(porMes).sort().reverse().find(m => porMes[m] && Object.keys(porMes[m]).length > 0);
+                    if (mesFallback) {
+                        app.config.headcountRH = { ...porMes[mesFallback] };
+                        return app.config.headcountRH;
+                    }
+                    const rhArr = (app.config.rhOperadoresPorMes && app.config.rhOperadoresPorMes[app.currentMonth]) || app.config.rhOperadores || [];
+                    if (Array.isArray(rhArr) && rhArr.length > 0) {
+                        const rebuilt = {};
+                        rhArr.forEach(op => {
+                            const s = String(op?.setor || '').trim().toUpperCase();
+                            if (s) rebuilt[s] = (rebuilt[s] || 0) + 1;
+                        });
+                        if (Object.keys(rebuilt).length > 0) {
+                            app.config.headcountRH = rebuilt;
+                            return app.config.headcountRH;
+                        }
+                    }
+                    try {
+                        const lsCfg = JSON.parse(localStorage.getItem('soft_config_backup') || '{}');
+                        if (lsCfg.headcountRH && Object.keys(lsCfg.headcountRH).length > 0) {
+                            app.config.headcountRH = { ...lsCfg.headcountRH };
+                            return app.config.headcountRH;
+                        }
+                        const lsPorMes = lsCfg.headcountRHPorMes || {};
+                        const lsMesKey = (lsPorMes[app.currentMonth] && Object.keys(lsPorMes[app.currentMonth]).length > 0)
+                            ? app.currentMonth
+                            : Object.keys(lsPorMes).sort().reverse().find(m => lsPorMes[m] && Object.keys(lsPorMes[m]).length > 0);
+                        if (lsMesKey) {
+                            app.config.headcountRH = { ...lsPorMes[lsMesKey] };
+                            return app.config.headcountRH;
+                        }
+                    } catch (e) {}
+                    return app.config.headcountRH || {};
+                },
+
                 processarCSVVisaoGeral(input) {
                     const file = input.files[0];
                     if (!file) return;
 
-                    // Verifica se a base de RH foi importada
-                    if (!app.config.headcountRH || Object.keys(app.config.headcountRH).length === 0) {
-                        return app.ui.showAlert("Etapa Pendente", "Por favor, vá até a aba <b>'Apresentação de Resultados'</b> (no menu Importações &gt; Base de RH) e importe primeiro a <b>Base de RH</b> para o sistema saber a quantidade de pessoas em cada setor.", "error");
-                    }
-
+                    this._ensureHeadcountRHLoaded();
+                    const semHeadcountRH = !app.config.headcountRH || Object.keys(app.config.headcountRH).length === 0;
                     app.ui.showAlert("Analisando Qualidade...", "Lendo avaliações e cruzando com o Headcount do RH...", "info");
 
                     const reader = new FileReader();
@@ -63231,10 +65143,21 @@ storage: {
                                 const pendentesCount = Object.keys(app.operadoresPendentesValidacao || {}).length;
                                 let alertaOperadoresHtml = '';
                                 if (pendentesCount > 0) {
-                                    alertaOperadoresHtml = `
+                                    alertaOperadoresHtml += `
                                         <div class="mt-3 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-xl text-xs text-amber-800 dark:text-amber-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                                             <span><i class="fa-solid fa-triangle-exclamation mr-1.5 text-amber-500"></i>Detectamos <b>${pendentesCount} aplicador(es) com cargo 'OPERADOR'</b>. Valide se atuam como Monitor ou Supervisor.</span>
                                             <button onclick="app.ui.abrirModalValidarOperadoresVG()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs shrink-0 shadow-sm transition">Validar Agora</button>
+                                        </div>
+                                    `;
+                                }
+                                if (semHeadcountRH) {
+                                    alertaOperadoresHtml += `
+                                        <div class="mt-3 p-3 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 rounded-xl text-xs text-sky-800 dark:text-sky-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                                            <span><i class="fa-solid fa-circle-info mr-1.5 text-sky-500"></i>CSV importado com sucesso! Para atualizar também o efetivo (HC) por operação, importe a planilha de Base RH aqui:</span>
+                                            <label class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-xs shrink-0 shadow-sm transition cursor-pointer inline-flex items-center gap-1.5">
+                                                <i class="fa-solid fa-upload"></i><span>Importar Base RH</span>
+                                                <input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
+                                            </label>
                                         </div>
                                     `;
                                 }
@@ -63311,14 +65234,18 @@ storage: {
                             if (!app.config.headcountRH) app.config.headcountRH = {};
                             if (!app.config.rhMatriculaPorNome) app.config.rhMatriculaPorNome = {};
                             if (!app.config.rhNomePorMatricula) app.config.rhNomePorMatricula = {};
+                            if (!app.config.rhOperadoresPorMes) app.config.rhOperadoresPorMes = {};
 
+                            const prevHeadcountRH = { ...(app.config.headcountRH || {}) };
                             app.config.tempoDeCasa = {};
                             app.config.headcountRH = {};
                             app.config.rhMatriculaPorNome = {};
                             app.config.rhNomePorMatricula = {};
+                            app.config.rhOperadores = [];
 
                             let contagemMapeados = 0;
                             let contagemComTempo = 0;
+                            const rhOpsDedup = new Map();
 
                             const cleanFirebaseKey = (str) => app.utils.fixEncoding(String(str || ''))
                                 .toUpperCase()
@@ -63362,10 +65289,12 @@ storage: {
                                 const nome = getVal(['NOME', 'COLABORADOR', 'OPERADOR', 'FUNCIONARIO', 'ATENDENTE', 'AGENTE', 'NOMECOMPLETO'], ['SUPERVISOR', 'MONITOR', 'COORDENADOR', 'GESTOR', 'CLIENTE']);
                                 const diasRaw = getVal(['DIASDEEMPRESA', 'DIASEMPRESA', 'DIAS', 'EMPRESA', 'TEMPO', 'TEMPODECASA', 'TEMPOCASA']);
                                 const admissaoRaw = getVal(['ADMISSAO', 'DATAADMISSAO', 'DTADMISSAO', 'CONTRATACAO', 'INICIO']);
-                                const setor = getVal(['OPERACAOSETOR', 'OPERAOSETOR', 'OPERACAO', 'OPERAO', 'SETOR', 'ILHA', 'CAMPANHA']);
+                                const setor = getVal(['OPERACAOSETOR', 'OPERAOSETOR', 'OPERACAO', 'OPERAO', 'SETOR', 'CARTEIRA', 'CELULA', 'ILHA', 'CAMPANHA', 'SEGMENTO', 'EQUIPE', 'CENTRODECUSTO', 'CENTROCUSTO', 'DESCCUSTO', 'LOTACAO', 'CONTRATO', 'PROJETO', 'CLIENTE', 'UNIDADE', 'DEPARTAMENTO', 'AREA'], ['SUBSETOR']);
+                                const supRh = getVal(['SUPERVISOR', 'LIDER', 'GESTOR', 'COORDENADOR']);
 
-                                if (setor && typeof setor === 'string') {
-                                    const setorLimpo = cleanFirebaseKey(setor);
+                                let setorLimpo = '';
+                                if (setor !== undefined && setor !== null && String(setor).trim() !== '') {
+                                    setorLimpo = cleanFirebaseKey(setor);
                                     if (setorLimpo !== "") {
                                         app.config.headcountRH[setorLimpo] = (app.config.headcountRH[setorLimpo] || 0) + 1;
                                     }
@@ -63399,8 +65328,20 @@ storage: {
 
                                 const matLimpa = mat !== undefined ? cleanFirebaseKey(mat) : '';
                                 const nomeLimpo = nome !== undefined ? cleanFirebaseKey(nome) : '';
+                                const supLimpo = supRh !== undefined ? cleanFirebaseKey(supRh) : '';
 
                                 let added = false;
+
+                                if (matLimpa || nomeLimpo) {
+                                    const rhKey = matLimpa || (nomeLimpo.normalize('NFD').replace(/[\u0300-\u036f]/g, '') + '|' + setorLimpo);
+                                    rhOpsDedup.set(rhKey, {
+                                        matricula: matLimpa,
+                                        nome: nomeLimpo || matLimpa,
+                                        setor: setorLimpo,
+                                        supervisor: supLimpo,
+                                        diasCasa: diasInt
+                                    });
+                                }
 
                                 // 1. Mapeia Matrícula <-> Nome (INDEPENDENTE de ter coluna de dias ou não!)
                                 if (matLimpa && nomeLimpo) {
@@ -63439,14 +65380,26 @@ storage: {
                                 return notifyMsg("Aviso", "Não foi possível identificar colunas válidas de Matrícula e Nome na planilha.", "warning");
                             }
 
+                            if (Object.keys(app.config.headcountRH).length === 0 && Object.keys(prevHeadcountRH).length > 0) {
+                                app.config.headcountRH = prevHeadcountRH;
+                            }
+
+                            app.config.rhOperadores = Array.from(rhOpsDedup.values());
+
                             // Salva na gaveta mensal do período ativo
                             if (!app.config.headcountRHPorMes) app.config.headcountRHPorMes = {};
                             app.config.headcountRHPorMes[app.currentMonth] = { ...app.config.headcountRH };
+                            if (!app.config.rhOperadoresPorMes) app.config.rhOperadoresPorMes = {};
+                            app.config.rhOperadoresPorMes[app.currentMonth] = app.config.rhOperadores;
 
                             try {
                                 localStorage.setItem('soft_rh_matricula_por_nome', JSON.stringify(app.config.rhMatriculaPorNome));
                                 localStorage.setItem('soft_rh_nome_por_matricula', JSON.stringify(app.config.rhNomePorMatricula));
+                                localStorage.setItem('soft_rh_operadores_backup', JSON.stringify(app.config.rhOperadores));
                             } catch (e) {}
+                            if (typeof localforage !== 'undefined') {
+                                localforage.setItem('soft_rh_operadores_por_mes', app.config.rhOperadoresPorMes).catch(() => {});
+                            }
 
                             // Salva as configurações de forma atômica
                             app.storage.saveConfig().then(() => {
@@ -63490,7 +65443,7 @@ storage: {
                                     notifyMsg("Base RH Atualizada", `Base de RH atualizada (${contagemMapeados} colaboradores mapeados)!`, "success");
                                 } else {
                                     notifyMsg("Importação Bem Sucedida!", `O sistema mapeou e memorizou <b>${contagemMapeados} colaboradores</b> da Base de RH (${contagemComTempo} com tempo de empresa calculado).<br><br>O vínculo entre Matrículas e Nomes está ativo e conectado à monitoria!${msgExtraTMA}`, "success");
-                                    const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
+                                    const targetTab = ['qualidade_treinamento', 'analitico_visao_geral'].includes(app.currentTab) ? app.currentTab : 'analise_csv_dinamico';
                                     app.ui.renderTab(targetTab, true);
                                 }
                             });
@@ -63498,6 +65451,8 @@ storage: {
                         } catch (error) {
                             console.error(error);
                             notifyMsg("Erro de Leitura", "Falha ao ler a planilha. Verifique se o arquivo possui as colunas 'Matrícula' e 'Nome'.", "error");
+                        } finally {
+                            if (input) input.value = '';
                         }
                     };
                     reader.readAsArrayBuffer(file);
@@ -66615,6 +68570,7 @@ storage: {
 
                     const oldMode = !!app.ui.analiseEditMode;
                     const headerEl = document.querySelector('header');
+                    const prevScrollBeforePdf = window.scrollY || 0;
                     if (!oldMode) {
                         app.ui.analiseEditMode = true;
                         if (headerEl) headerEl.style.display = 'none';
@@ -66825,7 +68781,7 @@ storage: {
                                 if (!oldMode) {
                                     app.ui.analiseEditMode = false;
                                     if (headerEl) headerEl.style.display = '';
-                                    app.ui.renderTab('analise_csv_dinamico', true);
+                                    app.ui.renderTab('analise_csv_dinamico', true, { silent: true });
                                 } else {
                                     try {
                                         if (window.Chart && window.Chart.instances) {
@@ -66835,6 +68791,9 @@ storage: {
                                         }
                                     } catch (e) {}
                                 }
+                                requestAnimationFrame(() => {
+                                    try { window.scrollTo({ top: prevScrollBeforePdf, behavior: 'instant' }); } catch (e) { window.scrollTo(0, prevScrollBeforePdf); }
+                                });
                             };
 
                             const toastStack = document.getElementById('soft-toast-stack');
@@ -67484,14 +69443,17 @@ storage: {
                             let assuntoBruto = temColAssuntoRel ? assuntoNorm.canonicalLabel : '';
                             const opAtivoRH = isOpAtivoRH(opNomeDetalhe);
                             const opLocalStr = (oldLocalSnapshot && Object.keys(oldLocalSnapshot).length > 0) ? getLocalFiltroOp(opNomeDetalhe) : null;
-                            const passaFiltrosBasicos =
-                                !(filtrosMes.length > 0 && filtrosMes[0] !== "" && !filtrosMes.includes(mesRef)) &&
-                                !(filtrosCiclo.length > 0 && weekStr && !filtrosCiclo.includes(weekStr)) &&
+                            const passaFiltrosExcetoMes =
                                 !(filtrosMaturidade.length > 0 && !filtrosMaturidade.includes(nivelMatStr)) &&
                                 !(filtrosLocal.length > 0 && !filtrosLocal.includes(opLocalStr || 'Não Mapeado')) &&
                                 !(cargoFiltro && getCargoAvaliadorRow(row, colMonitor) !== cargoFiltro) &&
                                 !(filtrosAssunto.length > 0 && assuntoBruto && !filtrosAssunto.includes(assuntoBruto) && !filtrosAssunto.includes(assuntoNorm.rawLabel)) &&
-                                !(monitorFiltro && monitor !== monitorFiltro);
+                                !(monitorFiltro && monitor !== monitorFiltro) &&
+                                !(opsPermitidosQuadrante && !opsPermitidosQuadrante.has(opNomeDetalhe));
+                            const passaFiltrosBasicos =
+                                passaFiltrosExcetoMes &&
+                                !(filtrosMes.length > 0 && filtrosMes[0] !== "" && !filtrosMes.includes(mesRef)) &&
+                                !(filtrosCiclo.length > 0 && weekStr && !filtrosCiclo.includes(weekStr));
 
                             if (!opAtivoRH && passaFiltrosBasicos) {
                                 inativosOpsSet.add(op);
@@ -67499,17 +69461,37 @@ storage: {
                             }
                             if (!incluirDesligados && !opAtivoRH) return;
 
-                            // ITEM 4: DADOS EVOLUTIVOS (GRAVA ANTES DE APLICAR O FILTRO GERAL DA PÁGINA)
-                            if (typeof nota === 'number' && !isNaN(nota) && mesRef) {
+                            // Contabiliza erros por item uma única vez para alimentar o evolutivo mensal e o detalhamento filtrado
+                            const comunsErrosCols = [];
+                            for (let ci = 0; ci < colunasComunsMeta.length; ci++) {
+                                const cm = colunasComunsMeta[ci];
+                                const valStr = (row[cm.col] || '').toString().trim().toUpperCase();
+                                if (valStr === 'NÃO' || valStr === 'NAO' || valStr === 'N') comunsErrosCols.push(cm.cleanQ);
+                            }
+                            const critErrosCols = [];
+                            for (let ki = 0; ki < colunasCriticasMeta.length; ki++) {
+                                const cm = colunasCriticasMeta[ki];
+                                const valStr = (row[cm.col] || '').toString().trim().toUpperCase();
+                                if (valStr === 'SIM' || valStr === 'S') critErrosCols.push(cm.cleanQ);
+                            }
+
+                            // ITEM 4: DADOS EVOLUTIVOS (GRAVA TODOS OS INDICADORES ANTES DO CORTE POR MÊS)
+                            if (passaFiltrosExcetoMes && typeof nota === 'number' && !isNaN(nota) && mesRef) {
                                 if (!data.mesesEvolutivo[mesRef]) data.mesesEvolutivo[mesRef] = { soma: 0, count: 0, totalLinhas: 0, totalNotas100: 0, falhasNormais: 0, falhasCriticas: 0, fbAplicado: 0, fbNaoAplicado: 0, fbMonitorado: 0, notas: {} };
-                                data.mesesEvolutivo[mesRef].soma += nota;
-                                data.mesesEvolutivo[mesRef].count++;
-                                data.mesesEvolutivo[mesRef].totalLinhas++;
+                                const mEvo = data.mesesEvolutivo[mesRef];
+                                mEvo.soma += nota;
+                                mEvo.count++;
+                                mEvo.totalLinhas++;
+                                mEvo.falhasNormais += comunsErrosCols.length;
+                                mEvo.falhasCriticas += critErrosCols.length;
+                                if (nota >= 100) mEvo.totalNotas100++;
+                                const strNotaEvo = String(nota);
+                                mEvo.notas[strNotaEvo] = (mEvo.notas[strNotaEvo] || 0) + 1;
 
                                 let statusLido = String(row[colStatus] || '').toLowerCase().trim();
-                                if(statusLido === 'feedback_aplicado' || statusLido === 'feedback aplicado') data.mesesEvolutivo[mesRef].fbAplicado++;
-                                else if(statusLido === 'feedback_nao_aplicado' || statusLido === 'feedback nao aplicado') data.mesesEvolutivo[mesRef].fbNaoAplicado++;
-                                else if(statusLido === 'monitorado') data.mesesEvolutivo[mesRef].fbMonitorado++;
+                                if(statusLido === 'feedback_aplicado' || statusLido === 'feedback aplicado') mEvo.fbAplicado++;
+                                else if(statusLido === 'feedback_nao_aplicado' || statusLido === 'feedback nao aplicado') mEvo.fbNaoAplicado++;
+                                else if(statusLido === 'monitorado') mEvo.fbMonitorado++;
 
                                 if (!data.operadoresEvolutivo[op]) data.operadoresEvolutivo[op] = {};
                                 if (!data.operadoresEvolutivo[op][mesRef]) data.operadoresEvolutivo[op][mesRef] = { soma: 0, count: 0 };
@@ -67517,9 +69499,8 @@ storage: {
                                 data.operadoresEvolutivo[op][mesRef].count++;
                             }
 
-                            // AGORA APLICA O FILTRO GERAL (Apenas a visão de tabela respeita isso)
+                            // AGORA APLICA O FILTRO GERAL (Mês/Ciclo)
                             if (!passaFiltrosBasicos) return;
-                            if (opsPermitidosQuadrante && !opsPermitidosQuadrante.has(opNomeDetalhe)) return;
 
                             // Evolução por Ciclo/Semana (S23 a S44) dentro do recorte filtrado (e filtro exclusivo do card de evolução)
                             const filtroMesEvolArr = Array.isArray(app.ui.evolutivoFiltroMes) ? app.ui.evolutivoFiltroMes : [];
@@ -67596,16 +69577,11 @@ storage: {
 
                             data.totalLinhas++;
 
-                            // NOVO: Adiciona a nota na distribuição geral da operação e no mês exato
+                            // NOVO: Adiciona a nota na distribuição geral da operação
                             let strNotaKey = String(nota);
                             if (!data.notasDistribuicao[strNotaKey]) data.notasDistribuicao[strNotaKey] = { count: 0, operadores: {} };
                             data.notasDistribuicao[strNotaKey].count++;
                             data.notasDistribuicao[strNotaKey].operadores[op] = (data.notasDistribuicao[strNotaKey].operadores[op] || 0) + 1;
-                            
-                            if (mesRef) {
-                                if (!data.mesesEvolutivo[mesRef].notas[strNotaKey]) data.mesesEvolutivo[mesRef].notas[strNotaKey] = 0;
-                                data.mesesEvolutivo[mesRef].notas[strNotaKey]++;
-                            }
 
                             if (!data.operadores[op]) {
                                 const matRowVal = colMatriculaRow && row[colMatriculaRow] ? String(row[colMatriculaRow]).trim() : '';
@@ -67651,51 +69627,34 @@ storage: {
                                 perguntas: questionsArray
                             });
 
-                            let acertouTudo = true;
-                            let rowTeveComumAssunto = false;
-                            let rowTeveCritAssunto = false;
+                            let rowTeveComumAssunto = comunsErrosCols.length > 0;
+                            let rowTeveCritAssunto = critErrosCols.length > 0;
 
-                            for (let ci = 0; ci < colunasComunsMeta.length; ci++) {
-                                const cm = colunasComunsMeta[ci];
-                                const valStr = (row[cm.col] || '').toString().trim().toUpperCase();
-                                const isNao = valStr === 'NÃO' || valStr === 'NAO' || valStr === 'N';
-                                if (isNao) {
-                                    acertouTudo = false;
-                                    rowTeveComumAssunto = true;
-                                    const cleanGap = cm.cleanQ;
-                                    if (!data.falhasComuns[cleanGap]) data.falhasComuns[cleanGap] = { count: 0, operadores: {}, historicoMeses: {} };
-                                    data.falhasComuns[cleanGap].count += 1;
-                                    data.falhasComuns[cleanGap].operadores[op] = (data.falhasComuns[cleanGap].operadores[op] || 0) + 1;
-                                    if (mesRef) {
-                                        data.falhasComuns[cleanGap].historicoMeses[mesRef] = (data.falhasComuns[cleanGap].historicoMeses[mesRef] || 0) + 1;
-                                        if (data.mesesEvolutivo[mesRef]) data.mesesEvolutivo[mesRef].falhasNormais++;
-                                    }
-                                    if (assuntoEntry) {
-                                        assuntoEntry.totalComuns++;
-                                        assuntoEntry.falhasComunsList[cleanGap] = (assuntoEntry.falhasComunsList[cleanGap] || 0) + 1;
-                                    }
+                            for (let ci = 0; ci < comunsErrosCols.length; ci++) {
+                                const cleanGap = comunsErrosCols[ci];
+                                if (!data.falhasComuns[cleanGap]) data.falhasComuns[cleanGap] = { count: 0, operadores: {}, historicoMeses: {} };
+                                data.falhasComuns[cleanGap].count += 1;
+                                data.falhasComuns[cleanGap].operadores[op] = (data.falhasComuns[cleanGap].operadores[op] || 0) + 1;
+                                if (mesRef) {
+                                    data.falhasComuns[cleanGap].historicoMeses[mesRef] = (data.falhasComuns[cleanGap].historicoMeses[mesRef] || 0) + 1;
+                                }
+                                if (assuntoEntry) {
+                                    assuntoEntry.totalComuns++;
+                                    assuntoEntry.falhasComunsList[cleanGap] = (assuntoEntry.falhasComunsList[cleanGap] || 0) + 1;
                                 }
                             }
 
-                            for (let ki = 0; ki < colunasCriticasMeta.length; ki++) {
-                                const cm = colunasCriticasMeta[ki];
-                                const valStr = (row[cm.col] || '').toString().trim().toUpperCase();
-                                const isSim = valStr === 'SIM' || valStr === 'S';
-                                if (isSim) { 
-                                    acertouTudo = false;
-                                    rowTeveCritAssunto = true;
-                                    const cleanGap = cm.cleanQ;
-                                    if (!data.falhasCriticas[cleanGap]) data.falhasCriticas[cleanGap] = { count: 0, operadores: {}, historicoMeses: {} };
-                                    data.falhasCriticas[cleanGap].count += 1;
-                                    data.falhasCriticas[cleanGap].operadores[op] = (data.falhasCriticas[cleanGap].operadores[op] || 0) + 1;
-                                    if (mesRef) {
-                                        data.falhasCriticas[cleanGap].historicoMeses[mesRef] = (data.falhasCriticas[cleanGap].historicoMeses[mesRef] || 0) + 1;
-                                        if (data.mesesEvolutivo[mesRef]) data.mesesEvolutivo[mesRef].falhasCriticas++;
-                                    }
-                                    if (assuntoEntry) {
-                                        assuntoEntry.totalCriticos++;
-                                        assuntoEntry.falhasCriticasList[cleanGap] = (assuntoEntry.falhasCriticasList[cleanGap] || 0) + 1;
-                                    }
+                            for (let ki = 0; ki < critErrosCols.length; ki++) {
+                                const cleanGap = critErrosCols[ki];
+                                if (!data.falhasCriticas[cleanGap]) data.falhasCriticas[cleanGap] = { count: 0, operadores: {}, historicoMeses: {} };
+                                data.falhasCriticas[cleanGap].count += 1;
+                                data.falhasCriticas[cleanGap].operadores[op] = (data.falhasCriticas[cleanGap].operadores[op] || 0) + 1;
+                                if (mesRef) {
+                                    data.falhasCriticas[cleanGap].historicoMeses[mesRef] = (data.falhasCriticas[cleanGap].historicoMeses[mesRef] || 0) + 1;
+                                }
+                                if (assuntoEntry) {
+                                    assuntoEntry.totalCriticos++;
+                                    assuntoEntry.falhasCriticasList[cleanGap] = (assuntoEntry.falhasCriticasList[cleanGap] || 0) + 1;
                                 }
                             }
 
@@ -67712,10 +69671,6 @@ storage: {
                                     if (rhBaseDisponivel && nivelMatStr !== 'Não Mapeado' && assuntoEntry.maturidadeMap[nivelMatStr]) assuntoEntry.maturidadeMap[nivelMatStr].critAvals++;
                                     if (opLocalStr && opLocalStr !== 'Não Mapeado' && assuntoEntry.localMap[opLocalStr]) assuntoEntry.localMap[opLocalStr].critAvals++;
                                 }
-                            }
-
-                            if (acertouTudo && mesRef && data.mesesEvolutivo[mesRef]) {
-                                data.mesesEvolutivo[mesRef].totalNotas100++;
                             }
                         });
                     });
@@ -75763,7 +77718,7 @@ Object.assign(app.ui, {
                                 border-color: rgba(251, 191, 36, 0.20) !important;
                             }
 
-                            /* ENFEITES SAZONAIS NA BARRA LATERAL (#mz-global-icon-rail): PISCA-PISCA & FITA DOURADA */
+                            /* ENFEITES SAZONAIS NA BARRA LATERAL (#mz-global-icon-rail): PISCA-PISCA (NATAL) */
                             @keyframes railBulbPulseA {
                                 0%, 100% { opacity: 0.42; transform: scale(0.84); filter: brightness(0.9); }
                                 50% { opacity: 1; transform: scale(1.18); filter: brightness(1.25); }
@@ -75772,14 +77727,14 @@ Object.assign(app.ui, {
                                 0%, 100% { opacity: 1; transform: scale(1.18); filter: brightness(1.25); }
                                 50% { opacity: 0.42; transform: scale(0.84); filter: brightness(0.9); }
                             }
-                            @keyframes railGoldRibbonSheen {
-                                0% { background-position: 0% 0%; }
-                                50% { background-position: 0% 100%; }
-                                100% { background-position: 0% 0%; }
-                            }
                             #mz-global-icon-rail > *:not(#rail-seasonal-decor) {
                                 position: relative;
                                 z-index: 2;
+                            }
+                            #mz-global-icon-rail .sl-rail-group:hover,
+                            #mz-global-icon-rail .sl-rail-group:focus-within,
+                            #mz-global-icon-rail .mz-rail-btn:hover {
+                                z-index: 40;
                             }
                             .rail-pisca-wire-left, .rail-pisca-wire-right {
                                 position: absolute;
@@ -75805,89 +77760,6 @@ Object.assign(app.ui, {
                             }
                             .rail-pisca-a { animation: railBulbPulseA 1.7s ease-in-out infinite; }
                             .rail-pisca-b { animation: railBulbPulseB 1.7s ease-in-out infinite; }
-
-                            .rail-gold-frame {
-                                position: absolute;
-                                inset: 0;
-                                border-radius: 24px;
-                                padding: 3px;
-                                background: linear-gradient(155deg, #78350f 0%, #d97706 16%, #fde047 32%, #fffbeb 44%, #f59e0b 58%, #92400e 74%, #fde68a 88%, #b45309 100%);
-                                background-size: 220% 220%;
-                                -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-                                -webkit-mask-composite: xor;
-                                mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-                                mask-composite: exclude;
-                                animation: railGoldRibbonSheen 5.5s ease-in-out infinite;
-                                opacity: 0.96;
-                                pointer-events: none;
-                            }
-                            html.dark .rail-gold-frame {
-                                background: linear-gradient(155deg, #b45309 0%, #fbbf24 18%, #fef9c3 34%, #ffffff 46%, #fbbf24 60%, #b45309 76%, #fef08a 90%, #d97706 100%);
-                                background-size: 220% 220%;
-                                opacity: 1;
-                            }
-                            .rail-gold-frame-glow {
-                                position: absolute;
-                                inset: 0;
-                                border-radius: 24px;
-                                box-shadow: inset 0 0 12px rgba(217, 119, 6, 0.24), inset 0 0 0 1px rgba(180, 83, 9, 0.22);
-                                pointer-events: none;
-                            }
-                            html.dark .rail-gold-frame-glow {
-                                box-shadow: inset 0 0 16px rgba(251, 191, 36, 0.28), inset 0 0 0 1px rgba(254, 240, 138, 0.28);
-                            }
-                            .rail-gold-inner-stitch {
-                                position: absolute;
-                                top: 22px;
-                                bottom: 22px;
-                                width: 1.5px;
-                                border-radius: 9999px;
-                                background: linear-gradient(180deg, transparent 0%, rgba(217, 119, 6, 0.65) 18%, rgba(253, 224, 71, 0.9) 50%, rgba(217, 119, 6, 0.65) 82%, transparent 100%);
-                                pointer-events: none;
-                            }
-                            html.dark .rail-gold-inner-stitch {
-                                background: linear-gradient(180deg, transparent 0%, rgba(251, 191, 36, 0.6) 18%, rgba(255, 251, 235, 0.95) 50%, rgba(251, 191, 36, 0.6) 82%, transparent 100%);
-                            }
-                            .rail-gold-cap-top {
-                                position: absolute;
-                                top: 0;
-                                left: 0;
-                                right: 0;
-                                height: 26px;
-                                background: linear-gradient(180deg, rgba(217, 119, 6, 0.22) 0%, rgba(251, 191, 36, 0.08) 55%, transparent 100%);
-                                pointer-events: none;
-                            }
-                            .rail-gold-cap-bottom {
-                                position: absolute;
-                                bottom: 0;
-                                left: 0;
-                                right: 0;
-                                height: 26px;
-                                background: linear-gradient(0deg, rgba(217, 119, 6, 0.22) 0%, rgba(251, 191, 36, 0.08) 55%, transparent 100%);
-                                pointer-events: none;
-                            }
-                            html.dark .rail-gold-cap-top {
-                                background: linear-gradient(180deg, rgba(251, 191, 36, 0.24) 0%, rgba(253, 224, 71, 0.08) 55%, transparent 100%);
-                            }
-                            html.dark .rail-gold-cap-bottom {
-                                background: linear-gradient(0deg, rgba(251, 191, 36, 0.24) 0%, rgba(253, 224, 71, 0.08) 55%, transparent 100%);
-                            }
-                            .rail-gold-clasp {
-                                position: absolute;
-                                top: 3px;
-                                left: 50%;
-                                transform: translateX(-50%);
-                                width: 28px;
-                                height: 3px;
-                                border-radius: 9999px;
-                                background: linear-gradient(90deg, transparent, #b45309, #fef08a, #b45309, transparent);
-                                box-shadow: 0 1px 4px rgba(180, 83, 9, 0.45);
-                                pointer-events: none;
-                            }
-                            html.dark .rail-gold-clasp {
-                                background: linear-gradient(90deg, transparent, #f59e0b, #ffffff, #f59e0b, transparent);
-                                box-shadow: 0 0 8px rgba(253, 224, 71, 0.75);
-                            }
                         `;
                         document.head.appendChild(st);
                     },
@@ -75899,6 +77771,7 @@ Object.assign(app.ui, {
                         } catch (e) {}
                         const palWrap = document.getElementById('theme-color-dropdown')?.parentElement;
                         if (palWrap) palWrap.classList.remove('hidden');
+                        if (typeof this._stopAnoNovoFireworks === 'function') this._stopAnoNovoFireworks();
                         const bg = document.getElementById('portal-global-theme-bg');
                         if (bg) bg.remove();
                         if (app.mintZenTeste && typeof app.mintZenTeste.updateRailSeasonalDecor === 'function') {
@@ -75975,15 +77848,280 @@ Object.assign(app.ui, {
                         ` : '');
 
                         bgEl.className = `fixed inset-0 pointer-events-none z-0 overflow-hidden transition-all duration-500 ${theme.canvas}`;
+                        const existingFwCanvas = (seasonal.mode === 'ano_novo') ? document.getElementById('portal-ano-novo-fireworks') : null;
+                        if (existingFwCanvas && existingFwCanvas.parentNode === bgEl) {
+                            existingFwCanvas.remove();
+                        }
                         bgEl.innerHTML = `
                             <div class="absolute -top-32 -left-32 w-[32rem] h-[32rem] rounded-full ${theme.orb1} blur-3xl"></div>
                             <div class="absolute -bottom-32 -right-32 w-[32rem] h-[32rem] rounded-full ${theme.orb2} blur-3xl"></div>
                             <div class="hidden lg:block absolute top-1/3 right-1/4 w-80 h-80 rounded-full ${theme.orb1} blur-3xl opacity-60"></div>
                             ${extraAmbient}
                         `;
+                        if (seasonal.mode === 'ano_novo') {
+                            if (existingFwCanvas) bgEl.appendChild(existingFwCanvas);
+                            if (typeof this._startAnoNovoFireworks === 'function') this._startAnoNovoFireworks(bgEl);
+                            if (typeof this._startHeroAnoNovoFireworks === 'function') this._startHeroAnoNovoFireworks();
+                        } else if (typeof this._stopAnoNovoFireworks === 'function') {
+                            this._stopAnoNovoFireworks();
+                        }
                         if (app.mintZenTeste && typeof app.mintZenTeste.updateRailSeasonalDecor === 'function') {
                             app.mintZenTeste.updateRailSeasonalDecor(seasonal.isSeasonal ? seasonal.mode : '');
                         }
+                    },
+
+                    _startAnoNovoFireworks(bgEl) {
+                        if (!bgEl || typeof window === 'undefined') return;
+                        let canvas = document.getElementById('portal-ano-novo-fireworks');
+                        const existing = this._fwRunners?.bg;
+                        if (existing && existing.running && canvas && canvas.parentNode === bgEl) return;
+
+                        this._stopFireworksRunner('bg', true);
+                        if (!canvas) {
+                            canvas = document.createElement('canvas');
+                            canvas.id = 'portal-ano-novo-fireworks';
+                            canvas.className = 'absolute inset-0 w-full h-full pointer-events-none';
+                        }
+                        if (canvas.parentNode !== bgEl) bgEl.appendChild(canvas);
+                        const runner = this._startFireworksCanvas('bg', canvas, null, { isHero: false });
+                        this._fwState = runner;
+                    },
+
+                    _startHeroAnoNovoFireworks() {
+                        if (typeof window === 'undefined') return;
+                        const heroCard = document.getElementById('home-hero-card');
+                        const canvas = document.getElementById('home-hero-fireworks-canvas');
+                        if (!heroCard || !canvas) return;
+                        const existing = this._fwRunners?.hero;
+                        if (existing && existing.running && existing.canvas === canvas) return;
+                        this._stopFireworksRunner('hero', true);
+                        this._startFireworksCanvas('hero', canvas, heroCard, { isHero: true });
+                    },
+
+                    _startFireworksCanvas(runnerKey, canvas, hostEl, opts = {}) {
+                        if (!canvas || typeof window === 'undefined') return null;
+                        const ctx = canvas.getContext('2d', { alpha: true });
+                        if (!ctx) return null;
+                        const isHero = Boolean(opts.isHero);
+                        const prefersReduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+                        if (!this._fwRunners) this._fwRunners = {};
+                        const state = {
+                            running: true,
+                            canvas,
+                            hostEl: hostEl || null,
+                            rafId: null,
+                            rockets: [],
+                            sparks: [],
+                            flashes: [],
+                            lastFrameTs: 0,
+                            nextLaunchAt: 0,
+                            width: 0,
+                            height: 0,
+                            dpr: 1,
+                            onResize: null,
+                            resizeTimer: null
+                        };
+                        this._fwRunners[runnerKey] = state;
+
+                        const syncSize = () => {
+                            if (!state.running) return;
+                            const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+                            const rectW = hostEl ? (hostEl.clientWidth || canvas.clientWidth) : window.innerWidth;
+                            const rectH = hostEl ? (hostEl.clientHeight || canvas.clientHeight) : window.innerHeight;
+                            const w = Math.max(280, rectW || 900);
+                            const h = Math.max(isHero ? 140 : 240, rectH || (isHero ? 210 : 720));
+                            state.dpr = dpr;
+                            state.width = w;
+                            state.height = h;
+                            canvas.width = Math.round(w * dpr);
+                            canvas.height = Math.round(h * dpr);
+                            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                        };
+                        syncSize();
+                        state.onResize = () => {
+                            if (state.resizeTimer) clearTimeout(state.resizeTimer);
+                            state.resizeTimer = setTimeout(syncSize, 180);
+                        };
+                        window.addEventListener('resize', state.onResize, { passive: true });
+
+                        const palettesDark = ['#fde68a', '#fbbf24', '#ffffff', '#38bdf8', '#fb7185'];
+                        const palettesLight = ['#b45309', '#d97706', '#ca8a04', '#4338ca', '#be123c'];
+
+                        const spawnBurst = (bx, by, color) => {
+                            const maxSparks = isHero ? 128 : 84;
+                            if (state.sparks.length >= maxSparks) return;
+                            if (isHero && state.flashes.length < 5) {
+                                state.flashes.push({ x: bx, y: by, r: 2, maxR: 30, alpha: 0.88, color });
+                            }
+                            const burstSize = isHero ? 32 : 24;
+                            const count = Math.min(burstSize, maxSparks - state.sparks.length);
+                            for (let i = 0; i < count; i++) {
+                                const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.22;
+                                const spd = isHero ? (1.45 + Math.random() * 2.75) : (1.6 + Math.random() * 2.8);
+                                state.sparks.push({
+                                    x: bx,
+                                    y: by,
+                                    vx: Math.cos(ang) * spd,
+                                    vy: Math.sin(ang) * spd,
+                                    alpha: 1,
+                                    decay: isHero ? (0.015 + Math.random() * 0.012) : (0.018 + Math.random() * 0.014),
+                                    size: (isHero ? 1.7 : 1.5) + Math.random() * 1.4,
+                                    color
+                                });
+                            }
+                        };
+
+                        const launchRocket = () => {
+                            const maxRockets = prefersReduced ? 2 : 3;
+                            if (state.rockets.length >= maxRockets) return;
+                            const isDark = document.documentElement.classList.contains('dark');
+                            const pal = (isHero || isDark) ? palettesDark : palettesLight;
+                            if (isHero) {
+                                const x = (0.07 + Math.random() * 0.86) * state.width;
+                                const climbVy = Math.max(3.4, Math.min(5.2, state.height * 0.025)) + Math.random() * 0.8;
+                                state.rockets.push({
+                                    x,
+                                    y: state.height * (0.86 + Math.random() * 0.10),
+                                    targetY: state.height * (0.16 + Math.random() * 0.36),
+                                    vx: (Math.random() - 0.5) * 0.9,
+                                    vy: -climbVy,
+                                    color: pal[Math.floor(Math.random() * pal.length)]
+                                });
+                            } else {
+                                const sideBias = Math.random() < 0.7;
+                                const x = sideBias
+                                    ? (Math.random() < 0.5 ? (0.06 + Math.random() * 0.22) : (0.72 + Math.random() * 0.22)) * state.width
+                                    : (0.28 + Math.random() * 0.44) * state.width;
+                                state.rockets.push({
+                                    x,
+                                    y: state.height * (0.85 + Math.random() * 0.12),
+                                    targetY: state.height * (0.14 + Math.random() * 0.30),
+                                    vx: (Math.random() - 0.5) * 0.9,
+                                    vy: -(6.2 + Math.random() * 2.2),
+                                    color: pal[Math.floor(Math.random() * pal.length)]
+                                });
+                            }
+                        };
+
+                        const tick = (now) => {
+                            if (!state.running || !canvas.isConnected || document.body.dataset.seasonalActive !== 'ano_novo') {
+                                this._stopFireworksRunner(runnerKey);
+                                return;
+                            }
+                            state.rafId = requestAnimationFrame(tick);
+                            const frameStep = prefersReduced ? 42 : 32;
+                            if (document.hidden || (isHero && canvas.offsetParent === null) || (now - state.lastFrameTs) < frameStep) return;
+                            if (hostEl && Math.abs((hostEl.clientWidth || 0) - state.width) > 12) syncSize();
+                            const dtFactor = state.lastFrameTs ? Math.min(2, (now - state.lastFrameTs) / 33.3) : 1;
+                            state.lastFrameTs = now;
+
+                            if (now >= state.nextLaunchAt) {
+                                launchRocket();
+                                state.nextLaunchAt = now + (isHero ? (950 + Math.random() * 1100) : (1300 + Math.random() * 1400));
+                            }
+
+                            const isDark = document.documentElement.classList.contains('dark');
+                            ctx.clearRect(0, 0, state.width, state.height);
+
+                            for (let i = state.rockets.length - 1; i >= 0; i--) {
+                                const rk = state.rockets[i];
+                                rk.x += rk.vx * dtFactor;
+                                rk.y += rk.vy * dtFactor;
+                                rk.vy += (isHero ? 0.032 : 0.045) * dtFactor;
+
+                                ctx.globalAlpha = (isHero || isDark) ? 0.9 : 0.55;
+                                ctx.fillStyle = rk.color;
+                                ctx.beginPath();
+                                ctx.arc(rk.x, rk.y, isHero ? 2.1 : 2.2, 0, Math.PI * 2);
+                                ctx.fill();
+
+                                if (rk.y <= rk.targetY || rk.vy >= (isHero ? -0.6 : -1.2)) {
+                                    spawnBurst(rk.x, rk.y, rk.color);
+                                    state.rockets.splice(i, 1);
+                                }
+                            }
+
+                            for (let i = state.flashes.length - 1; i >= 0; i--) {
+                                const fl = state.flashes[i];
+                                fl.r += (fl.maxR - fl.r) * 0.24 * dtFactor;
+                                fl.alpha -= 0.075 * dtFactor;
+                                if (fl.alpha <= 0.02) {
+                                    state.flashes.splice(i, 1);
+                                    continue;
+                                }
+                                ctx.globalAlpha = fl.alpha * 0.5;
+                                ctx.strokeStyle = fl.color;
+                                ctx.lineWidth = 1.4;
+                                ctx.beginPath();
+                                ctx.arc(fl.x, fl.y, fl.r, 0, Math.PI * 2);
+                                ctx.stroke();
+                            }
+
+                            for (let i = state.sparks.length - 1; i >= 0; i--) {
+                                const sp = state.sparks[i];
+                                sp.vx *= Math.pow(0.962, dtFactor);
+                                sp.vy = sp.vy * Math.pow(0.962, dtFactor) + (isHero ? 0.045 : 0.055) * dtFactor;
+                                sp.x += sp.vx * dtFactor;
+                                sp.y += sp.vy * dtFactor;
+                                sp.alpha -= sp.decay * dtFactor;
+
+                                if (sp.alpha <= 0.03) {
+                                    state.sparks.splice(i, 1);
+                                    continue;
+                                }
+
+                                const baseAlpha = sp.alpha * (isHero ? 0.92 : (isDark ? 0.82 : 0.52));
+                                ctx.fillStyle = sp.color;
+                                ctx.globalAlpha = baseAlpha * 0.28;
+                                ctx.beginPath();
+                                ctx.arc(sp.x, sp.y, sp.size * 2.2, 0, Math.PI * 2);
+                                ctx.fill();
+
+                                ctx.globalAlpha = baseAlpha;
+                                ctx.beginPath();
+                                ctx.arc(sp.x, sp.y, sp.size, 0, Math.PI * 2);
+                                ctx.fill();
+                            }
+                            ctx.globalAlpha = 1;
+                        };
+
+                        launchRocket();
+                        if (isHero) {
+                            spawnBurst(state.width * 0.62, state.height * 0.34, '#fde68a');
+                            if (!prefersReduced) {
+                                spawnBurst(state.width * 0.22, state.height * 0.28, '#fbbf24');
+                            }
+                            launchRocket();
+                        }
+                        state.nextLaunchAt = performance.now() + (isHero ? 650 : 900);
+                        state.rafId = requestAnimationFrame(tick);
+                        return state;
+                    },
+
+                    _stopFireworksRunner(runnerKey, keepCanvas = false) {
+                        const st = this._fwRunners?.[runnerKey] || (runnerKey === 'bg' ? this._fwState : null);
+                        if (st) {
+                            st.running = false;
+                            if (st.rafId) cancelAnimationFrame(st.rafId);
+                            if (st.resizeTimer) clearTimeout(st.resizeTimer);
+                            if (st.onResize) window.removeEventListener('resize', st.onResize);
+                            st.rockets.length = 0;
+                            st.sparks.length = 0;
+                            if (st.flashes) st.flashes.length = 0;
+                            if (this._fwRunners) delete this._fwRunners[runnerKey];
+                            if (runnerKey === 'bg') this._fwState = null;
+                        }
+                        if (!keepCanvas) {
+                            const canvasId = runnerKey === 'hero' ? 'home-hero-fireworks-canvas' : 'portal-ano-novo-fireworks';
+                            const canvas = document.getElementById(canvasId);
+                            if (canvas) canvas.remove();
+                        }
+                    },
+
+                    _stopAnoNovoFireworks(keepCanvas = false) {
+                        this._stopFireworksRunner('bg', keepCanvas);
+                        this._stopFireworksRunner('hero', keepCanvas);
                     },
 
                     _getUserHomeThemeId() {
@@ -76827,6 +78965,7 @@ Object.assign(app.ui, {
                                         <div class="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none">
                                             <div class="absolute -right-12 -bottom-12 w-96 h-96 ${seasonalOrb1} rounded-full blur-3xl"></div>
                                             <div class="absolute right-32 -top-12 w-64 h-64 ${seasonalOrb2} rounded-full blur-2xl"></div>
+                                            ${isAnoNovo ? '<canvas id="home-hero-fireworks-canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>' : ''}
                                             ${seasonalDecorHtml}
                                         </div>
                                     </div>
@@ -76921,6 +79060,11 @@ Object.assign(app.ui, {
                         `;
 
                         this._renderHomeCalendarWidget();
+                        if (isAnoNovo && typeof this._startHeroAnoNovoFireworks === 'function') {
+                            this._startHeroAnoNovoFireworks();
+                        } else if (typeof this._stopFireworksRunner === 'function') {
+                            this._stopFireworksRunner('hero');
+                        }
                         const homeAtaSlot = container.querySelector('#home-ata-diaria-slot');
                         if (homeAtaSlot && app.ataDiariaDev && typeof app.ataDiariaDev._canAccessModule === 'function' && app.ataDiariaDev._canAccessModule()) {
                             app.ataDiariaDev.renderView(homeAtaSlot, { embeddedHome: true });
@@ -90907,8 +93051,8 @@ app.pdcaTeste = {
             derrubaPills.push(shareCrit > 0 ? `Falhas Críticas (${shareCrit}%)` : 'Falhas Críticas');
             if (mediaOp > 0) derrubaPills.push(`Média Geral (${this._formatNum(mediaOp)})`);
             else derrubaPills.push('Média Geral');
-            if (confPct > 0 && confPct < 100) derrubaPills.push(`Conformidade (${confPct.toFixed(1)}%)`);
-            else derrubaPills.push('Conformidade Absoluta');
+            if (confPct > 0 && confPct < 100) derrubaPills.push(`Notas 100 (${confPct.toFixed(1)}%)`);
+            else derrubaPills.push('Notas 100');
         } else if (c?.criterioTipo === 'comum') {
             badgeLabel = 'Ofensor de Qualidade';
             const matchDict = cons?.falhasComuns && Object.entries(cons.falhasComuns).find(([k]) => this._normTxt(k) === tituloNorm);
@@ -90924,7 +93068,7 @@ app.pdcaTeste = {
             derrubaPills.push(shareCom > 0 ? `Desvios Totais (${shareCom}%)` : 'Desvios Totais');
             if (mediaOp > 0) derrubaPills.push(`Média Geral (${this._formatNum(mediaOp)})`);
             else derrubaPills.push('Média Geral');
-            if (confPct > 0 && confPct < 100) derrubaPills.push(`Conformidade (${confPct.toFixed(1)}%)`);
+            if (confPct > 0 && confPct < 100) derrubaPills.push(`Notas 100 (${confPct.toFixed(1)}%)`);
         } else if (c?.criterioTipo === 'nota') {
             badgeLabel = 'Abaixo da Meta';
             const opsArr = Array.isArray(cons?.rankOperadores) && cons.rankOperadores.length > 0
@@ -90935,10 +93079,10 @@ app.pdcaTeste = {
             const deficit = Number(Math.max(0, 92 - notaReal).toFixed(1));
             const critCountOp = Number(opMatch?.criticas || opMatch?.falhasCriticas || 0);
 
-            motivoRuim = `Nota ${this._formatNum(notaReal)} (${deficit > 0 ? `-${deficit} pts da meta 92%` : 'ofensor na média'})`;
+            motivoRuim = `Nota ${this._formatNum(notaReal)} (${deficit > 0 ? `-${deficit} pts da meta 92` : 'ofensor na média'})`;
             if (mediaOp > 0) derrubaPills.push(`Média Geral (${this._formatNum(mediaOp)})`);
             else derrubaPills.push('Média Geral');
-            derrubaPills.push('Conformidade Absoluta');
+            derrubaPills.push('Notas 100');
             if (critCountOp > 0) derrubaPills.push(`Falhas Críticas (${critCountOp})`);
 
             try {
@@ -92533,53 +94677,37 @@ app.mintZenTeste = {
             : String(document.body?.dataset?.seasonalActive || '');
 
         let decorEl = document.getElementById('rail-seasonal-decor');
-        if (mode !== 'natal' && mode !== 'ano_novo') {
+        if (mode !== 'natal') {
             if (decorEl) decorEl.remove();
             return;
         }
         if (!decorEl) {
             decorEl = document.createElement('div');
             decorEl.id = 'rail-seasonal-decor';
-            decorEl.className = 'absolute inset-0 rounded-[24px] overflow-hidden pointer-events-none z-0';
             rail.insertBefore(decorEl, rail.firstChild);
         }
+        decorEl.className = 'absolute inset-0 rounded-[24px] overflow-hidden pointer-events-none z-0';
 
-        if (mode === 'natal') {
-            const bulbsTop = ['left:12px;top:3px;color:#ef4444;', 'left:24px;top:2px;color:#22c55e;', 'right:24px;top:2px;color:#f59e0b;', 'right:12px;top:3px;color:#38bdf8;'];
-            const colors = ['#ef4444', '#22c55e', '#f59e0b', '#38bdf8'];
-            let sideBulbs = '';
-            for (let i = 0; i < 8; i++) {
-                const topPct = 8 + i * 11.5;
-                const cL = colors[i % colors.length];
-                const cR = colors[(i + 2) % colors.length];
-                const clsL = (i % 2 === 0) ? 'rail-pisca-a' : 'rail-pisca-b';
-                const clsR = (i % 2 === 0) ? 'rail-pisca-b' : 'rail-pisca-a';
-                sideBulbs += `<span class="rail-pisca-bulb ${clsL}" style="left:1.5px;top:${topPct}%;background:${cL};color:${cL};"></span>`;
-                sideBulbs += `<span class="rail-pisca-bulb ${clsR}" style="right:1.5px;top:${topPct + 4}%;background:${cR};color:${cR};"></span>`;
-            }
-            const topHtml = bulbsTop.map((st, idx) => `<span class="rail-pisca-bulb ${idx % 2 === 0 ? 'rail-pisca-a' : 'rail-pisca-b'}" style="${st}background:currentColor;"></span>`).join('');
-            decorEl.innerHTML = `
-                <div class="absolute inset-x-3 top-0 h-[3px] rounded-b-full bg-gradient-to-r from-emerald-700 via-green-600 to-rose-700 opacity-85"></div>
-                <div class="rail-pisca-wire-left"></div>
-                <div class="rail-pisca-wire-right"></div>
-                ${topHtml}
-                ${sideBulbs}
-            `;
-        } else {
-            decorEl.innerHTML = `
-                <div class="rail-gold-cap-top"></div>
-                <div class="rail-gold-cap-bottom"></div>
-                <div class="rail-gold-frame-glow"></div>
-                <div class="rail-gold-frame"></div>
-                <div class="rail-gold-clasp"></div>
-                <div class="rail-gold-inner-stitch" style="left:6px;"></div>
-                <div class="rail-gold-inner-stitch" style="right:6px;"></div>
-                <i class="fa-solid fa-star portal-star-spark" style="position:absolute;left:5px;top:14%;font-size:7px;"></i>
-                <i class="fa-solid fa-star portal-star-spark" style="position:absolute;right:5px;top:36%;font-size:7px;animation-delay:-0.9s;"></i>
-                <i class="fa-solid fa-star portal-star-spark" style="position:absolute;left:5px;top:64%;font-size:6px;animation-delay:-1.7s;"></i>
-                <i class="fa-solid fa-star portal-star-spark" style="position:absolute;right:5px;bottom:14%;font-size:7px;animation-delay:-2.3s;"></i>
-            `;
+        const bulbsTop = ['left:12px;top:3px;color:#ef4444;', 'left:24px;top:2px;color:#22c55e;', 'right:24px;top:2px;color:#f59e0b;', 'right:12px;top:3px;color:#38bdf8;'];
+        const colors = ['#ef4444', '#22c55e', '#f59e0b', '#38bdf8'];
+        let sideBulbs = '';
+        for (let i = 0; i < 8; i++) {
+            const topPct = 8 + i * 11.5;
+            const cL = colors[i % colors.length];
+            const cR = colors[(i + 2) % colors.length];
+            const clsL = (i % 2 === 0) ? 'rail-pisca-a' : 'rail-pisca-b';
+            const clsR = (i % 2 === 0) ? 'rail-pisca-b' : 'rail-pisca-a';
+            sideBulbs += `<span class="rail-pisca-bulb ${clsL}" style="left:1.5px;top:${topPct}%;background:${cL};color:${cL};"></span>`;
+            sideBulbs += `<span class="rail-pisca-bulb ${clsR}" style="right:1.5px;top:${topPct + 4}%;background:${cR};color:${cR};"></span>`;
         }
+        const topHtml = bulbsTop.map((st, idx) => `<span class="rail-pisca-bulb ${idx % 2 === 0 ? 'rail-pisca-a' : 'rail-pisca-b'}" style="${st}background:currentColor;"></span>`).join('');
+        decorEl.innerHTML = `
+            <div class="absolute inset-x-3 top-0 h-[3px] rounded-b-full bg-gradient-to-r from-emerald-700 via-green-600 to-rose-700 opacity-85"></div>
+            <div class="rail-pisca-wire-left"></div>
+            <div class="rail-pisca-wire-right"></div>
+            ${topHtml}
+            ${sideBulbs}
+        `;
     },
 
     syncGlobalPortalTheme(menusArg = null) {
@@ -97352,6 +99480,8 @@ app.visaoGerencialExec = {
         treinInstrutor: 'TODOS',
         treinSortBy: 'melhor',
         treinSortDir: 'desc',
+        treinInstrSortBy: 'melhor',
+        treinInstrSortDir: 'desc',
         treinDrawerOp: '',
         bonSearch: '',
         bonStatus: 'TODOS'
@@ -98855,15 +100985,23 @@ app.visaoGerencialExec = {
         if (container) this.renderView(container, { skipAutoSync: true });
     },
 
-    setTreinSort(col) {
-        if (this._ui.treinSortBy === col) {
-            this._ui.treinSortDir = this._ui.treinSortDir === 'desc' ? 'asc' : 'desc';
+    _toggleTreinSort(keyBy, keyDir, col, ascDefaults = []) {
+        if (this._ui[keyBy] === col) {
+            this._ui[keyDir] = this._ui[keyDir] === 'desc' ? 'asc' : 'desc';
         } else {
-            this._ui.treinSortBy = col;
-            this._ui.treinSortDir = col === 'operacao' ? 'asc' : 'desc';
+            this._ui[keyBy] = col;
+            this._ui[keyDir] = ascDefaults.includes(col) ? 'asc' : 'desc';
         }
         const container = document.getElementById('view-container-visao_gerencial_dev');
         if (container) this.renderView(container, { skipAutoSync: true });
+    },
+
+    setTreinSort(col) {
+        this._toggleTreinSort('treinSortBy', 'treinSortDir', col, ['operacao']);
+    },
+
+    setTreinInstrSort(col) {
+        this._toggleTreinSort('treinInstrSortBy', 'treinInstrSortDir', col, ['nome', 'operacoes']);
     },
 
     exportarResumo() {
@@ -99368,6 +101506,18 @@ app.visaoGerencialExec = {
 
         alertasGovernanca.sort((a, b) => b.diasUteisSemDiario - a.diasUteisSemDiario);
 
+        const sortTreinMetric = (a, b, sortBy, sortDir) => {
+            if (sortBy === 'melhor') return this._compareTreinPerformance(a, b, sortDir === 1 ? 'pior' : 'melhor');
+            if (sortBy === 'presenca') return sortDir * ((a.presPct ?? -1) - (b.presPct ?? -1));
+            if (sortBy === 'abs') return sortDir * (((a.absPct ?? -1) - (b.absPct ?? -1)) || (a.A - b.A));
+            if (sortBy === 'to') return sortDir * (((a.toPct ?? -1) - (b.toPct ?? -1)) || (a.D - b.D));
+            if (sortBy === 'tempo_sala') return sortDir * ((a.mediaDiasSala ?? -1) - (b.mediaDiasSala ?? -1));
+            if (sortBy === 'prev') return sortDir * ((a.alunosUnicos - b.alunosUnicos) || ((a.diariosCount || 0) - (b.diariosCount || 0)));
+            return null;
+        };
+
+        const instrSortBy = this._ui.treinInstrSortBy || 'melhor';
+        const instrSortDir = this._ui.treinInstrSortDir === 'asc' ? 1 : -1;
         const instrutorRows = Object.values(instMap)
             .filter(r => r.turmas.length > 0 || r.P > 0 || r.diariosCount > 0)
             .map(r => {
@@ -99396,24 +101546,33 @@ app.visaoGerencialExec = {
                     status: classifyStatus(r.P, presPct, absPct, toPct, r.ativasCount, allActiveStale ? r.maxDuSemDiario : 0, r.P === 0 && r.ativasCount > 0)
                 };
             })
-            .sort((a, b) => this._compareTreinPerformance(a, b, 'melhor'));
+            .sort((a, b) => {
+                const common = sortTreinMetric(a, b, instrSortBy, instrSortDir);
+                if (common !== null) return common;
+                if (instrSortBy === 'nome') return instrSortDir * a.nome.localeCompare(b.nome, 'pt-BR');
+                if (instrSortBy === 'turmas') return instrSortDir * ((a.turmasTotal - b.turmasTotal) || (a.ativasCount - b.ativasCount));
+                if (instrSortBy === 'operacoes') return instrSortDir * a.operacoes.join(', ').localeCompare(b.operacoes.join(', '), 'pt-BR');
+                if (instrSortBy === 'qd') {
+                    const pctA = a.qdTotal > 0 ? (a.qdOk / a.qdTotal) : -1;
+                    const pctB = b.qdTotal > 0 ? (b.qdOk / b.qdTotal) : -1;
+                    return instrSortDir * ((pctA - pctB) || (a.qdOk - b.qdOk) || (b.atrasadasDiario - a.atrasadasDiario));
+                }
+                return this._compareTreinPerformance(a, b, 'melhor');
+            });
 
-        // Top 5 Criticas por IMPACTO REAL DE VOLUME (ABS + T.O), ignorando micro-amostras (< minSample) quando ha base suficiente
-        const elegiveisImpacto = opRows.filter(r => r.perdasVol > 0 && r.P >= minSample);
-        const top5Impacto = (elegiveisImpacto.length > 0 ? elegiveisImpacto : opRows.filter(r => r.perdasVol > 0))
-            .sort((a, b) => b.perdasVol - a.perdasVol || b.P - a.P || (a.presPct || 100) - (b.presPct || 100))
+        // Top 5 Criticas ordenadas do maior ABS ao menor
+        const elegiveisImpacto = opRows.filter(r => r.A > 0 && r.P >= minSample);
+        const top5Impacto = (elegiveisImpacto.length > 0 ? elegiveisImpacto : opRows.filter(r => r.A > 0))
+            .sort((a, b) => ((b.absPct ?? -1) - (a.absPct ?? -1)) || (b.A - a.A) || (b.P - a.P) || ((a.presPct || 100) - (b.presPct || 100)))
             .slice(0, 5);
 
         const sortBy = this._ui.treinSortBy || 'melhor';
         const sortDir = this._ui.treinSortDir === 'asc' ? 1 : -1;
         const sortedRows = [...opRows].sort((a, b) => {
-            if (sortBy === 'melhor') return this._compareTreinPerformance(a, b, sortDir === 1 ? 'pior' : 'melhor');
+            const common = sortTreinMetric(a, b, sortBy, sortDir);
+            if (common !== null) return common;
             if (sortBy === 'operacao') return sortDir * a.operacao.localeCompare(b.operacao, 'pt-BR');
-            if (sortBy === 'presenca') return sortDir * ((a.presPct ?? -1) - (b.presPct ?? -1));
-            if (sortBy === 'abs') return sortDir * (a.A - b.A);
-            if (sortBy === 'to') return sortDir * (a.D - b.D);
             if (sortBy === 'perdas') return sortDir * (a.perdasVol - b.perdasVol || a.alunosUnicos - b.alunosUnicos);
-            if (sortBy === 'tempo_sala') return sortDir * ((a.mediaDiasSala ?? -1) - (b.mediaDiasSala ?? -1));
             return sortDir * (a.alunosUnicos - b.alunosUnicos || b.ativasCount - a.ativasCount);
         });
 
@@ -99512,12 +101671,12 @@ app.visaoGerencialExec = {
                         <button type="button" onclick="app.visaoGerencialExec.closeTreinDrawer()" class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                     <div class="p-5 overflow-y-auto space-y-5 flex-1 text-xs tabular-nums">
-                        <div class="grid grid-cols-5 gap-2 text-center">
+                        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.alunosUnicos} aluno(s) previsto(s) em turma • ${opRow.diariosCount} diário(s) lançado(s)"><div class="text-base font-bold text-slate-900 dark:text-white">${opRow.alunosUnicos}</div><div class="text-[10px] text-slate-500">Previstos (${opRow.diariosCount}d)</div></div>
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold ${(opRow.presPct ?? 0) >= 85 ? 'text-emerald-600' : 'text-amber-600'}">${opRow.presPct !== null ? this._fmtPct(opRow.presPct) : '--'}</div><div class="text-[10px] text-slate-500">Presença</div></div>
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-indigo-600 dark:text-indigo-400">${opRow.mediaDiasSala !== null ? `${this._fmtNum(opRow.mediaDiasSala)}d` : '--'}</div><div class="text-[10px] text-slate-500">Tempo Sala (${opRow.diasSalaTotal}d)</div></div>
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-amber-600">${opRow.A}</div><div class="text-[10px] text-slate-500">ABS (faltas)</div></div>
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold text-rose-600">${opRow.D}</div><div class="text-[10px] text-slate-500">T.O (ún.)</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.A} ${this._pl(opRow.A, 'falta', 'faltas')}"><div class="text-base font-bold ${(opRow.absPct ?? 0) > 5 ? 'text-rose-600' : 'text-amber-600'}">${opRow.absPct !== null ? this._fmtPct(opRow.absPct) : '--'}</div><div class="text-[10px] text-slate-500">ABS</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.D} ${this._pl(opRow.D, 'desligamento', 'desligamentos')}"><div class="text-base font-bold ${(opRow.toPct ?? 0) > 5 ? 'text-rose-600' : 'text-slate-700 dark:text-slate-200'}">${opRow.toPct !== null ? this._fmtPct(opRow.toPct) : '--'}</div><div class="text-[10px] text-slate-500">T.O</div></div>
+                            <div class="col-span-2 sm:col-span-1 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="Total: ${opRow.diasSalaTotal} dias em sala • ${opRow.diasAloTotal}d alô"><div class="text-base font-bold text-indigo-600 dark:text-indigo-400">${opRow.diasSalaTotal}d</div><div class="text-[10px] text-slate-500">Tempo em Sala</div></div>
                         </div>
 
                         <div>
@@ -99661,22 +101820,8 @@ app.visaoGerencialExec = {
             { label: 'Desligados / Evasão (T.O)', val: td.desligadosUnicos, pctBase: (td.desligadosUnicos / funilBase) * 100, cls: 'bg-rose-500' }
         ];
 
-        const badgeForStatus = (status) => {
-            const cfg = status === 'saudavel'
-                ? { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200/70', txt: 'No alvo' }
-                : (status === 'critico'
-                    ? { cls: 'bg-rose-50 text-rose-700 border-rose-200/70', txt: 'Crítico' }
-                    : (status === 'atencao'
-                        ? { cls: 'bg-amber-100 text-amber-800 border-amber-200/70', txt: 'Atenção' }
-                        : (status === 'desatualizado'
-                            ? { cls: 'bg-purple-50 text-purple-700 border-purple-200/80 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800', txt: 'Sem dado / Desatualizado' }
-                            : (status === 'amostra_baixa'
-                                ? { cls: 'bg-slate-100 text-slate-600 border-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700', txt: 'Amostra baixa' }
-                                : { cls: 'bg-slate-100 text-slate-500 border-slate-200', txt: 'Sem dado' }))));
-            return `<span class="px-2 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${cfg.cls}">${cfg.txt}</span>`;
-        };
-
         const sortArrow = (c) => this._ui.treinSortBy === c ? (this._ui.treinSortDir === 'asc' ? ' &uarr;' : ' &darr;') : '';
+        const sortInstrArrow = (c) => this._ui.treinInstrSortBy === c ? (this._ui.treinInstrSortDir === 'asc' ? ' &uarr;' : ' &darr;') : '';
 
         return `
             <div class="space-y-4 tabular-nums">
@@ -99733,17 +101878,17 @@ app.visaoGerencialExec = {
                             <span>${remanejPctSalvos !== null ? `${this._fmtPct(remanejPctSalvos)} salvos` : '--'}</span>
                         </div>`
                     )}
-                    ${renderKpiMeta('Comparecimento Integração', td.convIntegracaoPct !== null ? this._fmtPct(td.convIntegracaoPct) : '--', td.previstosInt > 0 ? `${td.integradosTotal}/${td.previstosInt}` : '', td.convIntegracaoPct, 90, false, null, 'Presentes / Previstos Int.', 90)}
+                    ${renderKpiMeta('Integração', td.convIntegracaoPct !== null ? this._fmtPct(td.convIntegracaoPct) : '--', td.previstosInt > 0 ? `${td.integradosTotal}/${td.previstosInt}` : '', td.convIntegracaoPct, 90, false, null, 'Presentes / Previstos Int.', 90)}
                 </div>
 
                 <!-- Camada 2.5 (Acima da Dobra): Onde Agir Hoje + Pendencias de Diario -->
                 <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
                     <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-4 space-y-2.5">
                         <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
-                            <h3 class="text-sm font-bold text-slate-900 dark:text-white">Onde Agir Hoje (Top 5 Impacto Real)</h3>
-                            <span class="text-[10px] font-bold uppercase text-slate-400">Ranking por ABS + T.O</span>
+                            <h3 class="text-sm font-bold text-slate-900 dark:text-white">Onde Agir Hoje (Top 5 ABS)</h3>
+                            <span class="text-[10px] font-bold uppercase text-slate-400">Maior ABS ao menor</span>
                         </div>
-                        ${td.top5Impacto.length === 0 ? `<div class="text-xs text-slate-400 italic py-2">Nenhuma perda (ABS/T.O) registrada neste recorte.</div>` : `
+                        ${td.top5Impacto.length === 0 ? `<div class="text-xs text-slate-400 italic py-2">Nenhum registro de ABS neste recorte.</div>` : `
                             <div class="space-y-1.5">
                                 ${td.top5Impacto.map((r, i) => `
                                     <button type="button" onclick="app.visaoGerencialExec.openTreinDrawer('${e(r.operacao)}')" class="w-full text-left px-3 py-2 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 hover:border-indigo-300 transition flex items-center justify-between gap-2 cursor-pointer">
@@ -99753,7 +101898,7 @@ app.visaoGerencialExec = {
                                         </div>
                                         <div class="flex items-center gap-2 shrink-0">
                                             ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold" title="Dias úteis sem lançamento de diário">${r.duSemDiario} ${this._pl(r.duSemDiario, 'dia útil', 'dias úteis')} s/ diário</span>` : ''}
-                                            <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/70">${r.perdasVol} perdas</span>
+                                            <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/70">${r.absPct !== null ? this._fmtPct(r.absPct) : r.A} ABS</span>
                                         </div>
                                     </button>
                                 `).join('')}
@@ -99826,27 +101971,26 @@ app.visaoGerencialExec = {
                     <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
                         <div>
                             <h3 class="text-base font-bold text-slate-900 dark:text-white">Desempenho por Treinador (${td.instrutorRows.length})</h3>
-                            <p class="text-[11px] text-slate-400">Ordenado do melhor ao pior desempenho &bull; Presença, ABS, T.O, Quality Day e pontualidade de diários &bull; Clique para filtrar</p>
+                            <p class="text-[11px] text-slate-400">Clique no título de qualquer coluna para reordenar &bull; Clique na linha para filtrar</p>
                         </div>
                     </div>
                     <div class="overflow-x-auto">
                         <table class="w-full text-left border-collapse text-xs">
                             <thead>
                                 <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-bold uppercase text-slate-400">
-                                    <th class="py-2 pr-3">Treinador(a)</th>
-                                    <th class="py-2 px-2 text-center">Turmas (Ativas)</th>
-                                    <th class="py-2 px-2">Operações</th>
-                                    <th class="py-2 px-2 text-right" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)</th>
-                                    <th class="py-2 px-2 text-center" title="Média de dias em sala por turma (total sala / alô)">Tempo Sala</th>
-                                    <th class="py-2 px-3 text-right">Presença</th>
-                                    <th class="py-2 px-2 text-right">ABS</th>
-                                    <th class="py-2 px-2 text-right">T.O</th>
-                                    <th class="py-2 px-2 text-center">QD / Atraso</th>
-                                    <th class="py-2 pl-3 text-right">Status</th>
+                                    <th class="py-2 pr-3 cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('nome')">Treinador(a)${sortInstrArrow('nome')}</th>
+                                    <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('turmas')">Turmas (Ativas)${sortInstrArrow('turmas')}</th>
+                                    <th class="py-2 px-2 cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('operacoes')">Operações${sortInstrArrow('operacoes')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('prev')" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)${sortInstrArrow('prev')}</th>
+                                    <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('tempo_sala')" title="Média de dias em sala por turma (total sala / alô)">Tempo Sala${sortInstrArrow('tempo_sala')}</th>
+                                    <th class="py-2 px-3 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('presenca')">Presença${sortInstrArrow('presenca')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('abs')">ABS${sortInstrArrow('abs')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('to')">T.O${sortInstrArrow('to')}</th>
+                                    <th class="py-2 pl-2 text-center cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('qd')">QD / Atraso${sortInstrArrow('qd')}</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-                                ${td.instrutorRows.length === 0 ? `<tr><td colspan="10" class="py-6 text-center text-slate-400 italic">Nenhum treinador com turmas ou diários neste período.</td></tr>`
+                                ${td.instrutorRows.length === 0 ? `<tr><td colspan="9" class="py-6 text-center text-slate-400 italic">Nenhum treinador com turmas ou diários neste período.</td></tr>`
                                     : td.instrutorRows.map(tr => {
                                         const isSelected = td.instrFiltro === tr.nome;
                                         return `
@@ -99862,11 +102006,10 @@ app.visaoGerencialExec = {
                                                 </td>
                                                 <td class="py-2.5 px-2 text-right ${(tr.absPct ?? 0) > 5 ? 'text-rose-600 font-bold' : 'text-slate-600 font-semibold'}">${tr.A} <span class="text-[10px] text-slate-400">${tr.absPct !== null ? `(${this._fmtNum(tr.absPct)}%)` : ''}</span></td>
                                                 <td class="py-2.5 px-2 text-right ${(tr.toPct ?? 0) > 5 ? 'text-rose-600 font-bold' : 'text-slate-600 font-semibold'}">${tr.D} <span class="text-[10px] text-slate-400">${tr.toPct !== null ? `(${this._fmtNum(tr.toPct)}%)` : ''}</span></td>
-                                                <td class="py-2.5 px-2 text-center">
+                                                <td class="py-2.5 pl-2 text-center">
                                                     <span class="text-[11px] font-semibold text-slate-600">${tr.qdTotal > 0 ? `${tr.qdOk}/${tr.qdTotal} QD` : '--'}</span>
                                                     ${tr.atrasadasDiario > 0 ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">${tr.atrasadasDiario} atr.</span>` : ''}
                                                 </td>
-                                                <td class="py-2.5 pl-3 text-right">${badgeForStatus(tr.status)}</td>
                                             </tr>
                                         `;
                                     }).join('')}
@@ -99875,30 +102018,29 @@ app.visaoGerencialExec = {
                     </div>
                 </div>
 
-                <!-- Camada 4B: Matriz Executiva por Operacao (Regra Pior Metrica + Indicador de Confiabilidade) -->
+                <!-- Camada 4B: Matriz Executiva por Operacao -->
                 <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-5 space-y-3 overflow-hidden">
                     <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
                         <div>
                             <h3 class="text-base font-bold text-slate-900 dark:text-white">Matriz Executiva por Operação (${td.opRows.length} ativas)</h3>
-                            <p class="text-[11px] text-slate-400">Ordenado do melhor ao pior &bull; Status: Sem dado/Desatualizado (ativa &ge;5 dias úteis sem diário) &bull; Amostra baixa (&lt;${td.periodo === 'hoje' ? 1 : 15} chamadas) &bull; Crítico (Presença &lt;75%, ABS &gt;10% ou T.O &gt;10%) &bull; Atenção (&lt;85%, &gt;5%) &bull; No alvo</p>
+                            <p class="text-[11px] text-slate-400">Clique no título de qualquer coluna para reordenar &bull; Clique na linha para detalhar a operação</p>
                         </div>
                     </div>
                     <div class="overflow-x-auto">
                         <table class="w-full text-left border-collapse text-xs">
                             <thead>
                                 <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-bold uppercase text-slate-400">
-                                    <th class="py-2 pr-3 cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('operacao')">Operação${sortArrow('operacao')}</th>
-                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('prev')" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)${sortArrow('prev')}</th>
-                                    <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('tempo_sala')" title="Média de dias em Treinamento em Sala por turma">Tempo Sala${sortArrow('tempo_sala')}</th>
-                                    <th class="py-2 px-3 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('presenca')">Presença${sortArrow('presenca')}</th>
-                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('abs')">ABS${sortArrow('abs')}</th>
-                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('to')">T.O${sortArrow('to')}</th>
-                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('perdas')">Perdas${sortArrow('perdas')}</th>
-                                    <th class="py-2 pl-3 text-right cursor-pointer hover:text-indigo-600" onclick="app.visaoGerencialExec.setTreinSort('melhor')">Status${sortArrow('melhor')}</th>
+                                    <th class="py-2 pr-3 cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('operacao')">Operação${sortArrow('operacao')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('prev')" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)${sortArrow('prev')}</th>
+                                    <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('tempo_sala')" title="Média de dias em Treinamento em Sala por turma">Tempo Sala${sortArrow('tempo_sala')}</th>
+                                    <th class="py-2 px-3 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('presenca')">Presença${sortArrow('presenca')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('abs')">ABS${sortArrow('abs')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('to')">T.O${sortArrow('to')}</th>
+                                    <th class="py-2 pl-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('perdas')">Perdas${sortArrow('perdas')}</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-                                ${td.opRows.length === 0 ? `<tr><td colspan="8" class="py-8 text-center text-slate-400 italic">Nenhuma operação com movimentação de treinamento neste período/filtro.</td></tr>`
+                                ${td.opRows.length === 0 ? `<tr><td colspan="7" class="py-8 text-center text-slate-400 italic">Nenhuma operação com movimentação de treinamento neste período/filtro.</td></tr>`
                                     : td.opRows.map(r => `
                                         <tr onclick="app.visaoGerencialExec.openTreinDrawer('${e(r.operacao)}')" class="hover:bg-slate-50 dark:hover:bg-slate-900/50 cursor-pointer transition">
                                             <td class="py-2.5 pr-3">
@@ -99916,8 +102058,7 @@ app.visaoGerencialExec = {
                                             </td>
                                             <td class="py-2.5 px-2 text-right ${(r.absPct ?? 0) > 5 ? 'text-rose-600 font-bold' : 'text-slate-600 font-semibold'}">${r.A} <span class="text-[10px] text-slate-400">${r.absPct !== null ? `(${this._fmtNum(r.absPct)}%)` : ''}</span></td>
                                             <td class="py-2.5 px-2 text-right ${(r.toPct ?? 0) > 5 ? 'text-rose-600 font-bold' : 'text-slate-600 font-semibold'}">${r.D} <span class="text-[10px] text-slate-400">${r.toPct !== null ? `(${this._fmtNum(r.toPct)}%)` : ''}</span></td>
-                                            <td class="py-2.5 px-2 text-right font-bold text-slate-800 dark:text-slate-200">${r.perdasVol}</td>
-                                            <td class="py-2.5 pl-3 text-right">${badgeForStatus(r.status)}</td>
+                                            <td class="py-2.5 pl-2 text-right font-bold text-slate-800 dark:text-slate-200">${r.perdasVol}</td>
                                         </tr>
                                     `).join('')}
                             </tbody>
