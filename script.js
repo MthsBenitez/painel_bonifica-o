@@ -22951,14 +22951,14 @@ storage: {
                 menusUser: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
                     { group: 'Resultados', icon: 'fa-bullseye', items: [{id:'meu_painel', label:'Painel Financeiro'}, {id:'ranking_monitorias', label:'Minhas Monitorias'}, {id:'pesquisas_anatel', label:'Relatório de Pesquisas'}, {id:'pesquisa_treinamento', label:'Pesquisa CSAT'}] },
-                    { group: 'Rotina & Qualidade', icon: 'fa-headset', items: [{id:'calendario', label:'Meu Calendário'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'ata_reuniao', label:'Atas de Reunião'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'laudos_atendimento', label:'Laudos de Atendimento'}, {id:'implantacao_ia', label:'Implantação IA (Gantt)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
+                    { group: 'Rotina & Qualidade', icon: 'fa-headset', items: [{id:'calendario', label:'Meu Calendário'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'ata_reuniao', label:'Atas de Reunião'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'laudos_atendimento', label:'Laudos de Atendimento'}, {id:'calibragem_audio', label:'Áudio Calibração'}, {id:'implantacao_ia', label:'Implantação IA (Gantt)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Formulários', icon: 'fa-pen-to-square', items: [{id:'registrar_acao', label:'Nova Ação Presencial'}, {id:'perfil', label:'Meu Perfil'}] },
                     { group: 'Apoio', icon: 'fa-toolbox', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'impressoes', label:'Centro de Impressão'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Dimens. de OP'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
                 ],
                 menusAdmin: [
                     { group: 'Início', icon: 'fa-house', items: [{id:'home', label:'Início'}, {id:'produtividade_gtd', label:'GTD & Tríade'}] },
                     { group: 'Dashboards', icon: 'fa-chart-pie', items: [{id:'visao_gerencial_dev', label:'Painel 360°'}, {id:'dashboard_adm', label:'Bônus & Metas'}, {id:'analitico_visao_geral', label:'Setorial (RH)'}, {id:'hierarquia', label:'Equipe & Hierarquia'}, {id:'span_operacoes', label:'Cobertura (Span)'}, {id:'implantacao_ia', label:'Harmony IA'}, {id:'meu_painel', label:'Meu Painel'}] },
-                    { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Relatório de Pesquisas'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
+                    { group: 'Controle & Importação', icon: 'fa-users-gear', items: [{id:'cadastros', label:'Lançar Notas'}, {id:'import_monitorias', label:'Controle de Monitorias'}, {id:'diario_bordo', label:'Diário de Bordo'}, {id:'ata_diaria_dev', label:'Ata Diária'}, {id:'faltas_integracao', label:'Faltas na Integração'}, {id:'pesquisas_anatel', label:'Relatório de Pesquisas'}, {id:'analise_csv_dinamico', label:'Apresentação de Resultados'}, {id:'apresentacao_dental_uni', label:'Apresentação Dental Uni'}, {id:'calibragem_audio', label:'Áudio Calibração'}, {id:'qualidade_treinamento', label:'Qualidade & Treinamento'}, {id:'calendario', label:'Calendário Global'}] },
                     { group: 'Sistema', icon: 'fa-sliders', items: [{id:'controle_estoque', label:'Insumos / Estoque'}, {id:'gestao_impressoes', label:'Gestão de Impressões'}, {id:'validar_acoes', label:'Validar Ações'}, {id:'configuracoes', label:'Pesos e Metas'}, {id:'gestao_atas', label:'Gestão de Atas'}, {id:'gestao_laudos', label:'Gestão de Laudos'}, {id:'harmony', label:'Harmony'}, {id:'teste_duolingo', label:'Softlingo'}, {id:'bi_banco_horas', label:'BI Banco de Horas'}, {id:'pdca_teste', label:'Ciclo PDCA'}, {id:'chamados_glpi', label:'Chamados GLPI'}, {id:'mint_zen_teste', label:'Laboratório Visual (Dev)'}, {id:'caca_palavras', label:'Caça-Palavras'}, {id:'palavras_cruzadas', label:'Palavras Cruzadas'}] },
                     { group: 'Guias', icon: 'fa-book-open', items: [{id:'calculadora', label:'Simulador'}, {id:'calc_monitorias', label:'Calc. Produtividade'}, {id:'treinamentos', label:'Treinamentos'}, {id:'regras', label:'Regras'}, {id:'legal', label:'LGPD'}] }
                 ],
@@ -23001,6 +23001,7 @@ storage: {
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('ata_diaria_dev')) base.push('ata_diaria_dev');
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('caca_palavras')) base.push('caca_palavras');
                         if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('palavras_cruzadas')) base.push('palavras_cruzadas');
+                        if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(g) && !base.includes('calibragem_audio')) base.push('calibragem_audio');
                         if (base.includes('gestao_equipe') && !base.includes('hierarquia')) base.push('hierarquia');
                         if (['Gestor', 'Gerente', 'Dev', 'Jovem Aprendiz'].includes(g) && !base.includes('hierarquia')) base.push('hierarquia');
                         if (g === 'Jovem Aprendiz') {
@@ -23100,6 +23101,7 @@ storage: {
                     if (savedTabs.includes('hierarquia') && !savedTabs.includes('implantacao_ia')) savedTabs.push('implantacao_ia');
                     if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(tipo) && !savedTabs.includes('qualidade_treinamento')) savedTabs.push('qualidade_treinamento');
                     if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(tipo) && !savedTabs.includes('diario_bordo')) savedTabs.push('diario_bordo');
+                    if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(tipo) && !savedTabs.includes('calibragem_audio')) savedTabs.push('calibragem_audio');
                     if (['Qualidade', 'Treinamento', 'Jovem Aprendiz', 'Dev', 'Gestor', 'Gerente'].includes(tipo) && !savedTabs.includes('produtividade_gtd')) savedTabs.push('produtividade_gtd');
                     if (savedTabs.includes('minhas_atas')) {
                         savedTabs = savedTabs.filter(id => id !== 'minhas_atas');
@@ -24167,9 +24169,11 @@ storage: {
                         ).join('');
                     }
                 },
-                changeThemeColor(hex) {
+                changeThemeColor(hex, opts = {}) {
                     document.documentElement.style.setProperty('--theme-color', hex);
-                    localStorage.setItem('theme_color', hex);
+                    if (!opts || !opts.fromSeasonal) {
+                        localStorage.setItem('theme_color', hex);
+                    }
 
                     // Extração Segura RGB (Essencial para compatibilidade de PDFs)
                     let rawHex = hex.replace('#', '');
@@ -27007,7 +27011,12 @@ storage: {
                                     });
                                 }
                             }
-                            else if(tabId === 'calibragem_audio') this.renderView_CalibragemAudio(viewDiv);
+                            else if(tabId === 'calibragem_audio') {
+                                this.renderView_CalibragemAudio(viewDiv);
+                                if (app.calibragemAudio && typeof app.calibragemAudio.ensureLoaded === 'function') {
+                                    app.calibragemAudio.ensureLoaded(false);
+                                }
+                            }
                             else if(tabId === 'laudos_atendimento') {
                                 if (app.laudosAtendimento) {
                                     app.laudosAtendimento.renderViewEmitir(viewDiv);
@@ -45848,159 +45857,352 @@ storage: {
                 
 
                 renderView_CalibragemAudio(container) {
-                    if(!app.hasAdminAccess('calibragem_audio')) return;
-                    app.calibragemAudio.initPlayer(); // Prepara o motor de áudio
-                    
-                    const state = app.calibragemAudio.state;
-                    
+                    if (!app.hasAdminAccess('calibragem_audio')) {
+                        container.innerHTML = '<div class="max-w-xl mx-auto mt-16 p-8 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-200/60 text-center"><i class="fa-solid fa-shield-halved text-3xl text-rose-500 mb-3"></i><h3 class="text-lg font-black text-slate-800 dark:text-white">Acesso restrito</h3><p class="text-xs text-slate-500 mt-1">Solicite a liberação da aba Áudio Calibração ao administrador.</p></div>';
+                        return;
+                    }
+                    const mod = app.calibragemAudio;
+                    mod.initPlayer();
+
+                    const state = mod.state;
+                    const esc = (v) => (app.utils && typeof app.utils.escapeHtml === 'function')
+                        ? app.utils.escapeHtml(String(v ?? ''))
+                        : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                    const query = String(state.searchQuery || '').trim().toLowerCase();
+                    const filteredAudios = (state.audios || []).filter(a => {
+                        if (!a) return false;
+                        if (!query) return true;
+                        const textBlob = [
+                            a.name,
+                            a.originalFileName,
+                            a.operacao,
+                            a.notes,
+                            a.ext,
+                            ...(Array.isArray(a.comments) ? a.comments.map(c => c?.text || '') : [])
+                        ].join(' ').toLowerCase();
+                        return textBlob.includes(query);
+                    });
+
+                    const active = state.activeAudio ? (state.audios.find(a => a.id === state.activeAudio.id) || state.activeAudio) : null;
+                    if (active && state.activeAudio !== active) state.activeAudio = active;
+                    const activeComments = active ? (mod.state.comments[active.id] || active.comments || []) : [];
+                    const totalMarcacoesGeral = (state.audios || []).reduce((acc, a) => acc + ((mod.state.comments[a.id] || a.comments || []).length), 0);
+                    const isPlaying = Boolean(mod.audioElement && !mod.audioElement.paused);
+                    const acceptAttr = mod.ACCEPT_ATTR;
+
                     let html = `
-                        <div class="mb-8">
-                            <h2 class="text-2xl font-extrabold text-slate-800 dark:text-white tracking-tight">Laboratório de Calibração <span class="bg-blue-100 text-blue-700 text-[10px] px-2 py-0.5 rounded-full ml-2 align-middle border border-blue-200">BETA</span></h2>
-                            <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">Importe até 4 áudios e realize a marcação de comentários exatos por minutagem na linha do tempo.</p>
+                        <div class="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2.5">
+                                    <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5">
+                                        <span class="w-10 h-10 rounded-2xl text-white flex items-center justify-center shadow-md shrink-0" style="background: linear-gradient(135deg, var(--theme-color), #4f46e5);">
+                                            <i class="fa-solid fa-headphones text-base"></i>
+                                        </span>
+                                        <span>Áudio Calibração</span>
+                                    </h2>
+                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-800">
+                                        ${state.audios.length} ${state.audios.length === 1 ? 'áudio' : 'áudios'}
+                                    </span>
+                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800">
+                                        ${totalMarcacoesGeral} ${totalMarcacoesGeral === 1 ? 'marcação' : 'marcações'}
+                                    </span>
+                                </div>
+                                <p class="text-slate-600 dark:text-slate-400 text-sm mt-1">Adicione quantos áudios desejar em vários formatos, renomeie, edite detalhes e registre marcações precisas na linha do tempo.</p>
+                            </div>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <label for="file-input-calib" class="px-4 py-2.5 rounded-2xl text-white text-xs font-extrabold shadow-md hover:brightness-110 transition-all cursor-pointer inline-flex items-center gap-2" style="background-color: var(--theme-color);">
+                                    <i class="fa-solid fa-plus"></i>
+                                    <span>Adicionar Áudios</span>
+                                </label>
+                            </div>
                         </div>
-                        
-                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-8">
-                            <!-- Painel Esquerdo: Repositório -->
+
+                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-8 items-start">
+                            <!-- Painel Esquerdo: Repositório Ilimitado -->
                             <div class="lg:col-span-4 space-y-4">
-                                <div class="glass-card p-5 rounded-3xl">
-                                    <h3 class="font-bold text-sm text-slate-800 dark:text-white uppercase tracking-widest mb-4 flex items-center gap-2"><i class="fa-solid fa-folder-open text-blue-500"></i> Repositório (${state.audios.length}/4)</h3>
-                                    
-                                    <label id="drop-zone" class="w-full flex flex-col items-center justify-center p-5 border-2 border-dashed border-blue-300 dark:border-blue-600 bg-blue-50/30 dark:bg-blue-900/10 rounded-2xl cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-all mb-4 ${state.audios.length >= 4 ? 'opacity-50 cursor-not-allowed pointer-events-none' : ''}">
-                                        <i class="fa-solid fa-cloud-arrow-up text-4xl text-blue-400 mb-2 drop-shadow-sm"></i>
-                                        <span class="text-xs font-bold text-slate-600 dark:text-slate-400 text-center">Arraste os áudios aqui ou clique<br><span class="font-normal text-[10px]">(MP3, WAV ou OGG)</span></span>
-                                        <input type="file" id="file-input-calib" accept="audio/*" class="hidden" onchange="app.calibragemAudio.importAudios(this)" multiple>
-                                    </label>
-                                    
-                                    <div class="space-y-2">
-                    `;
-                    
-                    if(state.audios.length === 0) {
-                        html += `<div class="text-xs text-slate-400 italic text-center py-4 bg-slate-50 dark:bg-slate-800/30 rounded-xl border border-slate-100 dark:border-slate-700/50">Nenhum áudio em memória.</div>`;
-                    } else {
-                        state.audios.forEach((a, idx) => {
-                            const isActive = state.activeAudio && state.activeAudio.id === a.id;
-                            const borderClass = isActive ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 hover:border-blue-300';
-                            const iconColor = isActive ? 'text-blue-600' : 'text-slate-400';
-                            
-                            html += `
-                                <div class="p-3 rounded-xl border ${borderClass} flex justify-between items-center cursor-pointer transition-colors shadow-sm group">
-                                    <div class="flex items-center gap-3 overflow-hidden flex-1" onclick="app.calibragemAudio.selectAudio('${a.id}')">
-                                        <div class="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 flex items-center justify-center shadow-sm shrink-0 ${iconColor}"><i class="fa-solid ${isActive ? 'fa-headphones' : 'fa-music'}"></i></div>
-                                        <div class="truncate flex-1">
-                                            <div class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate pr-2" title="${a.name}">${a.name}</div>
-                                            <div class="text-[9px] text-slate-500 uppercase font-bold tracking-widest mt-0.5">Fila ${idx + 1}</div>
-                                        </div>
+                                <div class="glass-card p-5 rounded-3xl border border-slate-200/80 dark:border-slate-700/80 bg-white/85 dark:bg-slate-900/80">
+                                    <div class="flex items-center justify-between gap-2 mb-3.5">
+                                        <h3 class="font-extrabold text-xs text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2">
+                                            <i class="fa-solid fa-folder-open text-indigo-500"></i>
+                                            <span>Biblioteca (${state.audios.length})</span>
+                                        </h3>
+                                        <span class="text-[10px] font-bold text-slate-500 dark:text-slate-400">Sem limite</span>
                                     </div>
-                                    <div class="flex items-center gap-1 shrink-0">
-                                        <button onclick="event.stopPropagation(); app.calibragemAudio.renameAudioPrompt('${a.id}')" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors opacity-0 group-hover:opacity-100" title="Renomear Áudio"><i class="fa-solid fa-pen text-[10px]"></i></button>
-                                        <button onclick="event.stopPropagation(); app.calibragemAudio.removeAudio('${a.id}')" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors" title="Apagar Áudio"><i class="fa-solid fa-trash-can text-[10px]"></i></button>
+
+                                    <label id="drop-zone" class="w-full flex flex-col items-center justify-center p-4 border-2 border-dashed border-indigo-300 dark:border-indigo-700/80 bg-indigo-50/40 dark:bg-indigo-950/20 rounded-2xl cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-all mb-4 group">
+                                        <i class="fa-solid fa-cloud-arrow-up text-3xl text-indigo-500 dark:text-indigo-400 mb-1.5 group-hover:scale-105 transition-transform"></i>
+                                        <span class="text-xs font-bold text-slate-700 dark:text-slate-200 text-center">Arraste ou clique para enviar áudios</span>
+                                        <span class="font-medium text-[10px] text-slate-500 dark:text-slate-400 text-center mt-0.5">MP3, WAV, OGG, M4A, AAC, OPUS, FLAC, WEBM, WMA, AMR</span>
+                                        <input type="file" id="file-input-calib" accept="${acceptAttr}" class="hidden" onchange="app.calibragemAudio.importAudios(this)" multiple>
+                                    </label>
+
+                                    <div class="relative mb-3">
+                                        <i class="fa-solid fa-magnifying-glass text-xs text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                                        <input type="text" id="calib-audio-search" value="${esc(state.searchQuery || '')}" oninput="app.calibragemAudio.setSearchQuery(this.value)" placeholder="Buscar por nome, operação ou nota..."
+                                            class="w-full pl-9 pr-8 py-2 rounded-xl text-xs bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500/30">
+                                        ${query ? `<button type="button" onclick="app.calibragemAudio.setSearchQuery('')" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-white text-xs cursor-pointer" title="Limpar busca"><i class="fa-solid fa-xmark"></i></button>` : ''}
+                                    </div>
+
+                                    <div id="calib-audio-list" class="space-y-2 max-h-[540px] overflow-y-auto pr-1 custom-scrollbar">
+                    `;
+
+                    if (state.audios.length === 0) {
+                        html += `
+                            <div class="text-xs text-slate-500 dark:text-slate-400 text-center py-8 px-3 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200/70 dark:border-slate-700/50">
+                                <i class="fa-solid fa-waveform-lines text-xl mb-2 opacity-60 block"></i>
+                                Nenhum áudio cadastrado ainda.<br>Importe um ou mais arquivos acima para começar.
+                            </div>`;
+                    } else if (filteredAudios.length === 0) {
+                        html += `<div class="text-xs text-slate-500 dark:text-slate-400 italic text-center py-6 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200/70 dark:border-slate-700/50">Nenhum áudio encontrado para "${esc(state.searchQuery)}".</div>`;
+                    } else {
+                        filteredAudios.forEach((a) => {
+                            const isActive = active && active.id === a.id;
+                            const cCount = (mod.state.comments[a.id] || a.comments || []).length;
+                            const durStr = a.duration ? mod._formatTime(a.duration) : '--:--';
+                            const sizeStr = a.sizeBytes ? mod._formatBytes(a.sizeBytes) : '';
+                            const hasMedia = Boolean(a.url || a.hasLocalBlob || a.hasCloudBlob);
+                            const cardCls = isActive
+                                ? 'border-indigo-500 bg-indigo-50/85 dark:bg-indigo-950/45 shadow-sm ring-1 ring-indigo-500/25'
+                                : 'border-slate-200/90 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-800/50 hover:border-indigo-300 dark:hover:border-indigo-600';
+
+                            html += `
+                                <div class="p-3 rounded-2xl border ${cardCls} transition-all group">
+                                    <div class="flex items-start gap-2.5">
+                                        <button type="button" onclick="app.calibragemAudio.selectAudio('${esc(a.id)}')" class="flex items-start gap-2.5 flex-1 min-w-0 text-left cursor-pointer">
+                                            <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 shadow-2xs ${isActive ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700'}">
+                                                <i class="fa-solid ${isActive ? 'fa-volume-high' : 'fa-music'} text-xs"></i>
+                                            </div>
+                                            <div class="min-w-0 flex-1">
+                                                <div class="text-xs font-extrabold text-slate-800 dark:text-white truncate" title="${esc(a.name)}">${esc(a.name)}</div>
+                                                <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                                                    <span class="px-1.5 py-0.2 rounded bg-slate-200/80 dark:bg-slate-700 text-[9px] font-black uppercase text-slate-700 dark:text-slate-200">${esc(a.ext || 'ÁUDIO')}</span>
+                                                    <span class="text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">${durStr}${sizeStr ? ` &bull; ${sizeStr}` : ''}</span>
+                                                    ${a.operacao ? `<span class="px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold truncate max-w-[110px]">${esc(a.operacao)}</span>` : ''}
+                                                    <span class="px-1.5 py-0.2 rounded bg-emerald-100/90 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[9px] font-extrabold tabular-nums">${cCount} ${cCount === 1 ? 'marca' : 'marcas'}</span>
+                                                    ${!hasMedia ? `<span class="px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-[9px] font-bold" title="Arquivo salvo apenas na máquina de origem; clique em Editar para anexar o áudio nesta máquina">Somente notas</span>` : ''}
+                                                </div>
+                                            </div>
+                                        </button>
+                                        <div class="flex items-center gap-1 shrink-0">
+                                            <button type="button" onclick="event.stopPropagation(); app.calibragemAudio.renameAudioPrompt('${esc(a.id)}')" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-300 hover:bg-indigo-100/70 dark:hover:bg-indigo-900/40 transition-colors cursor-pointer" title="Renomear áudio">
+                                                <i class="fa-solid fa-i-cursor text-[10px]"></i>
+                                            </button>
+                                            <button type="button" onclick="event.stopPropagation(); app.calibragemAudio.editAudioModal('${esc(a.id)}')" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-amber-600 dark:hover:text-amber-300 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 transition-colors cursor-pointer" title="Editar detalhes ou substituir arquivo">
+                                                <i class="fa-solid fa-pen-to-square text-[11px]"></i>
+                                            </button>
+                                            <button type="button" onclick="event.stopPropagation(); app.calibragemAudio.confirmRemoveAudio('${esc(a.id)}')" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-100/70 dark:hover:bg-rose-900/40 transition-colors cursor-pointer" title="Excluir áudio">
+                                                <i class="fa-solid fa-trash-can text-[11px]"></i>
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             `;
                         });
                     }
-                    
+
                     html += `
                                     </div>
                                 </div>
                             </div>
-                            
-                            <!-- Painel Direito: Player e Feedback -->
+
+                            <!-- Painel Direito: Reprodutor + Marcações de Tempo -->
                             <div class="lg:col-span-8 flex flex-col gap-4">
                     `;
-                    
-                    if(!state.activeAudio) {
+
+                    if (!active) {
                         html += `
-                            <div class="glass-card p-12 rounded-3xl flex-1 flex flex-col items-center justify-center text-center border-dashed border-2">
-                                <div class="w-20 h-20 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-3xl text-slate-300 dark:text-slate-600 mb-4 shadow-inner"><i class="fa-solid fa-play"></i></div>
-                                <h3 class="text-lg font-bold text-slate-700 dark:text-slate-300 mb-2">Aguardando Seleção</h3>
-                                <p class="text-sm text-slate-500 max-w-sm">Importe um arquivo de áudio no painel lateral ou selecione um existente para iniciar a calibração com minutagem.</p>
+                            <div class="glass-card p-12 rounded-3xl flex-1 flex flex-col items-center justify-center text-center border-dashed border-2 border-slate-300/80 dark:border-slate-700/80 min-h-[420px]">
+                                <div class="w-20 h-20 rounded-full bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center text-3xl text-indigo-400 dark:text-indigo-300 mb-4 shadow-inner">
+                                    <i class="fa-solid fa-headphones"></i>
+                                </div>
+                                <h3 class="text-lg font-extrabold text-slate-800 dark:text-white mb-2">Selecione ou adicione um áudio</h3>
+                                <p class="text-sm text-slate-500 dark:text-slate-400 max-w-md">Importe gravações em MP3, WAV, OGG, M4A, OPUS, FLAC ou WEBM, organize por operação e marque exatamente os trechos para calibração.</p>
                             </div>
                         `;
                     } else {
-                        const totalComentarios = state.comments[state.activeAudio.id] ? state.comments[state.activeAudio.id].length : 0;
-                        
-                        html += `
-                                <!-- Player Moderno Glassmorphism Dark com Glow Interativo -->
-                                <div id="glass-player" class="p-6 md:p-8 rounded-3xl shadow-[0_15px_30px_-5px_rgba(0,0,0,0.4)] relative overflow-hidden border border-white/10 group" style="background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);">
-                                    
-                                    <!-- Efeito de brilho que segue o mouse (Injetado via JS) -->
-                                    <div id="player-glow" class="absolute w-[400px] h-[400px] bg-blue-500/20 rounded-full blur-[80px] pointer-events-none transition-opacity duration-300 opacity-0 transform -translate-x-1/2 -translate-y-1/2 z-0"></div>
+                        const durTotal = active.duration || (mod.audioElement && !isNaN(mod.audioElement.duration) ? mod.audioElement.duration : 0);
+                        const currTime = (mod.audioElement && !isNaN(mod.audioElement.currentTime)) ? mod.audioElement.currentTime : 0;
+                        const progressPct = durTotal > 0 ? Math.min(100, Math.max(0, (currTime / durTotal) * 100)) : 0;
+                        const playbackRate = Number(state.playbackRate || 1);
+                        const hasAudioSrc = Boolean(active.url || (mod.audioElement && mod.audioElement.src));
+                        const rateBtns = [0.75, 1, 1.25, 1.5, 2].map(r => `
+                            <button type="button" onclick="app.calibragemAudio.setPlaybackRate(${r})" class="calib-rate-btn px-2 py-1 rounded-lg text-[10px] font-extrabold tabular-nums transition cursor-pointer ${playbackRate === r ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'}" data-rate="${r}">${r}x</button>
+                        `).join('');
 
-                                    <div class="absolute -right-8 -top-8 text-9xl text-white/5 pointer-events-none z-0"><i class="fa-solid fa-compact-disc fa-spin" style="animation-duration: 10s;"></i></div>
-                                    
-                                    <div class="flex items-center gap-4 mb-6 relative z-10">
-                                        <div class="w-14 h-14 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-[0_0_25px_rgba(59,130,246,0.6)] shrink-0 border border-white/10"><i class="fa-solid fa-headphones text-white text-xl"></i></div>
-                                        <div class="flex-1 min-w-0">
-                                            <div class="text-[10px] text-blue-400 uppercase tracking-widest font-black mb-1 drop-shadow-md">Em Análise Simultânea</div>
-                                            <h3 class="font-bold text-lg truncate pr-4 text-white drop-shadow-sm">${state.activeAudio.name}</h3>
+                        html += `
+                                <!-- Player Corporativo Glass (Adaptado a Claro e Escuro) -->
+                                <div id="glass-player" class="p-6 rounded-3xl shadow-lg relative overflow-hidden border border-slate-200/90 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95">
+                                    <div id="player-glow" class="absolute w-[380px] h-[380px] bg-indigo-500/12 dark:bg-indigo-500/20 rounded-full blur-[80px] pointer-events-none transition-opacity duration-300 opacity-0 transform -translate-x-1/2 -translate-y-1/2 z-0"></div>
+
+                                    <div class="flex flex-wrap items-start justify-between gap-4 mb-5 relative z-10">
+                                        <div class="flex items-center gap-3.5 min-w-0 flex-1">
+                                            <div class="w-12 h-12 rounded-2xl text-white flex items-center justify-center shadow-md shrink-0" style="background: linear-gradient(135deg, var(--theme-color), #4f46e5);">
+                                                <i class="fa-solid fa-headphones text-lg"></i>
+                                            </div>
+                                            <div class="min-w-0 flex-1">
+                                                <div class="flex flex-wrap items-center gap-2 mb-0.5">
+                                                    <span class="text-[10px] uppercase tracking-widest font-black text-indigo-600 dark:text-indigo-400">Reprodutor de Calibração</span>
+                                                    <span class="px-2 py-0.2 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-black text-slate-700 dark:text-slate-200">${esc(active.ext || 'ÁUDIO')}</span>
+                                                    ${active.operacao ? `<span class="px-2 py-0.2 rounded-md bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">${esc(active.operacao)}</span>` : ''}
+                                                </div>
+                                                <h3 class="font-extrabold text-lg truncate text-slate-900 dark:text-white" title="${esc(active.name)}">${esc(active.name)}</h3>
+                                                ${active.notes ? `<p class="text-xs text-slate-600 dark:text-slate-300 mt-0.5 line-clamp-2">${esc(active.notes)}</p>` : ''}
+                                            </div>
+                                        </div>
+
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <button type="button" onclick="app.calibragemAudio.renameAudioPrompt('${esc(active.id)}')" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1.5" title="Renomear áudio">
+                                                <i class="fa-solid fa-i-cursor text-[10px]"></i> Renomear
+                                            </button>
+                                            <button type="button" onclick="app.calibragemAudio.editAudioModal('${esc(active.id)}')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 border border-amber-200/80 dark:border-amber-800/60 text-amber-800 dark:text-amber-200 text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1.5" title="Editar detalhes ou substituir arquivo">
+                                                <i class="fa-solid fa-pen-to-square text-[10px]"></i> Editar
+                                            </button>
+                                            <button type="button" onclick="app.calibragemAudio.confirmRemoveAudio('${esc(active.id)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 border border-rose-200/80 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1.5" title="Excluir áudio">
+                                                <i class="fa-solid fa-trash-can text-[10px]"></i> Excluir
+                                            </button>
                                         </div>
                                     </div>
-                                    
-                                    <div class="flex items-center gap-5 relative z-10">
-                                        <button id="calib-play-btn" onclick="app.calibragemAudio.togglePlay()" class="w-14 h-14 rounded-full bg-white text-slate-900 hover:scale-105 transition-transform flex items-center justify-center text-xl shadow-[0_0_20px_rgba(255,255,255,0.3)] shrink-0 border border-transparent hover:border-blue-400">
-                                            ${app.calibragemAudio.audioElement && !app.calibragemAudio.audioElement.paused ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play ml-1"></i>'}
-                                        </button>
-                                        
-                                        <div class="flex-1 flex flex-col justify-center">
-                                            <input type="range" id="calib-progress" min="0" max="100" value="0" step="0.1" oninput="app.calibragemAudio.seekAudio(this)" class="w-full h-2 bg-slate-700/60 rounded-lg appearance-none cursor-pointer accent-blue-500 mb-2 backdrop-blur-sm border border-slate-600/50 shadow-inner">
-                                            <div class="flex justify-between text-[11px] font-bold text-slate-300 tabular-nums tracking-wider">
-                                                <span id="calib-time-curr" class="text-blue-400">00:00</span>
-                                                <span id="calib-time-dur" class="opacity-70">00:00</span>
+
+                                    ${!hasAudioSrc ? `
+                                        <div class="mb-4 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-3 relative z-10">
+                                            <div class="text-xs text-amber-900 dark:text-amber-200 font-semibold">
+                                                <i class="fa-solid fa-circle-info mr-1.5"></i>
+                                                Arquivo de áudio não encontrado localmente neste navegador (apenas as marcações estão carregadas).
+                                            </div>
+                                            <button type="button" onclick="app.calibragemAudio.editAudioModal('${esc(active.id)}')" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer">
+                                                Anexar arquivo aqui
+                                            </button>
+                                        </div>
+                                    ` : ''}
+
+                                    <div id="calib-player-error" class="hidden mb-4 p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300 relative z-10"></div>
+
+                                    <!-- Controles principais -->
+                                    <div class="flex flex-col gap-3 relative z-10">
+                                        <div class="flex items-center gap-3 sm:gap-4">
+                                            <button type="button" onclick="app.calibragemAudio.skipSeconds(-5)" class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-extrabold flex items-center justify-center shrink-0 transition cursor-pointer" title="Voltar 5 segundos">-5s</button>
+                                            <button type="button" id="calib-play-btn" onclick="app.calibragemAudio.togglePlay()" class="w-12 h-12 rounded-2xl text-white hover:scale-105 transition-transform flex items-center justify-center text-lg shadow-md shrink-0 cursor-pointer" style="background: linear-gradient(135deg, var(--theme-color), #4f46e5);" title="Reproduzir / Pausar">
+                                                ${isPlaying ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play ml-0.5"></i>'}
+                                            </button>
+                                            <button type="button" onclick="app.calibragemAudio.skipSeconds(5)" class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-extrabold flex items-center justify-center shrink-0 transition cursor-pointer" title="Avançar 5 segundos">+5s</button>
+
+                                            <div class="flex-1 min-w-0">
+                                                <div class="relative pt-3 pb-1">
+                                                    <div id="calib-timeline-markers" class="absolute inset-x-0 top-0 h-3 pointer-events-none z-20"></div>
+                                                    <input type="range" id="calib-progress" min="0" max="100" value="${progressPct.toFixed(2)}" step="0.1" oninput="app.calibragemAudio.seekAudio(this)" class="w-full h-2.5 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600">
+                                                </div>
+                                                <div class="flex justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums mt-0.5">
+                                                    <span id="calib-time-curr" class="text-indigo-600 dark:text-indigo-400 font-extrabold">${mod._formatTime(currTime)}</span>
+                                                    <span id="calib-time-dur">${mod._formatTime(durTotal)}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                            <div class="flex items-center gap-1.5 flex-wrap">
+                                                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">Velocidade:</span>
+                                                ${rateBtns}
+                                            </div>
+                                            <div class="flex items-center gap-2">
+                                                <button type="button" id="calib-mute-btn" onclick="app.calibragemAudio.toggleMute()" class="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 flex items-center justify-center text-xs cursor-pointer" title="Silenciar / Ativar som">
+                                                    <i class="fa-solid ${state.muted || Number(state.volume ?? 1) === 0 ? 'fa-volume-xmark' : 'fa-volume-high'}"></i>
+                                                </button>
+                                                <input type="range" id="calib-volume" min="0" max="1" step="0.05" value="${state.muted ? 0 : (state.volume ?? 1)}" oninput="app.calibragemAudio.setVolume(this.value)" class="w-20 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600" title="Volume">
                                             </div>
                                         </div>
                                     </div>
                                 </div>
-                                
-                                <!-- Input Inteligente de Feedback c/ Minutagem Manual -->
-                                <div class="glass-card p-5 rounded-3xl shadow-sm border-l-4 border-l-green-500 bg-white dark:bg-dark-surface relative overflow-visible">
-                                    <div class="absolute -top-3 left-4 bg-green-500 text-white w-6 h-6 rounded-full flex items-center justify-center text-[10px] shadow-md z-10"><i class="fa-solid fa-pen-clip"></i></div>
-                                    
-                                    <div class="flex flex-col sm:flex-row gap-3 pt-2">
-                                        <div class="w-full sm:w-28 shrink-0">
-                                            <label class="block text-[9px] font-bold text-slate-500 uppercase mb-1 px-1">Minutagem Exata</label>
-                                            <input type="text" id="calib-manual-time" placeholder="00:00" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-green-500 outline-none text-sm dark:text-white tabular-nums text-center shadow-inner" maxlength="5" oninput="this.value = this.value.replace(/[^0-9:]/g, '').replace(/^([0-9]{2})([0-9]+)/, '$1:$2').slice(0,5)" title="Formato MM:SS. Deixe em branco para usar o tempo atual do player.">
-                                        </div>
-                                        <div class="flex-1">
-                                            <label class="block text-[9px] font-bold text-slate-500 uppercase mb-1 px-1">Apontamento / Observação</label>
-                                            <input type="text" id="calib-comment-input" placeholder="O que o operador falou ou deixou de fazer neste momento?..." class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-green-500 outline-none text-sm dark:text-white transition-all shadow-inner" onkeydown="if(event.key === 'Enter') app.calibragemAudio.addComment()">
-                                        </div>
-                                        <div class="flex items-end">
-                                            <button onclick="app.calibragemAudio.addComment()" class="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 whitespace-nowrap w-full sm:w-auto h-[46px]"><i class="fa-solid fa-plus"></i> Gravar Momento</button>
+
+                                <!-- Bloco de Escrita & Marcação de Tempo -->
+                                <div class="glass-card p-5 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 border-l-4 border-l-emerald-500 bg-white/95 dark:bg-slate-900/90">
+                                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                        <span class="text-xs font-extrabold uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-2">
+                                            <i class="fa-solid fa-stopwatch text-emerald-500"></i>
+                                            <span>Nova Marcação de Tempo</span>
+                                        </span>
+                                        <div class="flex items-center gap-1.5 flex-wrap">
+                                            <label class="text-[10px] font-bold text-slate-500 dark:text-slate-400">Tipo:</label>
+                                            <select id="calib-comment-tag" class="px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 outline-none">
+                                                <option value="nota">Observação</option>
+                                                <option value="positivo">Ponto Positivo</option>
+                                                <option value="desvio">Desvio / Atenção</option>
+                                                <option value="critico">Falha Crítica</option>
+                                            </select>
                                         </div>
                                     </div>
-                                    <p class="text-[9px] text-slate-400 mt-2 italic px-1">* Se o tempo ficar vazio, usaremos o cronômetro do player tocando.</p>
+
+                                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                                        <div class="sm:col-span-3">
+                                            <label class="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-1">Tempo (MM:SS)</label>
+                                            <div class="flex gap-1.5">
+                                                <input type="text" id="calib-manual-time" placeholder="Atual" maxlength="8"
+                                                    oninput="this.value = this.value.replace(/[^0-9:]/g, '').slice(0,8)"
+                                                    class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-emerald-500/40 outline-none text-sm font-bold text-slate-800 dark:text-white tabular-nums text-center"
+                                                    title="Formato MM:SS ou HH:MM:SS. Se ficar em branco, usa o tempo exato do reprodutor.">
+                                                <button type="button" onclick="app.calibragemAudio.captureCurrentTime()" class="px-2.5 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-bold shrink-0 cursor-pointer" title="Capturar tempo atual do reprodutor">
+                                                    <i class="fa-solid fa-crosshairs"></i>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div class="sm:col-span-9">
+                                            <label class="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-1">Anotação / O que observar neste trecho</label>
+                                            <div class="flex flex-col sm:flex-row gap-2.5">
+                                                <textarea id="calib-comment-input" rows="2" placeholder="Escreva sua análise, feedback ou fala relevante neste momento... (Ctrl+Enter para gravar)"
+                                                    onkeydown="if(event.key === 'Enter' && (event.ctrlKey || event.metaKey)){ event.preventDefault(); app.calibragemAudio.addComment(); }"
+                                                    class="flex-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-emerald-500/40 outline-none text-sm text-slate-800 dark:text-white resize-y min-h-[46px]"></textarea>
+                                                <button type="button" onclick="app.calibragemAudio.addComment()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3 px-5 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer shrink-0 self-stretch sm:self-end">
+                                                    <i class="fa-solid fa-plus"></i>
+                                                    <span>Gravar Marcação</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-2">Deixe o campo de tempo em branco para usar automaticamente o cronômetro atual do reprodutor, ou clique no alvo para fixar o segundo.</p>
                                 </div>
-                                
-                                <!-- Minutagem e Exportação -->
-                                <div class="glass-card p-6 md:p-8 rounded-3xl flex-1 flex flex-col min-h-[350px]">
-                                    <div class="flex justify-between items-center mb-6 border-b border-slate-100 dark:border-slate-700 pb-4">
-                                        <h3 class="font-bold text-sm text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2"><i class="fa-solid fa-list-check text-purple-500"></i> Cronologia (${totalComentarios})</h3>
-                                        <button onclick="app.calibragemAudio.exportSummary()" class="text-[11px] uppercase tracking-widest bg-slate-800 hover:bg-black dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-bold py-2 px-4 rounded-xl shadow-sm transition-colors flex items-center gap-2"><i class="fa-solid fa-download"></i> Exportar Resumo (.txt)</button>
+
+                                <!-- Linha do Tempo de Marcações -->
+                                <div class="glass-card p-5 sm:p-6 rounded-3xl flex-1 flex flex-col min-h-[320px] border border-slate-200/80 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/90">
+                                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4 border-b border-slate-200/80 dark:border-slate-700/80 pb-3.5">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <h3 class="font-extrabold text-xs text-slate-800 dark:text-white uppercase tracking-widest flex items-center gap-2">
+                                                <i class="fa-solid fa-list-check text-purple-500"></i>
+                                                <span>Marcações (${activeComments.length})</span>
+                                            </h3>
+                                            <select id="calib-comments-filter" onchange="app.calibragemAudio.setCommentFilter(this.value)" class="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 outline-none">
+                                                <option value="all" ${state.commentFilter === 'all' ? 'selected' : ''}>Todas</option>
+                                                <option value="nota" ${state.commentFilter === 'nota' ? 'selected' : ''}>Observações</option>
+                                                <option value="positivo" ${state.commentFilter === 'positivo' ? 'selected' : ''}>Pontos Positivos</option>
+                                                <option value="desvio" ${state.commentFilter === 'desvio' ? 'selected' : ''}>Desvios</option>
+                                                <option value="critico" ${state.commentFilter === 'critico' ? 'selected' : ''}>Críticas</option>
+                                            </select>
+                                        </div>
+                                        <div class="flex items-center gap-2">
+                                            <button type="button" onclick="app.calibragemAudio.copySummary()" class="text-[11px] bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold py-2 px-3 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer">
+                                                <i class="fa-regular fa-copy"></i> Copiar Resumo
+                                            </button>
+                                            <button type="button" onclick="app.calibragemAudio.exportSummary()" class="text-[11px] bg-slate-900 hover:bg-black dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold py-2 px-3.5 rounded-xl shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer">
+                                                <i class="fa-solid fa-download"></i> Exportar (.txt)
+                                            </button>
+                                        </div>
                                     </div>
-                                    
-                                    <div id="calib-comments-list" class="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-3">
-                                        <!-- Renderizado dinamicamente -->
-                                    </div>
+
+                                    <div id="calib-comments-list" class="flex-1 overflow-y-auto pr-1 custom-scrollbar space-y-3"></div>
                                 </div>
                         `;
                     }
-                    
+
                     html += `
                             </div>
                         </div>
                     `;
                     container.innerHTML = html;
-                    
-                    if(state.activeAudio) {
-                        app.calibragemAudio.renderComments();
-                        app.calibragemAudio.updatePlayerUI();
-                        
-                        // Configura Drag and Drop após a renderização
-                        setTimeout(() => app.calibragemAudio.setupDragAndDrop(), 100);
-                    } else {
-                        setTimeout(() => app.calibragemAudio.setupDragAndDrop(), 100);
+
+                    if (active) {
+                        mod.renderComments();
+                        mod.renderTimelineMarkers();
+                        mod.updatePlayerUI();
                     }
+                    setTimeout(() => mod.setupDragAndDrop(), 80);
                 },
 
                 anatelSortCol: 'realizadas', anatelSortDir: 'desc',
@@ -69180,313 +69382,975 @@ storage: {
                 }, // <--- VÍRGULA ADICIONADA AQUI
 
                 calibragemAudio: {
+                    AUDIO_EXTENSIONS: ['mp3', 'wav', 'wave', 'ogg', 'oga', 'opus', 'm4a', 'mp4', 'aac', 'flac', 'webm', 'wma', 'amr', '3gp', 'aiff', 'aif', 'caf', 'mpeg', 'mpga'],
+                    ACCEPT_ATTR: 'audio/*,.mp3,.wav,.wave,.ogg,.oga,.opus,.m4a,.mp4,.aac,.flac,.webm,.wma,.amr,.3gp,.aiff,.aif,.caf',
+                    CLOUD_BLOB_MAX_BYTES: 1500000,
                     state: {
                         audios: [],
                         activeAudio: null,
-                        comments: {}
+                        comments: {},
+                        searchQuery: '',
+                        commentFilter: 'all',
+                        playbackRate: 1,
+                        volume: 1,
+                        muted: false,
+                        _loaded: false,
+                        _loading: false
                     },
                     audioElement: null,
-                    
+                    _objectUrls: {},
+
+                    _esc(v) {
+                        return (app.utils && typeof app.utils.escapeHtml === 'function')
+                            ? app.utils.escapeHtml(String(v ?? ''))
+                            : String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                    },
+
+                    _formatTime(sec) {
+                        const t = Math.max(0, Math.floor(Number(sec) || 0));
+                        const h = Math.floor(t / 3600);
+                        const m = Math.floor((t % 3600) / 60);
+                        const s = t % 60;
+                        if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+                        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+                    },
+
+                    _parseTimeStr(raw) {
+                        const str = String(raw || '').trim();
+                        if (!str) return null;
+                        if (/^\d+$/.test(str)) return Math.max(0, parseInt(str, 10));
+                        const parts = str.split(':').map(p => parseInt(p, 10));
+                        if (parts.some(n => isNaN(n) || n < 0)) return null;
+                        if (parts.length === 2) return parts[0] * 60 + parts[1];
+                        if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+                        return null;
+                    },
+
+                    _formatBytes(bytes) {
+                        const b = Number(bytes) || 0;
+                        if (b <= 0) return '';
+                        if (b < 1024) return `${b} B`;
+                        if (b < 1048576) return `${Math.round(b / 1024)} KB`;
+                        return `${(b / 1048576).toFixed(1).replace('.', ',')} MB`;
+                    },
+
+                    _inferFormat(fileName, mimeType) {
+                        const cleanName = String(fileName || '').trim();
+                        const extMatch = cleanName.match(/\.([a-zA-Z0-9]{2,5})$/);
+                        if (extMatch) return extMatch[1].toUpperCase();
+                        const mime = String(mimeType || '').toLowerCase();
+                        if (mime.includes('mpeg') || mime.includes('mp3')) return 'MP3';
+                        if (mime.includes('wav')) return 'WAV';
+                        if (mime.includes('ogg')) return 'OGG';
+                        if (mime.includes('opus')) return 'OPUS';
+                        if (mime.includes('mp4') || mime.includes('m4a')) return 'M4A';
+                        if (mime.includes('aac')) return 'AAC';
+                        if (mime.includes('flac')) return 'FLAC';
+                        if (mime.includes('webm')) return 'WEBM';
+                        return 'ÁUDIO';
+                    },
+
+                    _isSupportedAudioFile(file) {
+                        if (!file) return false;
+                        const mime = String(file.type || '').toLowerCase();
+                        if (mime.startsWith('audio/') || mime === 'application/ogg' || mime === 'video/webm' || mime === 'video/mp4') return true;
+                        const m = String(file.name || '').toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+                        return Boolean(m && this.AUDIO_EXTENSIONS.includes(m[1]));
+                    },
+
+                    _tagMeta(tag) {
+                        const map = {
+                            positivo: { label: 'Ponto Positivo', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800', pin: '#10b981' },
+                            desvio: { label: 'Desvio / Atenção', cls: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800', pin: '#f59e0b' },
+                            critico: { label: 'Falha Crítica', cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800', pin: '#f43f5e' },
+                            nota: { label: 'Observação', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800', pin: '#6366f1' }
+                        };
+                        return map[tag] || map.nota;
+                    },
+
+                    _serializeAudioMeta(a) {
+                        const comments = Array.isArray(this.state.comments[a.id])
+                            ? this.state.comments[a.id]
+                            : (Array.isArray(a.comments) ? a.comments : []);
+                        return {
+                            id: a.id,
+                            name: a.name || 'Áudio sem título',
+                            originalFileName: a.originalFileName || a.name || '',
+                            mimeType: a.mimeType || 'audio/mpeg',
+                            ext: a.ext || this._inferFormat(a.originalFileName || a.name, a.mimeType),
+                            sizeBytes: Number(a.sizeBytes) || 0,
+                            duration: Number(a.duration) || 0,
+                            operacao: a.operacao || '',
+                            notes: a.notes || '',
+                            createdAt: a.createdAt || new Date().toISOString(),
+                            updatedAt: a.updatedAt || a.createdAt || new Date().toISOString(),
+                            createdBy: a.createdBy || '',
+                            createdByMat: a.createdByMat || '',
+                            hasLocalBlob: Boolean(a.hasLocalBlob),
+                            hasCloudBlob: Boolean(a.hasCloudBlob),
+                            comments: comments.map(c => ({
+                                id: c.id,
+                                time: Number(c.time) || 0,
+                                text: String(c.text || ''),
+                                tag: c.tag || 'nota',
+                                author: c.author || 'Monitoria',
+                                authorMat: c.authorMat || '',
+                                createdAt: c.createdAt || '',
+                                updatedAt: c.updatedAt || ''
+                            }))
+                        };
+                    },
+
+                    async _saveLocalBlob(id, blob) {
+                        if (!id || !blob || typeof localforage === 'undefined') return;
+                        try { await localforage.setItem(`soft_calib_audio_blob_${id}`, blob); } catch (e) {}
+                    },
+
+                    async _loadLocalBlob(id) {
+                        if (!id || typeof localforage === 'undefined') return null;
+                        try { return await localforage.getItem(`soft_calib_audio_blob_${id}`); } catch (e) { return null; }
+                    },
+
+                    async _deleteLocalBlob(id) {
+                        if (!id) return;
+                        if (this._objectUrls[id]) {
+                            try { URL.revokeObjectURL(this._objectUrls[id]); } catch (e) {}
+                            delete this._objectUrls[id];
+                        }
+                        if (typeof localforage !== 'undefined') {
+                            try { await localforage.removeItem(`soft_calib_audio_blob_${id}`); } catch (e) {}
+                        }
+                    },
+
+                    _blobToDataUrl(blob) {
+                        return new Promise((resolve, reject) => {
+                            const fr = new FileReader();
+                            fr.onload = () => resolve(String(fr.result || ''));
+                            fr.onerror = () => reject(fr.error || new Error('Falha ao ler arquivo'));
+                            fr.readAsDataURL(blob);
+                        });
+                    },
+
+                    async _persistAllMeta(changedAudio = null) {
+                        const list = (this.state.audios || []).map(a => this._serializeAudioMeta(a));
+                        try { localStorage.setItem('soft_calibragem_audio_meta_backup', JSON.stringify(list)); } catch (e) {}
+                        if (typeof localforage !== 'undefined') {
+                            try { await localforage.setItem('soft_calibragem_audio_meta_v2', list); } catch (e) {}
+                        }
+                        if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__) return;
+                        if (changedAudio && app.storage && typeof app.storage._writeFirebaseNodeFast === 'function') {
+                            const meta = this._serializeAudioMeta(changedAudio);
+                            delete meta.hasLocalBlob;
+                            app.storage._writeFirebaseNodeFast(`sistema_bonificacao/calibragem_audio/${changedAudio.id}`, meta, 'PUT').catch(() => {});
+                        }
+                    },
+
+                    async _syncAudioToCloudIfSmall(id, blob, metaObj) {
+                        if (!id || !blob || blob.size > this.CLOUD_BLOB_MAX_BYTES) return false;
+                        if (window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__) return false;
+                        if (!app.storage || typeof app.storage._writeFirebaseNodeFast !== 'function') return false;
+                        try {
+                            const dataUrl = await this._blobToDataUrl(blob);
+                            await app.storage._writeFirebaseNodeFast(`sistema_bonificacao/calibragem_audio_blobs/${id}`, {
+                                dataUrl,
+                                mimeType: metaObj.mimeType || blob.type || 'audio/mpeg',
+                                updatedAt: new Date().toISOString()
+                            }, 'PUT', 25000);
+                            metaObj.hasCloudBlob = true;
+                            await this._persistAllMeta(metaObj);
+                            return true;
+                        } catch (e) {
+                            return false;
+                        }
+                    },
+
+                    async _deleteCloudAudio(id) {
+                        if (!id || window.__TEST_MODE__ || window.__DISABLE_FIREBASE_WRITE__) return;
+                        if (app.storage && typeof app.storage._writeFirebaseNodeFast === 'function') {
+                            app.storage._writeFirebaseNodeFast(`sistema_bonificacao/calibragem_audio/${id}`, null, 'DELETE').catch(() => {});
+                            app.storage._writeFirebaseNodeFast(`sistema_bonificacao/calibragem_audio_blobs/${id}`, null, 'DELETE').catch(() => {});
+                        }
+                    },
+
+                    async _attachPlayableUrl(audioObj) {
+                        if (!audioObj) return null;
+                        if (audioObj.url) return audioObj.url;
+                        const localBlob = await this._loadLocalBlob(audioObj.id);
+                        if (localBlob instanceof Blob) {
+                            const url = URL.createObjectURL(localBlob);
+                            this._objectUrls[audioObj.id] = url;
+                            audioObj.url = url;
+                            audioObj.hasLocalBlob = true;
+                            return url;
+                        }
+                        if (audioObj.hasCloudBlob && app.storage && typeof app.storage._readFirebaseNodeFast === 'function' && !window.__TEST_MODE__) {
+                            try {
+                                const res = await app.storage._readFirebaseNodeFast(`sistema_bonificacao/calibragem_audio_blobs/${audioObj.id}`, 12000, 3000);
+                                const dataUrl = res && res.data && res.data.dataUrl ? res.data.dataUrl : (res && res.dataUrl ? res.dataUrl : '');
+                                if (dataUrl) {
+                                    audioObj.url = dataUrl;
+                                    try {
+                                        const resp = await fetch(dataUrl);
+                                        const fetchedBlob = await resp.blob();
+                                        await this._saveLocalBlob(audioObj.id, fetchedBlob);
+                                        const objUrl = URL.createObjectURL(fetchedBlob);
+                                        this._objectUrls[audioObj.id] = objUrl;
+                                        audioObj.url = objUrl;
+                                        audioObj.hasLocalBlob = true;
+                                    } catch (e) {}
+                                    return audioObj.url;
+                                }
+                            } catch (e) {}
+                        }
+                        return null;
+                    },
+
+                    async ensureLoaded(forceCloud = false) {
+                        if (this.state._loading) return;
+                        if (this.state._loaded && !forceCloud) return;
+                        this.state._loading = true;
+                        try {
+                            let localMeta = [];
+                            if (typeof localforage !== 'undefined') {
+                                try {
+                                    const idbList = await localforage.getItem('soft_calibragem_audio_meta_v2');
+                                    if (Array.isArray(idbList)) localMeta = idbList;
+                                } catch (e) {}
+                            }
+                            if (localMeta.length === 0) {
+                                try {
+                                    const ls = localStorage.getItem('soft_calibragem_audio_meta_backup');
+                                    const parsed = ls ? JSON.parse(ls) : [];
+                                    if (Array.isArray(parsed)) localMeta = parsed;
+                                } catch (e) {}
+                            }
+
+                            let cloudMap = null;
+                            if (!window.__TEST_MODE__ && app.storage && typeof app.storage._readFirebaseNodeFast === 'function') {
+                                try {
+                                    const res = await app.storage._readFirebaseNodeFast('sistema_bonificacao/calibragem_audio', 7000, 1800);
+                                    const val = res && res.ok ? res.data : null;
+                                    if (val && typeof val === 'object') cloudMap = val;
+                                } catch (e) {}
+                            }
+
+                            const mergedById = new Map();
+                            localMeta.forEach(item => {
+                                if (item && item.id) mergedById.set(item.id, { ...item });
+                            });
+                            if (cloudMap) {
+                                Object.values(cloudMap).forEach(item => {
+                                    if (!item || !item.id) return;
+                                    const prev = mergedById.get(item.id);
+                                    if (!prev || String(item.updatedAt || '') >= String(prev.updatedAt || '')) {
+                                        mergedById.set(item.id, {
+                                            ...(prev || {}),
+                                            ...item,
+                                            hasLocalBlob: Boolean(prev?.hasLocalBlob)
+                                        });
+                                    }
+                                });
+                            }
+
+                            const existingRuntime = new Map((this.state.audios || []).map(a => [a.id, a]));
+                            const finalAudios = [];
+                            for (const raw of mergedById.values()) {
+                                const rt = existingRuntime.get(raw.id);
+                                const obj = {
+                                    ...raw,
+                                    url: rt?.url || this._objectUrls[raw.id] || '',
+                                    comments: Array.isArray(raw.comments) ? raw.comments : (rt?.comments || [])
+                                };
+                                if (!obj.url && typeof localforage !== 'undefined') {
+                                    const blob = await this._loadLocalBlob(obj.id);
+                                    if (blob instanceof Blob) {
+                                        const url = URL.createObjectURL(blob);
+                                        this._objectUrls[obj.id] = url;
+                                        obj.url = url;
+                                        obj.hasLocalBlob = true;
+                                    }
+                                }
+                                obj.comments.sort((x, y) => (Number(x.time) || 0) - (Number(y.time) || 0));
+                                this.state.comments[obj.id] = obj.comments;
+                                finalAudios.push(obj);
+                            }
+
+                            finalAudios.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+                            this.state.audios = finalAudios;
+                            if (this.state.activeAudio) {
+                                const match = finalAudios.find(a => a.id === this.state.activeAudio.id);
+                                this.state.activeAudio = match || (finalAudios[0] || null);
+                            } else if (finalAudios.length > 0) {
+                                this.state.activeAudio = finalAudios[0];
+                            }
+
+                            this.state._loaded = true;
+                            if (app.currentTab === 'calibragem_audio') {
+                                const vc = document.getElementById('view-container-calibragem_audio');
+                                if (vc && app.ui) app.ui.renderView_CalibragemAudio(vc);
+                                if (this.state.activeAudio && this.state.activeAudio.url && this.audioElement && !this.audioElement.src) {
+                                    this.audioElement.src = this.state.activeAudio.url;
+                                    this.audioElement.playbackRate = Number(this.state.playbackRate || 1);
+                                }
+                            }
+                        } finally {
+                            this.state._loading = false;
+                        }
+                    },
+
                     initPlayer() {
-                        if(!this.audioElement) {
+                        if (!this.audioElement) {
                             this.audioElement = new Audio();
+                            this.audioElement.volume = Number(this.state.volume ?? 1);
+                            this.audioElement.muted = Boolean(this.state.muted);
                             this.audioElement.addEventListener('timeupdate', () => this.updatePlayerUI());
                             this.audioElement.addEventListener('ended', () => {
                                 const playBtn = document.getElementById('calib-play-btn');
-                                if(playBtn) playBtn.innerHTML = '<i class="fa-solid fa-play ml-1"></i>';
+                                if (playBtn) playBtn.innerHTML = '<i class="fa-solid fa-play ml-0.5"></i>';
                             });
-                            this.audioElement.addEventListener('loadedmetadata', () => this.updatePlayerUI());
+                            this.audioElement.addEventListener('loadedmetadata', () => {
+                                const act = this.state.activeAudio;
+                                if (act && this.audioElement && !isNaN(this.audioElement.duration) && isFinite(this.audioElement.duration)) {
+                                    if (Math.abs((act.duration || 0) - this.audioElement.duration) > 0.5) {
+                                        act.duration = this.audioElement.duration;
+                                        this._persistAllMeta(act);
+                                    }
+                                }
+                                this.updatePlayerUI();
+                                this.renderTimelineMarkers();
+                            });
+                            this.audioElement.addEventListener('error', () => {
+                                const errEl = document.getElementById('calib-player-error');
+                                if (errEl && this.state.activeAudio && this.state.activeAudio.url) {
+                                    errEl.classList.remove('hidden');
+                                    errEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-1.5"></i> Este formato (${this._esc(this.state.activeAudio.ext || 'arquivo')}) não possui suporte nativo de decodificação neste navegador. Converta para MP3, WAV, OGG ou M4A caso não reproduza.`;
+                                }
+                            });
                         }
                     },
-                    
+
                     setupDragAndDrop() {
                         const dropZone = document.getElementById('drop-zone');
-                        const fileInput = document.getElementById('file-input-calib');
                         const player = document.getElementById('glass-player');
                         const glow = document.getElementById('player-glow');
-                        
-                        // Glow Magnético no Player Glass
-                        if(player && glow) {
+
+                        if (player && glow && !player.dataset.glowBound) {
+                            player.dataset.glowBound = '1';
                             player.addEventListener('mousemove', (e) => {
                                 const rect = player.getBoundingClientRect();
-                                const x = e.clientX - rect.left;
-                                const y = e.clientY - rect.top;
-                                glow.style.left = `${x}px`;
-                                glow.style.top = `${y}px`;
+                                glow.style.left = `${e.clientX - rect.left}px`;
+                                glow.style.top = `${e.clientY - rect.top}px`;
                             });
                             player.addEventListener('mouseenter', () => { glow.style.opacity = '1'; });
                             player.addEventListener('mouseleave', () => { glow.style.opacity = '0'; });
                         }
 
-                        if(!dropZone) return;
-                        
-                        // Eventos Drag n Drop da Nuvem
-                        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
-                            dropZone.addEventListener(eventName, preventDefaults, false);
-                        });
+                        if (!dropZone || dropZone.dataset.dndBound) return;
+                        dropZone.dataset.dndBound = '1';
 
-                        function preventDefaults(e) { e.preventDefault(); e.stopPropagation(); }
-
-                        ['dragenter', 'dragover'].forEach(eventName => {
-                            dropZone.addEventListener(eventName, () => dropZone.classList.add('bg-blue-100', 'border-blue-500', 'scale-105', 'dark:bg-blue-900/30'), false);
-                        });
-
-                        ['dragleave', 'drop'].forEach(eventName => {
-                            dropZone.addEventListener(eventName, () => dropZone.classList.remove('bg-blue-100', 'border-blue-500', 'scale-105', 'dark:bg-blue-900/30'), false);
-                        });
-
+                        const preventDefaults = (e) => { e.preventDefault(); e.stopPropagation(); };
+                        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(ev => dropZone.addEventListener(ev, preventDefaults, false));
+                        ['dragenter', 'dragover'].forEach(ev => dropZone.addEventListener(ev, () => dropZone.classList.add('bg-indigo-100', 'border-indigo-500', 'dark:bg-indigo-900/40'), false));
+                        ['dragleave', 'drop'].forEach(ev => dropZone.addEventListener(ev, () => dropZone.classList.remove('bg-indigo-100', 'border-indigo-500', 'dark:bg-indigo-900/40'), false));
                         dropZone.addEventListener('drop', (e) => {
-                            const dt = e.dataTransfer;
-                            const files = dt.files;
-                            
-                            // Cria um input falso para reaproveitar a função existente
-                            const fakeInput = { files: files };
-                            this.importAudios(fakeInput);
+                            const files = e.dataTransfer ? e.dataTransfer.files : [];
+                            this.importAudios({ files });
                         }, false);
                     },
-                    
-                    importAudios(input) {
-                        const files = Array.from(input.files);
-                        if(files.length === 0) return;
-                        
-                        const remaining = 4 - this.state.audios.length;
-                        if(remaining <= 0) return app.ui.showAlert("Limite Atingido", "Você já importou o máximo de 4 áudios simultâneos para essa sessão. Remova algum para continuar.", "error");
-                        
-                        const toAdd = files.slice(0, remaining);
-                        toAdd.forEach(file => {
-                            const id = 'aud_' + Date.now() + Math.floor(Math.random() * 1000);
-                            this.state.audios.push({
-                                id: id,
-                                file: file,
-                                url: URL.createObjectURL(file), // Fica em memória rápido
-                                name: file.name
-                            });
-                            this.state.comments[id] = [];
+
+                    _probeFileDuration(objectUrl) {
+                        return new Promise((resolve) => {
+                            try {
+                                const tmp = new Audio();
+                                tmp.preload = 'metadata';
+                                const finish = (d) => {
+                                    tmp.src = '';
+                                    resolve(isFinite(d) && !isNaN(d) ? d : 0);
+                                };
+                                tmp.addEventListener('loadedmetadata', () => finish(tmp.duration), { once: true });
+                                tmp.addEventListener('error', () => finish(0), { once: true });
+                                tmp.src = objectUrl;
+                            } catch (e) {
+                                resolve(0);
+                            }
                         });
-                        
-                        if(!this.state.activeAudio && this.state.audios.length > 0) {
-                            this.selectAudio(this.state.audios[0].id);
+                    },
+
+                    async importAudios(input) {
+                        const rawFiles = Array.from((input && input.files) || []);
+                        if (rawFiles.length === 0) return;
+
+                        const validFiles = rawFiles.filter(f => this._isSupportedAudioFile(f));
+                        const skipped = rawFiles.length - validFiles.length;
+                        if (validFiles.length === 0) {
+                            return app.ui.showAlert('Formato não suportado', 'Selecione arquivos de áudio válidos (MP3, WAV, OGG, M4A, AAC, OPUS, FLAC, WEBM, WMA, AMR, AIFF).', 'error');
+                        }
+
+                        const added = [];
+                        const uNome = app.currentUser ? (app.currentUser.nome || 'Monitoria') : 'Administração';
+                        const uMat = app.currentUser ? String(app.currentUser.matricula || '') : '';
+
+                        for (const file of validFiles) {
+                            const id = 'aud_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+                            const url = URL.createObjectURL(file);
+                            this._objectUrls[id] = url;
+                            const duration = await this._probeFileDuration(url);
+                            const ext = this._inferFormat(file.name, file.type);
+                            const cleanTitle = String(file.name || 'Áudio').replace(/\.[^/.]+$/, '').trim() || file.name;
+                            const nowIso = new Date().toISOString();
+
+                            const audioObj = {
+                                id,
+                                name: cleanTitle,
+                                originalFileName: file.name,
+                                mimeType: file.type || 'audio/mpeg',
+                                ext,
+                                sizeBytes: file.size || 0,
+                                duration,
+                                operacao: '',
+                                notes: '',
+                                createdAt: nowIso,
+                                updatedAt: nowIso,
+                                createdBy: uNome,
+                                createdByMat: uMat,
+                                hasLocalBlob: true,
+                                hasCloudBlob: false,
+                                url,
+                                comments: []
+                            };
+                            this.state.comments[id] = audioObj.comments;
+                            this.state.audios.unshift(audioObj);
+                            await this._saveLocalBlob(id, file);
+                            await this._persistAllMeta(audioObj);
+                            this._syncAudioToCloudIfSmall(id, file, audioObj);
+                            added.push(audioObj);
+                        }
+
+                        if (input && typeof input.value === 'string') {
+                            try { input.value = ''; } catch (e) {}
+                        }
+                        if (skipped > 0 && app.ui && typeof app.ui.showAlert === 'function') {
+                            app.ui.showAlert('Importação Parcial', `${added.length} áudio(s) importado(s). ${skipped} arquivo(s) ignorado(s) por não serem áudio válido.`, 'info');
+                        }
+                        if (added.length > 0) {
+                            await this.selectAudio(added[0].id);
                         } else {
                             app.ui.renderTab('calibragem_audio', true);
                         }
+                    },
+
+                    setSearchQuery(q) {
+                        this.state.searchQuery = String(q || '');
+                        app.ui.renderTab('calibragem_audio', true);
+                        setTimeout(() => {
+                            const el = document.getElementById('calib-audio-search');
+                            if (el) {
+                                el.focus();
+                                try { const len = el.value.length; el.setSelectionRange(len, len); } catch (e) {}
+                            }
+                        }, 20);
                     },
 
                     renameAudioPrompt(id) {
                         const audio = this.state.audios.find(a => a.id === id);
-                        if(!audio) return;
-                        
-                        document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-pen text-blue-500"></i> Renomear Áudio`;
+                        if (!audio) return;
+                        document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-i-cursor text-indigo-500"></i> Renomear Áudio`;
                         document.getElementById('modal-content').innerHTML = `
-                            <p class="mb-3 text-slate-600 dark:text-slate-300">Digite o novo nome (ex: Atendimento_Joao.mp3):</p>
-                            <input type="text" id="rename-audio-input" value="${audio.name}" class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 dark:text-white outline-none focus:border-blue-500">
+                            <p class="mb-3 text-xs text-slate-600 dark:text-slate-300">Informe o novo nome para identificação deste áudio na biblioteca:</p>
+                            <input type="text" id="rename-audio-input" value="${this._esc(audio.name)}" onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.calibragemAudio.executeRename('${this._esc(id)}'); }" class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-indigo-500 text-sm font-semibold">
                         `;
                         document.getElementById('modal-actions').innerHTML = `
-                            <button onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg font-bold text-sm">Cancelar</button>
-                            <button onclick="app.calibragemAudio.executeRename('${id}')" class="px-5 py-2 bg-blue-600 text-white rounded-lg font-bold text-sm shadow-md">Salvar Nome</button>
+                            <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs cursor-pointer">Cancelar</button>
+                            <button type="button" onclick="app.calibragemAudio.executeRename('${this._esc(id)}')" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs shadow-md cursor-pointer">Salvar Nome</button>
+                        `;
+                        document.getElementById('global-modal').classList.remove('hidden');
+                        setTimeout(() => {
+                            const inp = document.getElementById('rename-audio-input');
+                            if (inp) { inp.focus(); inp.select(); }
+                        }, 40);
+                    },
+
+                    async executeRename(id) {
+                        const inp = document.getElementById('rename-audio-input');
+                        const newName = inp ? inp.value.trim() : '';
+                        if (!newName) return;
+                        const audio = this.state.audios.find(a => a.id === id);
+                        if (audio) {
+                            audio.name = newName;
+                            audio.updatedAt = new Date().toISOString();
+                            document.getElementById('global-modal').classList.add('hidden');
+                            await this._persistAllMeta(audio);
+                            app.ui.renderTab('calibragem_audio', true);
+                        }
+                    },
+
+                    editAudioModal(id) {
+                        const audio = this.state.audios.find(a => a.id === id);
+                        if (!audio) return;
+                        document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-pen-to-square text-amber-500"></i> Editar Áudio de Calibração`;
+                        document.getElementById('modal-content').innerHTML = `
+                            <div class="space-y-3.5 text-left">
+                                <div>
+                                    <label class="block text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1">Nome / Título do Áudio</label>
+                                    <input type="text" id="edit-audio-name" value="${this._esc(audio.name)}" class="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-semibold outline-none focus:border-indigo-500">
+                                </div>
+                                <div>
+                                    <label class="block text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1">Operação / Contexto (opcional)</label>
+                                    <input type="text" id="edit-audio-op" value="${this._esc(audio.operacao || '')}" placeholder="Ex: COPEL, BULLA, HOSPITAIS..." class="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm outline-none focus:border-indigo-500">
+                                </div>
+                                <div>
+                                    <label class="block text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1">Anotações Gerais do Áudio</label>
+                                    <textarea id="edit-audio-notes" rows="3" placeholder="Contexto do atendimento, motivo da calibração, resumo..." class="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm outline-none focus:border-indigo-500">${this._esc(audio.notes || '')}</textarea>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                                    <label class="block text-[10px] font-black uppercase text-slate-600 dark:text-slate-300 mb-1">Substituir ou vincular arquivo de áudio (opcional)</label>
+                                    <input type="file" id="edit-audio-replace-file" accept="${this.ACCEPT_ATTR}" class="w-full text-xs text-slate-600 dark:text-slate-300">
+                                    <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">Todas as marcações de tempo existentes serão preservadas.</p>
+                                </div>
+                            </div>
+                        `;
+                        document.getElementById('modal-actions').innerHTML = `
+                            <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs cursor-pointer">Cancelar</button>
+                            <button type="button" onclick="app.calibragemAudio.saveAudioEdit('${this._esc(id)}')" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs shadow-md cursor-pointer">Salvar Alterações</button>
                         `;
                         document.getElementById('global-modal').classList.remove('hidden');
                     },
 
-                    executeRename(id) {
-                        const newName = document.getElementById('rename-audio-input').value.trim();
-                        if(!newName) return;
-                        
-                        const idx = this.state.audios.findIndex(a => a.id === id);
-                        if(idx > -1) {
-                            this.state.audios[idx].name = newName;
-                            document.getElementById('global-modal').classList.add('hidden');
-                            app.ui.renderTab('calibragem_audio', true);
+                    async saveAudioEdit(id) {
+                        const audio = this.state.audios.find(a => a.id === id);
+                        if (!audio) return;
+                        const name = (document.getElementById('edit-audio-name')?.value || '').trim();
+                        if (!name) return app.ui.showAlert('Aviso', 'Informe um nome válido para o áudio.', 'info');
+                        const operacao = (document.getElementById('edit-audio-op')?.value || '').trim();
+                        const notes = (document.getElementById('edit-audio-notes')?.value || '').trim();
+                        const fileInp = document.getElementById('edit-audio-replace-file');
+                        const newFile = fileInp && fileInp.files && fileInp.files[0] ? fileInp.files[0] : null;
+
+                        if (newFile) {
+                            if (!this._isSupportedAudioFile(newFile)) {
+                                return app.ui.showAlert('Formato inválido', 'O arquivo escolhido não é um formato de áudio válido.', 'error');
+                            }
+                            await this._deleteLocalBlob(id);
+                            const newUrl = URL.createObjectURL(newFile);
+                            this._objectUrls[id] = newUrl;
+                            audio.url = newUrl;
+                            audio.originalFileName = newFile.name;
+                            audio.mimeType = newFile.type || 'audio/mpeg';
+                            audio.ext = this._inferFormat(newFile.name, newFile.type);
+                            audio.sizeBytes = newFile.size || 0;
+                            audio.duration = await this._probeFileDuration(newUrl);
+                            audio.hasLocalBlob = true;
+                            await this._saveLocalBlob(id, newFile);
+                            this._syncAudioToCloudIfSmall(id, newFile, audio);
                         }
+
+                        audio.name = name;
+                        audio.operacao = operacao;
+                        audio.notes = notes;
+                        audio.updatedAt = new Date().toISOString();
+                        document.getElementById('global-modal').classList.add('hidden');
+                        await this._persistAllMeta(audio);
+                        if (this.state.activeAudio && this.state.activeAudio.id === id && audio.url && this.audioElement) {
+                            this.audioElement.src = audio.url;
+                        }
+                        app.ui.renderTab('calibragem_audio', true);
                     },
-                    
-                    removeAudio(id) {
+
+                    confirmRemoveAudio(id) {
+                        const audio = this.state.audios.find(a => a.id === id);
+                        if (!audio) return;
+                        const cCount = (this.state.comments[id] || audio.comments || []).length;
+                        document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-trash-can text-rose-500"></i> Excluir Áudio`;
+                        document.getElementById('modal-content').innerHTML = `
+                            <p class="text-sm text-slate-700 dark:text-slate-200">Deseja realmente excluir <b>${this._esc(audio.name)}</b>${cCount > 0 ? ` e suas <b>${cCount}</b> marcações de tempo` : ''}?</p>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">Esta ação não pode ser desfeita.</p>
+                        `;
+                        document.getElementById('modal-actions').innerHTML = `
+                            <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs cursor-pointer">Cancelar</button>
+                            <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden'); app.calibragemAudio.removeAudio('${this._esc(id)}')" class="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs shadow-md cursor-pointer">Excluir Áudio</button>
+                        `;
+                        document.getElementById('global-modal').classList.remove('hidden');
+                    },
+
+                    async removeAudio(id) {
+                        const wasActive = this.state.activeAudio && this.state.activeAudio.id === id;
                         this.state.audios = this.state.audios.filter(a => a.id !== id);
                         delete this.state.comments[id];
-                        if(this.state.activeAudio && this.state.activeAudio.id === id) {
-                            this.audioElement.pause();
+                        await this._deleteLocalBlob(id);
+                        await this._deleteCloudAudio(id);
+                        await this._persistAllMeta(null);
+
+                        if (wasActive) {
+                            if (this.audioElement) {
+                                this.audioElement.pause();
+                                this.audioElement.removeAttribute('src');
+                                this.audioElement.load();
+                            }
                             this.state.activeAudio = this.state.audios.length > 0 ? this.state.audios[0] : null;
-                            if(this.state.activeAudio) this.selectAudio(this.state.activeAudio.id);
+                            if (this.state.activeAudio) {
+                                await this.selectAudio(this.state.activeAudio.id);
+                                return;
+                            }
                         }
                         app.ui.renderTab('calibragem_audio', true);
                     },
-                    
-                    selectAudio(id) {
+
+                    async selectAudio(id, autoPlay = false) {
                         this.initPlayer();
                         const audio = this.state.audios.find(a => a.id === id);
-                        if(!audio) return;
-                        
+                        if (!audio) return;
+
                         this.state.activeAudio = audio;
-                        this.audioElement.src = audio.url;
-                        this.audioElement.load();
-                        
-                        app.ui.renderTab('calibragem_audio', true);
-                    },
-                    
-                    togglePlay() {
-                        if(!this.state.activeAudio || !this.audioElement.src) return;
-                        const playBtn = document.getElementById('calib-play-btn');
-                        
-                        if(this.audioElement.paused) {
-                            this.audioElement.play();
-                            if(playBtn) playBtn.innerHTML = '<i class="fa-solid fa-pause"></i>';
+                        const errEl = document.getElementById('calib-player-error');
+                        if (errEl) errEl.classList.add('hidden');
+
+                        const playUrl = await this._attachPlayableUrl(audio);
+                        if (playUrl) {
+                            this.audioElement.src = playUrl;
+                            this.audioElement.load();
+                            this.audioElement.playbackRate = Number(this.state.playbackRate || 1);
+                            if (autoPlay) {
+                                try { await this.audioElement.play(); } catch (e) {}
+                            }
                         } else {
                             this.audioElement.pause();
-                            if(playBtn) playBtn.innerHTML = '<i class="fa-solid fa-play ml-1"></i>';
+                            this.audioElement.removeAttribute('src');
+                            this.audioElement.load();
+                        }
+                        app.ui.renderTab('calibragem_audio', true);
+                    },
+
+                    togglePlay() {
+                        if (!this.state.activeAudio || !this.audioElement || !this.audioElement.src) return;
+                        const playBtn = document.getElementById('calib-play-btn');
+                        if (this.audioElement.paused) {
+                            this.audioElement.play().then(() => {
+                                if (playBtn) playBtn.innerHTML = '<i class="fa-solid fa-pause"></i>';
+                            }).catch(() => {});
+                        } else {
+                            this.audioElement.pause();
+                            if (playBtn) playBtn.innerHTML = '<i class="fa-solid fa-play ml-0.5"></i>';
                         }
                     },
-                    
-                    seekAudio(slider) {
-                        if(!this.audioElement || !this.audioElement.src) return;
-                        const time = (slider.value / 100) * this.audioElement.duration;
-                        this.audioElement.currentTime = time;
+
+                    skipSeconds(delta) {
+                        if (!this.audioElement || !this.audioElement.src) return;
+                        const dur = isFinite(this.audioElement.duration) ? this.audioElement.duration : (this.state.activeAudio?.duration || 0);
+                        const next = Math.min(Math.max(0, (this.audioElement.currentTime || 0) + Number(delta || 0)), dur || 999999);
+                        this.audioElement.currentTime = next;
+                        this.updatePlayerUI();
                     },
-                    
+
+                    setPlaybackRate(rate) {
+                        const r = Number(rate) || 1;
+                        this.state.playbackRate = r;
+                        if (this.audioElement) this.audioElement.playbackRate = r;
+                        document.querySelectorAll('.calib-rate-btn').forEach(btn => {
+                            const isAct = Number(btn.dataset.rate) === r;
+                            btn.className = `calib-rate-btn px-2 py-1 rounded-lg text-[10px] font-extrabold tabular-nums transition cursor-pointer ${isAct ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'}`;
+                        });
+                    },
+
+                    setVolume(val) {
+                        const v = Math.min(1, Math.max(0, Number(val)));
+                        this.state.volume = v;
+                        this.state.muted = v === 0;
+                        if (this.audioElement) {
+                            this.audioElement.volume = v;
+                            this.audioElement.muted = v === 0;
+                        }
+                        const btn = document.getElementById('calib-mute-btn');
+                        if (btn) btn.innerHTML = `<i class="fa-solid ${this.state.muted ? 'fa-volume-xmark' : 'fa-volume-high'}"></i>`;
+                    },
+
+                    toggleMute() {
+                        this.state.muted = !this.state.muted;
+                        if (this.audioElement) this.audioElement.muted = this.state.muted;
+                        const volSlider = document.getElementById('calib-volume');
+                        if (volSlider) volSlider.value = this.state.muted ? 0 : (this.state.volume ?? 1);
+                        const btn = document.getElementById('calib-mute-btn');
+                        if (btn) btn.innerHTML = `<i class="fa-solid ${this.state.muted ? 'fa-volume-xmark' : 'fa-volume-high'}"></i>`;
+                    },
+
+                    seekAudio(slider) {
+                        if (!this.audioElement || !this.audioElement.src || isNaN(this.audioElement.duration)) return;
+                        this.audioElement.currentTime = (Number(slider.value || 0) / 100) * this.audioElement.duration;
+                        this.updatePlayerUI();
+                    },
+
                     updatePlayerUI() {
-                        if(!this.audioElement || isNaN(this.audioElement.duration)) return;
-                        
-                        const curr = this.audioElement.currentTime;
-                        const dur = this.audioElement.duration;
-                        
-                        const format = (t) => {
-                            const m = Math.floor(t / 60).toString().padStart(2, '0');
-                            const s = Math.floor(t % 60).toString().padStart(2, '0');
-                            return `${m}:${s}`;
-                        };
-                        
+                        if (!this.audioElement) return;
+                        const dur = (!isNaN(this.audioElement.duration) && isFinite(this.audioElement.duration))
+                            ? this.audioElement.duration
+                            : (this.state.activeAudio?.duration || 0);
+                        const curr = this.audioElement.currentTime || 0;
                         const currEl = document.getElementById('calib-time-curr');
                         const durEl = document.getElementById('calib-time-dur');
                         const slider = document.getElementById('calib-progress');
-                        
-                        if(currEl) currEl.innerText = format(curr);
-                        if(durEl) durEl.innerText = format(dur);
-                        if(slider) slider.value = (curr / dur) * 100;
+                        if (currEl) currEl.innerText = this._formatTime(curr);
+                        if (durEl) durEl.innerText = this._formatTime(dur);
+                        if (slider && dur > 0) slider.value = (curr / dur) * 100;
                     },
-                    
-                    addComment() {
-                        if(!this.state.activeAudio) return;
-                        const input = document.getElementById('calib-comment-input');
-                        const manualTimeInput = document.getElementById('calib-manual-time');
-                        
-                        const text = input.value.trim();
-                        if(!text) return app.ui.showAlert("Aviso", "Anotação em branco! Digite a percepção ou erro que você ouviu antes de adicionar.", "info");
-                        
-                        let time = 0;
-                        const manualStr = manualTimeInput ? manualTimeInput.value.trim() : '';
-                        
-                        if (manualStr && manualStr.includes(':')) {
-                            // Converte a string MM:SS para segundos totais
-                            const parts = manualStr.split(':');
-                            const m = parseInt(parts[0]) || 0;
-                            const s = parseInt(parts[1]) || 0;
-                            time = (m * 60) + s;
-                        } else {
-                            // Se estiver vazio, pega o tempo atual rodando no player
-                            time = this.audioElement ? this.audioElement.currentTime : 0;
-                        }
-                        
-                        const id = this.state.activeAudio.id;
-                        
-                        this.state.comments[id].push({
-                            id: 'c_' + Date.now(),
-                            time: time,
-                            text: text,
-                            author: app.currentUser ? app.currentUser.nome : 'Administração'
-                        });
-                        
-                        // Garante ordem cronológica
-                        this.state.comments[id].sort((a,b) => a.time - b.time);
-                        input.value = '';
-                        if(manualTimeInput) manualTimeInput.value = ''; // Limpa o campo manual tbm
-                        
-                        this.renderComments();
+
+                    captureCurrentTime() {
+                        const manualInput = document.getElementById('calib-manual-time');
+                        const commentInput = document.getElementById('calib-comment-input');
+                        const curr = this.audioElement ? (this.audioElement.currentTime || 0) : 0;
+                        if (manualInput) manualInput.value = this._formatTime(curr);
+                        if (commentInput) commentInput.focus();
                     },
-                    
-                    deleteComment(audioId, commentId) {
-                        if(this.state.comments[audioId]) {
-                            this.state.comments[audioId] = this.state.comments[audioId].filter(c => c.id !== commentId);
-                            this.renderComments();
-                        }
-                    },
-                    
-                    jumpToTime(time) {
-                        if(this.audioElement) {
-                            this.audioElement.currentTime = time;
-                            if(this.audioElement.paused) this.togglePlay();
-                        }
-                    },
-                    
-                    renderComments() {
-                        const container = document.getElementById('calib-comments-list');
-                        if(!container) return;
-                        
-                        if(!this.state.activeAudio) return;
-                        
-                        const comments = this.state.comments[this.state.activeAudio.id] || [];
-                        if(comments.length === 0) {
-                            container.innerHTML = '<div class="text-xs text-slate-400 text-center italic py-10 bg-slate-50 dark:bg-slate-800/30 rounded-2xl border border-slate-100 dark:border-slate-700/50">Você ainda não realizou marcações neste áudio.<br>Ouça com atenção e faça seus apontamentos acima.</div>';
+
+                    renderTimelineMarkers() {
+                        const track = document.getElementById('calib-timeline-markers');
+                        if (!track || !this.state.activeAudio) return;
+                        const dur = (this.audioElement && !isNaN(this.audioElement.duration) && isFinite(this.audioElement.duration) && this.audioElement.duration > 0)
+                            ? this.audioElement.duration
+                            : (this.state.activeAudio.duration || 0);
+                        if (!dur || dur <= 0) {
+                            track.innerHTML = '';
                             return;
                         }
-                        
-                        const format = (t) => {
-                            const m = Math.floor(t / 60).toString().padStart(2, '0');
-                            const s = Math.floor(t % 60).toString().padStart(2, '0');
-                            return `${m}:${s}`;
-                        };
-                        
-                        let html = '';
-                        comments.forEach(c => {
-                            html += `
-                                <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex gap-4 group relative hover:border-blue-300 transition-colors">
-                                    <button onclick="app.calibragemAudio.deleteComment('${this.state.activeAudio.id}', '${c.id}')" class="absolute top-3 right-3 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity bg-white dark:bg-slate-800 rounded p-1" title="Apagar Comentário"><i class="fa-solid fa-trash text-xs"></i></button>
-                                    
-                                    <div onclick="app.calibragemAudio.jumpToTime(${c.time})" class="cursor-pointer bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 border border-blue-200 dark:border-blue-800 font-bold px-3 py-1.5 rounded-lg text-xs h-fit hover:bg-blue-600 hover:text-white transition-colors shadow-sm flex flex-col items-center justify-center shrink-0 min-w-[60px]" title="Pular para este momento no áudio">
-                                        <i class="fa-solid fa-play text-[10px] mb-1 opacity-70"></i>
-                                        <span>${format(c.time)}</span>
+                        const comments = this.state.comments[this.state.activeAudio.id] || this.state.activeAudio.comments || [];
+                        track.innerHTML = comments.map(c => {
+                            const pct = Math.min(99.5, Math.max(0.5, ((Number(c.time) || 0) / dur) * 100));
+                            const meta = this._tagMeta(c.tag);
+                            const tip = `${this._formatTime(c.time)} - ${String(c.text || '').slice(0, 60)}`;
+                            return `<button type="button" onclick="app.calibragemAudio.jumpToTime(${Number(c.time) || 0})" title="${this._esc(tip)}" style="left:${pct.toFixed(2)}%; background:${meta.pin};" class="pointer-events-auto absolute top-0.5 -translate-x-1/2 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-slate-900 shadow hover:scale-125 transition-transform cursor-pointer"></button>`;
+                        }).join('');
+                    },
+
+                    async addComment() {
+                        if (!this.state.activeAudio) return;
+                        const input = document.getElementById('calib-comment-input');
+                        const manualTimeInput = document.getElementById('calib-manual-time');
+                        const tagSelect = document.getElementById('calib-comment-tag');
+
+                        const text = input ? input.value.trim() : '';
+                        if (!text) return app.ui.showAlert('Aviso', 'Digite a anotação antes de gravar a marcação.', 'info');
+
+                        const manualStr = manualTimeInput ? manualTimeInput.value.trim() : '';
+                        let time = 0;
+                        if (manualStr) {
+                            const parsed = this._parseTimeStr(manualStr);
+                            if (parsed === null) {
+                                return app.ui.showAlert('Tempo inválido', 'Informe o tempo no formato MM:SS (ex: 01:35) ou deixe em branco para usar o reprodutor.', 'info');
+                            }
+                            time = parsed;
+                        } else {
+                            time = this.audioElement ? Math.floor(this.audioElement.currentTime || 0) : 0;
+                        }
+
+                        const audio = this.state.activeAudio;
+                        const list = this.state.comments[audio.id] || audio.comments || [];
+                        list.push({
+                            id: 'c_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+                            time,
+                            text,
+                            tag: tagSelect ? tagSelect.value : 'nota',
+                            author: app.currentUser ? (app.currentUser.nome || 'Monitoria') : 'Administração',
+                            authorMat: app.currentUser ? String(app.currentUser.matricula || '') : '',
+                            createdAt: new Date().toISOString()
+                        });
+                        list.sort((a, b) => (Number(a.time) || 0) - (Number(b.time) || 0));
+                        this.state.comments[audio.id] = list;
+                        audio.comments = list;
+                        audio.updatedAt = new Date().toISOString();
+
+                        if (input) input.value = '';
+                        if (manualTimeInput) manualTimeInput.value = '';
+                        await this._persistAllMeta(audio);
+                        this.renderComments();
+                        this.renderTimelineMarkers();
+                        app.ui.renderTab('calibragem_audio', true);
+                    },
+
+                    openEditCommentModal(audioId, commentId) {
+                        const audio = this.state.audios.find(a => a.id === audioId);
+                        if (!audio) return;
+                        const comments = this.state.comments[audioId] || audio.comments || [];
+                        const comment = comments.find(c => c.id === commentId);
+                        if (!comment) return;
+
+                        document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-pen-to-square text-indigo-500"></i> Editar Marcação de Tempo`;
+                        document.getElementById('modal-content').innerHTML = `
+                            <div class="space-y-3 text-left">
+                                <div class="grid grid-cols-2 gap-3">
+                                    <div>
+                                        <label class="block text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1">Minutagem (MM:SS)</label>
+                                        <input type="text" id="edit-comment-time" value="${this._esc(this._formatTime(comment.time))}" maxlength="8" oninput="this.value=this.value.replace(/[^0-9:]/g,'').slice(0,8)" class="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-bold tabular-nums text-center outline-none">
                                     </div>
-                                    
-                                    <div class="flex-1 pr-6 border-l border-slate-100 dark:border-slate-700 pl-4">
-                                        <div class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 flex items-center gap-1.5"><i class="fa-solid fa-user text-[9px] text-blue-400"></i> ${c.author}</div>
-                                        <div class="text-sm font-semibold text-slate-700 dark:text-slate-200 leading-relaxed">${c.text}</div>
+                                    <div>
+                                        <label class="block text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1">Tipo</label>
+                                        <select id="edit-comment-tag" class="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-bold outline-none">
+                                            <option value="nota" ${comment.tag === 'nota' ? 'selected' : ''}>Observação</option>
+                                            <option value="positivo" ${comment.tag === 'positivo' ? 'selected' : ''}>Ponto Positivo</option>
+                                            <option value="desvio" ${comment.tag === 'desvio' ? 'selected' : ''}>Desvio / Atenção</option>
+                                            <option value="critico" ${comment.tag === 'critico' ? 'selected' : ''}>Falha Crítica</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="block text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1">Texto da Marcação</label>
+                                    <textarea id="edit-comment-text" rows="4" class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm outline-none focus:border-indigo-500">${this._esc(comment.text || '')}</textarea>
+                                </div>
+                            </div>
+                        `;
+                        document.getElementById('modal-actions').innerHTML = `
+                            <button type="button" onclick="document.getElementById('global-modal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs cursor-pointer">Cancelar</button>
+                            <button type="button" onclick="app.calibragemAudio.saveEditedComment('${this._esc(audioId)}', '${this._esc(commentId)}')" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs shadow-md cursor-pointer">Salvar Marcação</button>
+                        `;
+                        document.getElementById('global-modal').classList.remove('hidden');
+                    },
+
+                    async saveEditedComment(audioId, commentId) {
+                        const audio = this.state.audios.find(a => a.id === audioId);
+                        if (!audio) return;
+                        const comments = this.state.comments[audioId] || audio.comments || [];
+                        const comment = comments.find(c => c.id === commentId);
+                        if (!comment) return;
+
+                        const parsedTime = this._parseTimeStr(document.getElementById('edit-comment-time')?.value || '');
+                        const newText = (document.getElementById('edit-comment-text')?.value || '').trim();
+                        const newTag = document.getElementById('edit-comment-tag')?.value || 'nota';
+                        if (parsedTime === null) return app.ui.showAlert('Tempo inválido', 'Informe o tempo em MM:SS.', 'info');
+                        if (!newText) return app.ui.showAlert('Aviso', 'O texto da marcação não pode ficar vazio.', 'info');
+
+                        comment.time = parsedTime;
+                        comment.text = newText;
+                        comment.tag = newTag;
+                        comment.updatedAt = new Date().toISOString();
+                        comments.sort((a, b) => (Number(a.time) || 0) - (Number(b.time) || 0));
+                        this.state.comments[audioId] = comments;
+                        audio.comments = comments;
+                        audio.updatedAt = new Date().toISOString();
+
+                        document.getElementById('global-modal').classList.add('hidden');
+                        await this._persistAllMeta(audio);
+                        this.renderComments();
+                        this.renderTimelineMarkers();
+                    },
+
+                    async deleteComment(audioId, commentId) {
+                        const audio = this.state.audios.find(a => a.id === audioId);
+                        const list = (this.state.comments[audioId] || audio?.comments || []).filter(c => c.id !== commentId);
+                        this.state.comments[audioId] = list;
+                        if (audio) {
+                            audio.comments = list;
+                            audio.updatedAt = new Date().toISOString();
+                            await this._persistAllMeta(audio);
+                        }
+                        this.renderComments();
+                        this.renderTimelineMarkers();
+                        app.ui.renderTab('calibragem_audio', true);
+                    },
+
+                    setCommentFilter(tag) {
+                        this.state.commentFilter = tag || 'all';
+                        this.renderComments();
+                    },
+
+                    jumpToTime(time) {
+                        if (!this.audioElement || !this.audioElement.src) return;
+                        this.audioElement.currentTime = Math.max(0, Number(time) || 0);
+                        if (this.audioElement.paused) this.togglePlay();
+                        this.updatePlayerUI();
+                    },
+
+                    renderComments() {
+                        const container = document.getElementById('calib-comments-list');
+                        if (!container || !this.state.activeAudio) return;
+                        const audioId = this.state.activeAudio.id;
+                        const allComments = this.state.comments[audioId] || this.state.activeAudio.comments || [];
+                        const filterTag = this.state.commentFilter || 'all';
+                        const comments = filterTag === 'all' ? allComments : allComments.filter(c => (c.tag || 'nota') === filterTag);
+
+                        if (allComments.length === 0) {
+                            container.innerHTML = '<div class="text-xs text-slate-500 dark:text-slate-400 text-center italic py-10 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200/70 dark:border-slate-700/50">Nenhuma marcação de tempo registrada neste áudio.<br>Use o campo acima para anotar os trechos importantes.</div>';
+                            return;
+                        }
+                        if (comments.length === 0) {
+                            container.innerHTML = '<div class="text-xs text-slate-500 dark:text-slate-400 text-center italic py-8 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200/70 dark:border-slate-700/50">Nenhuma marcação neste filtro.</div>';
+                            return;
+                        }
+
+                        container.innerHTML = comments.map(c => {
+                            const meta = this._tagMeta(c.tag);
+                            return `
+                                <div class="bg-slate-50/80 dark:bg-slate-800/75 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xs flex gap-3.5 group relative hover:border-indigo-300 dark:hover:border-indigo-600 transition-colors">
+                                    <button type="button" onclick="app.calibragemAudio.jumpToTime(${Number(c.time) || 0})" class="cursor-pointer bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-extrabold px-3 py-2 rounded-xl text-xs h-fit hover:bg-indigo-600 hover:text-white transition-colors shadow-2xs flex flex-col items-center justify-center shrink-0 min-w-[66px] tabular-nums" title="Ouvir a partir deste tempo">
+                                        <i class="fa-solid fa-play text-[10px] mb-1 opacity-80"></i>
+                                        <span>${this._formatTime(c.time)}</span>
+                                    </button>
+
+                                    <div class="flex-1 min-w-0 border-l border-slate-200/80 dark:border-slate-700 pl-3.5">
+                                        <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${meta.cls}">${meta.label}</span>
+                                                <span class="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1"><i class="fa-solid fa-user text-[9px] text-indigo-400"></i> ${this._esc(c.author || 'Monitoria')}</span>
+                                            </div>
+                                            <div class="flex items-center gap-1 shrink-0">
+                                                <button type="button" onclick="app.calibragemAudio.openEditCommentModal('${this._esc(audioId)}', '${this._esc(c.id)}')" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-300 hover:bg-indigo-100/70 dark:hover:bg-indigo-900/40 transition-colors cursor-pointer" title="Editar marcação">
+                                                    <i class="fa-solid fa-pen text-[11px]"></i>
+                                                </button>
+                                                <button type="button" onclick="app.calibragemAudio.deleteComment('${this._esc(audioId)}', '${this._esc(c.id)}')" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-100/70 dark:hover:bg-rose-900/40 transition-colors cursor-pointer" title="Excluir marcação">
+                                                    <i class="fa-solid fa-trash text-[11px]"></i>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div class="text-sm font-medium text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap break-words">${this._esc(c.text)}</div>
                                     </div>
                                 </div>
                             `;
-                        });
-                        container.innerHTML = html;
+                        }).join('');
                     },
-                    
-                    exportSummary() {
-                        if(!this.state.activeAudio) return app.ui.showAlert("Erro", "Você precisa de um áudio selecionado para gerar a pauta.", "error");
-                        const comments = this.state.comments[this.state.activeAudio.id] || [];
-                        if(comments.length === 0) return app.ui.showAlert("Aviso", "Não há marcações de tempo para serem exportadas neste áudio.", "error");
-                        
+
+                    _buildSummaryText() {
+                        const audio = this.state.activeAudio;
+                        const comments = audio ? (this.state.comments[audio.id] || audio.comments || []) : [];
                         let txt = `=======================================================\n`;
                         txt += `         RESUMO DE CALIBRAÇÃO (MINUTAGEM)              \n`;
                         txt += `=======================================================\n\n`;
-                        txt += `Áudio Analisado: ${this.state.activeAudio.name}\n`;
+                        txt += `Áudio Analisado: ${audio.name}\n`;
+                        if (audio.operacao) txt += `Operação: ${audio.operacao}\n`;
+                        if (audio.notes) txt += `Observações Gerais: ${audio.notes}\n`;
                         txt += `Data da Extração: ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR')}\n`;
-                        txt += `Total de Oportunidades: ${comments.length}\n\n`;
+                        txt += `Total de Marcações: ${comments.length}\n\n`;
                         txt += `-------------------------------------------------------\n\n`;
-                        
-                        const format = (t) => {
-                            const m = Math.floor(t / 60).toString().padStart(2, '0');
-                            const s = Math.floor(t % 60).toString().padStart(2, '0');
-                            return `${m}:${s}`;
-                        };
-                        
-                        txt += comments?.map(c => 
-                            `[${format(c.time)}] | Auditor: ${c.author}\nApontamento: "${c.text}"\n\n`
-                        ).join("") || "";
-                        
-                        txt += `-------------------------------------------------------\nGerado automaticamente via Portal de Resultados`;
-                        
+                        txt += comments.map(c => {
+                            const tagLabel = this._tagMeta(c.tag).label;
+                            return `[${this._formatTime(c.time)}] (${tagLabel}) | ${c.author}\n${c.text}\n`;
+                        }).join('\n');
+                        txt += `\n-------------------------------------------------------\nGerado via Portal de Qualidade & Treinamento`;
+                        return txt;
+                    },
+
+                    copySummary() {
+                        if (!this.state.activeAudio) return app.ui.showAlert('Erro', 'Selecione um áudio primeiro.', 'error');
+                        const comments = this.state.comments[this.state.activeAudio.id] || this.state.activeAudio.comments || [];
+                        if (comments.length === 0) return app.ui.showAlert('Aviso', 'Não há marcações para copiar neste áudio.', 'info');
+                        const txt = this._buildSummaryText();
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                            navigator.clipboard.writeText(txt).then(() => {
+                                app.ui.showAlert('Copiado', 'Resumo de calibração copiado para a área de transferência.', 'success');
+                            }).catch(() => {});
+                        }
+                    },
+
+                    exportSummary() {
+                        if (!this.state.activeAudio) return app.ui.showAlert('Erro', 'Você precisa de um áudio selecionado para gerar a pauta.', 'error');
+                        const comments = this.state.comments[this.state.activeAudio.id] || this.state.activeAudio.comments || [];
+                        if (comments.length === 0) return app.ui.showAlert('Aviso', 'Não há marcações de tempo para serem exportadas neste áudio.', 'error');
+
+                        const txt = this._buildSummaryText();
                         const blob = new Blob(['\ufeff', txt], { type: 'text/plain;charset=utf-8' });
+                        const url = URL.createObjectURL(blob);
                         const link = document.createElement('a');
-                        link.href = URL.createObjectURL(blob);
-                        link.download = `Calibracao_Minutagem_${this.state.activeAudio.name.replace(/\.[^/.]+$/, "")}.txt`;
+                        link.href = url;
+                        link.download = `Calibracao_Minutagem_${String(this.state.activeAudio.name || 'audio').replace(/[^a-zA-Z0-9_-]+/g, '_')}.txt`;
                         document.body.appendChild(link);
                         link.click();
                         document.body.removeChild(link);
-                    document.body.removeChild(link);
+                        setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 2000);
                     }
                 }, // <--- CORRIGIDO: Apenas UMA chave para fechar 'calibragemAudio', mantendo o bloco 'admin' aberto!
 
@@ -74539,8 +75403,35 @@ Object.assign(app.ui, {
                     },
 
                     // =========================================================================
-                    // TEMA GLOBAL POR USUÁRIO (APLICADO EM TODAS AS PÁGINAS DO PORTAL)
+                    // TEMA GLOBAL POR USUÁRIO & TEMAS SAZONAIS (NATAL / ANO NOVO)
                     // =========================================================================
+                    SEASONAL_THEMES: {
+                        natal: {
+                            id: 'natal',
+                            name: 'Especial de Natal',
+                            accentHex: '#15803d',
+                            modalHeaderGrad: 'linear-gradient(135deg, #092919 0%, #14532d 55%, #7f1d1d 100%)',
+                            swatch: 'bg-gradient-to-br from-emerald-800 via-green-700 to-rose-700',
+                            hero: 'bg-gradient-to-r from-[#092919] via-[#134e2e] to-[#63141f] text-white border-emerald-500/45 shadow-emerald-950/25',
+                            canvas: 'bg-gradient-to-br from-emerald-50/90 via-[#fafdfb] to-rose-50/85 dark:from-[#04120c] dark:via-[#071a12] dark:to-[#18090d]',
+                            orb1: 'bg-emerald-400/20 dark:bg-emerald-500/18',
+                            orb2: 'bg-rose-400/20 dark:bg-rose-500/16',
+                            titleGrad: 'from-amber-200 via-white to-emerald-200'
+                        },
+                        ano_novo: {
+                            id: 'ano_novo',
+                            name: 'Especial Ano Novo',
+                            accentHex: '#b45309',
+                            modalHeaderGrad: 'linear-gradient(135deg, #070b1a 0%, #1e293b 55%, #92400e 100%)',
+                            swatch: 'bg-gradient-to-br from-slate-900 via-amber-600 to-amber-300',
+                            hero: 'bg-gradient-to-r from-[#070b1a] via-[#151e3b] to-[#362308] text-white border-amber-400/50 shadow-amber-950/30',
+                            canvas: 'bg-gradient-to-br from-amber-50/90 via-[#fdfcf8] to-sky-50/75 dark:from-[#050814] dark:via-[#0b132b] dark:to-[#1a1305]',
+                            orb1: 'bg-amber-400/22 dark:bg-amber-400/18',
+                            orb2: 'bg-sky-300/18 dark:bg-indigo-500/16',
+                            titleGrad: 'from-amber-200 via-yellow-100 to-amber-300'
+                        }
+                    },
+
                     HOME_BG_THEMES: {
                         indigo: {
                             id: 'indigo',
@@ -74777,34 +75668,287 @@ Object.assign(app.ui, {
                                 background-color: color-mix(in srgb, var(--theme-color) 11%, #111827) !important;
                                 border-color: rgba(var(--theme-r), var(--theme-g), var(--theme-b), 0.22) !important;
                             }
+
+                            /* ===================================================================== */
+                            /* TEMAS SAZONAIS EM TODO O PORTAL (NATAL & ANO NOVO — CLARO E ESCURO)   */
+                            /* ===================================================================== */
+                            @keyframes portalSnowDrift {
+                                0% { transform: translateY(-20px) translateX(0); opacity: 0; }
+                                15% { opacity: 0.72; }
+                                85% { opacity: 0.68; }
+                                100% { transform: translateY(105vh) translateX(26px); opacity: 0; }
+                            }
+                            @keyframes portalStarTwinkle {
+                                0%, 100% { transform: scale(0.65) rotate(0deg); opacity: 0.25; }
+                                50% { transform: scale(1.22) rotate(12deg); opacity: 0.92; }
+                            }
+                            .portal-snow-dot {
+                                position: fixed;
+                                top: -18px;
+                                border-radius: 9999px;
+                                background: rgba(148, 163, 184, 0.55);
+                                box-shadow: 0 0 8px rgba(16, 185, 129, 0.25);
+                                animation: portalSnowDrift linear infinite;
+                                pointer-events: none;
+                            }
+                            html.dark .portal-snow-dot {
+                                background: rgba(255, 255, 255, 0.85);
+                                box-shadow: 0 0 10px rgba(255, 255, 255, 0.65);
+                            }
+                            .portal-star-spark {
+                                position: fixed;
+                                color: #d97706;
+                                opacity: 0.45;
+                                animation: portalStarTwinkle ease-in-out infinite;
+                                pointer-events: none;
+                            }
+                            html.dark .portal-star-spark {
+                                color: #fde68a;
+                                text-shadow: 0 0 12px rgba(251, 191, 36, 0.85);
+                            }
+
+                            /* NATAL — Modo Claro & Escuro com Alto Contraste */
+                            body[data-portal-theme="natal"] #view-app > header {
+                                border-top: 3px solid #15803d !important;
+                                border-image: linear-gradient(90deg, #15803d, #eab308, #dc2626) 1 !important;
+                                background: rgba(255, 255, 255, 0.92) !important;
+                                color: #0f172a !important;
+                            }
+                            html.dark body[data-portal-theme="natal"] #view-app > header {
+                                background: rgba(6, 22, 15, 0.90) !important;
+                                color: #f8fafc !important;
+                                border-bottom-color: rgba(52, 211, 153, 0.22) !important;
+                            }
+                            body[data-portal-theme="natal"] #mz-global-icon-rail {
+                                background: rgba(255, 255, 255, 0.94) !important;
+                                border-color: rgba(21, 128, 61, 0.25) !important;
+                            }
+                            html.dark body[data-portal-theme="natal"] #mz-global-icon-rail {
+                                background: rgba(6, 22, 15, 0.94) !important;
+                                border-color: rgba(52, 211, 153, 0.24) !important;
+                            }
+                            body[data-portal-theme="natal"] .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) :is(.glass-card, .bg-white\/80, .bg-white) {
+                                border-color: rgba(21, 128, 61, 0.16) !important;
+                            }
+                            html.dark body[data-portal-theme="natal"] .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) :is(.glass-card, .dark\:bg-slate-900\/75, .dark\:bg-slate-900, .dark\:bg-dark-surface) {
+                                background-color: rgba(8, 25, 17, 0.90) !important;
+                                border-color: rgba(52, 211, 153, 0.18) !important;
+                            }
+
+                            /* ANO NOVO — Modo Claro & Escuro com Alto Contraste */
+                            body[data-portal-theme="ano_novo"] #view-app > header {
+                                border-top: 3px solid #b45309 !important;
+                                border-image: linear-gradient(90deg, #b45309, #fde68a, #1e293b) 1 !important;
+                                background: rgba(255, 255, 255, 0.92) !important;
+                                color: #0f172a !important;
+                            }
+                            html.dark body[data-portal-theme="ano_novo"] #view-app > header {
+                                background: rgba(8, 12, 28, 0.90) !important;
+                                color: #f8fafc !important;
+                                border-bottom-color: rgba(251, 191, 36, 0.24) !important;
+                            }
+                            body[data-portal-theme="ano_novo"] #mz-global-icon-rail {
+                                background: rgba(255, 255, 255, 0.94) !important;
+                                border-color: rgba(180, 83, 9, 0.26) !important;
+                            }
+                            html.dark body[data-portal-theme="ano_novo"] #mz-global-icon-rail {
+                                background: rgba(8, 12, 28, 0.94) !important;
+                                border-color: rgba(251, 191, 36, 0.25) !important;
+                            }
+                            body[data-portal-theme="ano_novo"] .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) :is(.glass-card, .bg-white\/80, .bg-white) {
+                                border-color: rgba(180, 83, 9, 0.18) !important;
+                            }
+                            html.dark body[data-portal-theme="ano_novo"] .tab-view-container:not(#view-container-analise_csv_dinamico):not(#view-container-apresentacao_dental_uni):not(#view-container-visao_gerencial_dev) :is(.glass-card, .dark\:bg-slate-900\/75, .dark\:bg-slate-900, .dark\:bg-dark-surface) {
+                                background-color: rgba(10, 16, 36, 0.90) !important;
+                                border-color: rgba(251, 191, 36, 0.20) !important;
+                            }
+
+                            /* ENFEITES SAZONAIS NA BARRA LATERAL (#mz-global-icon-rail): PISCA-PISCA & FITA DOURADA */
+                            @keyframes railBulbPulseA {
+                                0%, 100% { opacity: 0.42; transform: scale(0.84); filter: brightness(0.9); }
+                                50% { opacity: 1; transform: scale(1.18); filter: brightness(1.25); }
+                            }
+                            @keyframes railBulbPulseB {
+                                0%, 100% { opacity: 1; transform: scale(1.18); filter: brightness(1.25); }
+                                50% { opacity: 0.42; transform: scale(0.84); filter: brightness(0.9); }
+                            }
+                            @keyframes railGoldRibbonSheen {
+                                0% { background-position: 0% 0%; }
+                                50% { background-position: 0% 100%; }
+                                100% { background-position: 0% 0%; }
+                            }
+                            #mz-global-icon-rail > *:not(#rail-seasonal-decor) {
+                                position: relative;
+                                z-index: 2;
+                            }
+                            .rail-pisca-wire-left, .rail-pisca-wire-right {
+                                position: absolute;
+                                top: 10px;
+                                bottom: 10px;
+                                width: 1.5px;
+                                border-radius: 999px;
+                                background: repeating-linear-gradient(180deg, rgba(21,128,61,0.45) 0 8px, rgba(220,38,38,0.28) 8px 16px);
+                                pointer-events: none;
+                            }
+                            .rail-pisca-wire-left { left: 4px; }
+                            .rail-pisca-wire-right { right: 4px; }
+                            .rail-pisca-bulb {
+                                position: absolute;
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 9999px;
+                                pointer-events: none;
+                                box-shadow: 0 0 6px 1px currentColor, 0 0 2px rgba(15, 23, 42, 0.35);
+                            }
+                            html.dark .rail-pisca-bulb {
+                                box-shadow: 0 0 9px 2px currentColor;
+                            }
+                            .rail-pisca-a { animation: railBulbPulseA 1.7s ease-in-out infinite; }
+                            .rail-pisca-b { animation: railBulbPulseB 1.7s ease-in-out infinite; }
+
+                            .rail-gold-frame {
+                                position: absolute;
+                                inset: 0;
+                                border-radius: 24px;
+                                padding: 3px;
+                                background: linear-gradient(155deg, #78350f 0%, #d97706 16%, #fde047 32%, #fffbeb 44%, #f59e0b 58%, #92400e 74%, #fde68a 88%, #b45309 100%);
+                                background-size: 220% 220%;
+                                -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+                                -webkit-mask-composite: xor;
+                                mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+                                mask-composite: exclude;
+                                animation: railGoldRibbonSheen 5.5s ease-in-out infinite;
+                                opacity: 0.96;
+                                pointer-events: none;
+                            }
+                            html.dark .rail-gold-frame {
+                                background: linear-gradient(155deg, #b45309 0%, #fbbf24 18%, #fef9c3 34%, #ffffff 46%, #fbbf24 60%, #b45309 76%, #fef08a 90%, #d97706 100%);
+                                background-size: 220% 220%;
+                                opacity: 1;
+                            }
+                            .rail-gold-frame-glow {
+                                position: absolute;
+                                inset: 0;
+                                border-radius: 24px;
+                                box-shadow: inset 0 0 12px rgba(217, 119, 6, 0.24), inset 0 0 0 1px rgba(180, 83, 9, 0.22);
+                                pointer-events: none;
+                            }
+                            html.dark .rail-gold-frame-glow {
+                                box-shadow: inset 0 0 16px rgba(251, 191, 36, 0.28), inset 0 0 0 1px rgba(254, 240, 138, 0.28);
+                            }
+                            .rail-gold-inner-stitch {
+                                position: absolute;
+                                top: 22px;
+                                bottom: 22px;
+                                width: 1.5px;
+                                border-radius: 9999px;
+                                background: linear-gradient(180deg, transparent 0%, rgba(217, 119, 6, 0.65) 18%, rgba(253, 224, 71, 0.9) 50%, rgba(217, 119, 6, 0.65) 82%, transparent 100%);
+                                pointer-events: none;
+                            }
+                            html.dark .rail-gold-inner-stitch {
+                                background: linear-gradient(180deg, transparent 0%, rgba(251, 191, 36, 0.6) 18%, rgba(255, 251, 235, 0.95) 50%, rgba(251, 191, 36, 0.6) 82%, transparent 100%);
+                            }
+                            .rail-gold-cap-top {
+                                position: absolute;
+                                top: 0;
+                                left: 0;
+                                right: 0;
+                                height: 26px;
+                                background: linear-gradient(180deg, rgba(217, 119, 6, 0.22) 0%, rgba(251, 191, 36, 0.08) 55%, transparent 100%);
+                                pointer-events: none;
+                            }
+                            .rail-gold-cap-bottom {
+                                position: absolute;
+                                bottom: 0;
+                                left: 0;
+                                right: 0;
+                                height: 26px;
+                                background: linear-gradient(0deg, rgba(217, 119, 6, 0.22) 0%, rgba(251, 191, 36, 0.08) 55%, transparent 100%);
+                                pointer-events: none;
+                            }
+                            html.dark .rail-gold-cap-top {
+                                background: linear-gradient(180deg, rgba(251, 191, 36, 0.24) 0%, rgba(253, 224, 71, 0.08) 55%, transparent 100%);
+                            }
+                            html.dark .rail-gold-cap-bottom {
+                                background: linear-gradient(0deg, rgba(251, 191, 36, 0.24) 0%, rgba(253, 224, 71, 0.08) 55%, transparent 100%);
+                            }
+                            .rail-gold-clasp {
+                                position: absolute;
+                                top: 3px;
+                                left: 50%;
+                                transform: translateX(-50%);
+                                width: 28px;
+                                height: 3px;
+                                border-radius: 9999px;
+                                background: linear-gradient(90deg, transparent, #b45309, #fef08a, #b45309, transparent);
+                                box-shadow: 0 1px 4px rgba(180, 83, 9, 0.45);
+                                pointer-events: none;
+                            }
+                            html.dark .rail-gold-clasp {
+                                background: linear-gradient(90deg, transparent, #f59e0b, #ffffff, #f59e0b, transparent);
+                                box-shadow: 0 0 8px rgba(253, 224, 71, 0.75);
+                            }
                         `;
                         document.head.appendChild(st);
                     },
 
                     clearGlobalHomeTheme() {
-                        try { delete document.body.dataset.portalTheme; } catch (e) {}
+                        try {
+                            delete document.body.dataset.portalTheme;
+                            delete document.body.dataset.seasonalActive;
+                        } catch (e) {}
+                        const palWrap = document.getElementById('theme-color-dropdown')?.parentElement;
+                        if (palWrap) palWrap.classList.remove('hidden');
                         const bg = document.getElementById('portal-global-theme-bg');
                         if (bg) bg.remove();
+                        if (app.mintZenTeste && typeof app.mintZenTeste.updateRailSeasonalDecor === 'function') {
+                            app.mintZenTeste.updateRailSeasonalDecor('');
+                        }
                     },
 
-                    applyGlobalHomeTheme(themeIdOverride = null) {
+                    applyGlobalHomeTheme(themeIdOverride = null, opts = {}) {
                         const viewApp = document.getElementById('view-app');
+                        const currentUser = app.currentUser || {};
+                        const accessStr = String(currentUser.tipoAcesso || '').trim().toLowerCase();
+                        const isGerenteProfile = accessStr === 'gerente';
+                        const isDevProfile = !isGerenteProfile && Boolean(
+                            app.isAdmin ||
+                            accessStr === 'dev' ||
+                            (typeof app.hasAdminAccess === 'function' && app.hasAdminAccess('dev'))
+                        );
+                        const seasonal = this._getSeasonalHomeConfig(
+                            isGerenteProfile,
+                            isDevProfile,
+                            opts?.refDate ? new Date(opts.refDate) : new Date()
+                        );
                         const isOpUser = !app.isAdmin && app.currentUser && typeof app.isUserOperador === 'function' && app.isUserOperador(app.currentUser);
-                        if (!viewApp || viewApp.classList.contains('hidden') || app.isGuest || isOpUser) {
+                        if (!viewApp || viewApp.classList.contains('hidden') || app.isGuest || (isOpUser && !seasonal.isSeasonal)) {
                             this.clearGlobalHomeTheme();
                             return;
                         }
-                        const themeId = (themeIdOverride && this.HOME_BG_THEMES[themeIdOverride]) ? themeIdOverride : this._getUserHomeThemeId();
-                        const theme = this.HOME_BG_THEMES[themeId] || this.HOME_BG_THEMES.indigo;
+
+                        const palWrap = document.getElementById('theme-color-dropdown')?.parentElement;
+                        if (palWrap) {
+                            palWrap.classList.toggle('hidden', seasonal.isSeasonal && !isGerenteProfile);
+                        }
+
+                        const theme = seasonal.isSeasonal
+                            ? (this.SEASONAL_THEMES[seasonal.mode] || this.SEASONAL_THEMES.natal)
+                            : (this.HOME_BG_THEMES[(themeIdOverride && this.HOME_BG_THEMES[themeIdOverride]) ? themeIdOverride : this._getUserHomeThemeId()] || this.HOME_BG_THEMES.indigo);
 
                         this._injectGlobalThemeStylesOnce();
                         if (theme.accentHex && typeof this.changeThemeColor === 'function') {
-                            this.changeThemeColor(theme.accentHex);
+                            this.changeThemeColor(theme.accentHex, { fromSeasonal: seasonal.isSeasonal });
                         }
                         if (theme.modalHeaderGrad) {
                             document.documentElement.style.setProperty('--portal-modal-header', theme.modalHeaderGrad);
                         }
                         document.body.dataset.portalTheme = theme.id;
+                        if (seasonal.isSeasonal) {
+                            document.body.dataset.seasonalActive = seasonal.mode;
+                        } else {
+                            try { delete document.body.dataset.seasonalActive; } catch (e) {}
+                        }
 
                         let bgEl = document.getElementById('portal-global-theme-bg');
                         if (!bgEl) {
@@ -74812,12 +75956,34 @@ Object.assign(app.ui, {
                             bgEl.id = 'portal-global-theme-bg';
                             document.body.insertBefore(bgEl, document.body.firstChild);
                         }
+                        const extraAmbient = seasonal.mode === 'natal' ? `
+                            <span class="portal-snow-dot w-2 h-2 left-[5%]" style="animation-duration:12s; animation-delay:-2s;"></span>
+                            <span class="portal-snow-dot w-1.5 h-1.5 left-[14%]" style="animation-duration:15s; animation-delay:-7s;"></span>
+                            <span class="portal-snow-dot w-2.5 h-2.5 left-[26%]" style="animation-duration:14s; animation-delay:-4s;"></span>
+                            <span class="portal-snow-dot w-1.5 h-1.5 left-[39%]" style="animation-duration:11s; animation-delay:-9s;"></span>
+                            <span class="portal-snow-dot w-2 h-2 left-[52%]" style="animation-duration:16s; animation-delay:-5s;"></span>
+                            <span class="portal-snow-dot w-1.5 h-1.5 left-[64%]" style="animation-duration:13s; animation-delay:-1s;"></span>
+                            <span class="portal-snow-dot w-2.5 h-2.5 left-[78%]" style="animation-duration:14.5s; animation-delay:-8s;"></span>
+                            <span class="portal-snow-dot w-2 h-2 left-[91%]" style="animation-duration:12.5s; animation-delay:-3s;"></span>
+                        ` : (seasonal.mode === 'ano_novo' ? `
+                            <i class="fa-solid fa-star portal-star-spark text-[10px] left-[7%] top-[18%]" style="animation-duration:3.2s; animation-delay:-0.6s;"></i>
+                            <i class="fa-solid fa-wand-magic-sparkles portal-star-spark text-[12px] left-[21%] top-[72%]" style="animation-duration:3.8s; animation-delay:-1.9s;"></i>
+                            <i class="fa-solid fa-star portal-star-spark text-[9px] left-[36%] top-[28%]" style="animation-duration:2.9s; animation-delay:-1.2s;"></i>
+                            <i class="fa-solid fa-star portal-star-spark text-[11px] left-[54%] top-[82%]" style="animation-duration:3.5s; animation-delay:-2.3s;"></i>
+                            <i class="fa-solid fa-wand-magic-sparkles portal-star-spark text-[13px] left-[73%] top-[22%]" style="animation-duration:4.1s; animation-delay:-0.9s;"></i>
+                            <i class="fa-solid fa-star portal-star-spark text-[10px] left-[88%] top-[64%]" style="animation-duration:3.3s; animation-delay:-1.5s;"></i>
+                        ` : '');
+
                         bgEl.className = `fixed inset-0 pointer-events-none z-0 overflow-hidden transition-all duration-500 ${theme.canvas}`;
                         bgEl.innerHTML = `
                             <div class="absolute -top-32 -left-32 w-[32rem] h-[32rem] rounded-full ${theme.orb1} blur-3xl"></div>
                             <div class="absolute -bottom-32 -right-32 w-[32rem] h-[32rem] rounded-full ${theme.orb2} blur-3xl"></div>
                             <div class="hidden lg:block absolute top-1/3 right-1/4 w-80 h-80 rounded-full ${theme.orb1} blur-3xl opacity-60"></div>
+                            ${extraAmbient}
                         `;
+                        if (app.mintZenTeste && typeof app.mintZenTeste.updateRailSeasonalDecor === 'function') {
+                            app.mintZenTeste.updateRailSeasonalDecor(seasonal.isSeasonal ? seasonal.mode : '');
+                        }
                     },
 
                     _getUserHomeThemeId() {
@@ -74830,6 +75996,10 @@ Object.assign(app.ui, {
                     },
 
                     setUserHomeTheme(themeId) {
+                        const currentUser = app.currentUser || {};
+                        const isGerenteProfile = String(currentUser.tipoAcesso || '').trim().toLowerCase() === 'gerente';
+                        const seasonal = this._getSeasonalHomeConfig(isGerenteProfile, false);
+                        if (seasonal.isSeasonal) return;
                         if (!this.HOME_BG_THEMES[themeId]) return;
                         const mat = String(app.currentUser?.matricula || (app.isAdmin ? 'admin' : 'guest')).trim();
                         try {
@@ -74842,7 +76012,7 @@ Object.assign(app.ui, {
                                 app.storage.saveUserByMatricula(mat, { homeTheme: themeId }).catch(() => {});
                             }
                         }
-                        this.applyGlobalHomeTheme(themeId);
+                        this.applyGlobalHomeTheme(themeId, opts);
                         this.applyLoginTheme(themeId);
                         const container = document.getElementById('view-container-home');
                         if (container) this.renderView_Home(container);
@@ -75457,15 +76627,121 @@ Object.assign(app.ui, {
                         `;
                     },
 
-                    renderView_Home(container) {
+                    _resolveAutoSeasonalHome(refDate = new Date()) {
+                        const dt = refDate instanceof Date ? refDate : new Date(refDate);
+                        if (isNaN(dt.getTime())) return 'normal';
+                        const m = dt.getMonth();
+                        const d = dt.getDate();
+                        if (m === 11 && d >= 21 && d <= 25) return 'natal';
+                        if ((m === 11 && d >= 26) || (m === 0 && d <= 4)) return 'ano_novo';
+                        return 'normal';
+                    },
+
+                    _getSeasonalHomeConfig(isGerenteProfile, isDevProfile, refDate = new Date()) {
+                        const dt = refDate instanceof Date ? refDate : new Date(refDate);
+                        const autoMode = this._resolveAutoSeasonalHome(dt);
+                        if (isGerenteProfile) {
+                            return { mode: 'normal', autoMode, override: 'normal', isSeasonal: false, nextYear: dt.getMonth() === 0 ? dt.getFullYear() : dt.getFullYear() + 1 };
+                        }
+                        let override = 'auto';
+                        if (isDevProfile) {
+                            try {
+                                const saved = localStorage.getItem('soft_home_seasonal_override') || 'auto';
+                                if (['auto', 'natal', 'ano_novo', 'normal'].includes(saved)) override = saved;
+                            } catch (e) {}
+                        }
+                        const mode = (override && override !== 'auto') ? override : autoMode;
+                        const nextYear = dt.getMonth() === 0 ? dt.getFullYear() : dt.getFullYear() + 1;
+                        return { mode, autoMode, override, isSeasonal: mode === 'natal' || mode === 'ano_novo', nextYear };
+                    },
+
+                    setDevSeasonalHomePreview(mode) {
+                        const valid = ['auto', 'natal', 'ano_novo', 'normal'].includes(mode) ? mode : 'auto';
+                        try { localStorage.setItem('soft_home_seasonal_override', valid); } catch (e) {}
+                        this.applyGlobalHomeTheme();
+                        const hc = document.getElementById('view-container-home');
+                        if (hc) this.renderView_Home(hc);
+                    },
+
+                    renderView_Home(container, opts = {}) {
                         const currentUser = app.currentUser || { matricula: 'admin', nome: 'Administrador', tipoAcesso: 'Dev' };
-                        const isGerenteProfile = String(currentUser.tipoAcesso || '').trim().toLowerCase() === 'gerente';
+                        const accessStr = String(currentUser.tipoAcesso || '').trim().toLowerCase();
+                        const isGerenteProfile = accessStr === 'gerente';
+                        const isDevProfile = !isGerenteProfile && Boolean(
+                            app.isAdmin ||
+                            accessStr === 'dev' ||
+                            (typeof app.hasAdminAccess === 'function' && app.hasAdminAccess('dev'))
+                        );
                         const userTabs = app.isAdmin ? null : this.getEffectiveUserTabs(currentUser);
                         const esc = app.utils.escapeHtml;
                         const themeId = this._getUserHomeThemeId();
                         const theme = this.HOME_BG_THEMES[themeId] || this.HOME_BG_THEMES.indigo;
                         const isDarkMode = document.documentElement.classList.contains('dark');
-                        const isLight = !isDarkMode && Boolean(theme.isLightHero);
+                        const seasonal = this._getSeasonalHomeConfig(isGerenteProfile, isDevProfile, opts?.refDate ? new Date(opts.refDate) : new Date());
+                        const isNatal = seasonal.mode === 'natal';
+                        const isAnoNovo = seasonal.mode === 'ano_novo';
+                        const isLight = !seasonal.isSeasonal && !isDarkMode && Boolean(theme.isLightHero);
+
+                        const heroCls = isNatal
+                            ? 'bg-gradient-to-r from-[#092919] via-[#134e2e] to-[#63141f] text-white border-emerald-500/45 shadow-emerald-950/25'
+                            : (isAnoNovo
+                                ? 'bg-gradient-to-r from-[#070b1a] via-[#151e3b] to-[#362308] text-white border-amber-400/50 shadow-amber-950/30'
+                                : theme.hero);
+                        const heroTitleGrad = isNatal
+                            ? 'from-amber-200 via-white to-emerald-200'
+                            : (isAnoNovo ? 'from-amber-200 via-yellow-100 to-amber-300' : theme.titleGrad);
+                        const seasonalOrb1 = isNatal ? 'bg-emerald-400/22' : (isAnoNovo ? 'bg-amber-400/22' : theme.orb1);
+                        const seasonalOrb2 = isNatal ? 'bg-rose-400/22' : (isAnoNovo ? 'bg-yellow-300/18' : theme.orb2);
+
+                        const seasonalDecorHtml = isNatal ? `
+                            <style id="home-seasonal-css">
+                                @keyframes homeSnowFall {
+                                    0% { transform: translateY(-14px) translateX(0); opacity: 0; }
+                                    18% { opacity: 0.85; }
+                                    85% { opacity: 0.75; }
+                                    100% { transform: translateY(230px) translateX(14px); opacity: 0; }
+                                }
+                                .home-snow-dot { position: absolute; top: -10px; border-radius: 9999px; background: rgba(255,255,255,0.88); box-shadow: 0 0 6px rgba(255,255,255,0.65); animation: homeSnowFall linear infinite; pointer-events: none; }
+                            </style>
+                            <div class="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-emerald-400 via-amber-300 to-rose-400 opacity-90"></div>
+                            <span class="home-snow-dot w-1.5 h-1.5 left-[7%]" style="animation-duration:7.5s; animation-delay:-1s;"></span>
+                            <span class="home-snow-dot w-2 h-2 left-[18%]" style="animation-duration:9.2s; animation-delay:-4s;"></span>
+                            <span class="home-snow-dot w-1 h-1 left-[29%]" style="animation-duration:6.8s; animation-delay:-2s;"></span>
+                            <span class="home-snow-dot w-1.5 h-1.5 left-[44%]" style="animation-duration:8.4s; animation-delay:-5s;"></span>
+                            <span class="home-snow-dot w-2 h-2 left-[58%]" style="animation-duration:10s; animation-delay:-3s;"></span>
+                            <span class="home-snow-dot w-1 h-1 left-[71%]" style="animation-duration:7.1s; animation-delay:-6s;"></span>
+                            <span class="home-snow-dot w-1.5 h-1.5 left-[84%]" style="animation-duration:8.8s; animation-delay:-1.5s;"></span>
+                            <span class="home-snow-dot w-2 h-2 left-[93%]" style="animation-duration:9.5s; animation-delay:-4.5s;"></span>
+                        ` : (isAnoNovo ? `
+                            <style id="home-seasonal-css">
+                                @keyframes homeSparkleTwinkle {
+                                    0%, 100% { transform: scale(0.65) translateY(0); opacity: 0.25; }
+                                    50% { transform: scale(1.25) translateY(-6px); opacity: 0.95; }
+                                }
+                                .home-spark-star { position: absolute; color: #fde68a; text-shadow: 0 0 10px rgba(251, 191, 36, 0.85); animation: homeSparkleTwinkle ease-in-out infinite; pointer-events: none; }
+                            </style>
+                            <div class="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-amber-300 via-yellow-100 to-amber-500 opacity-95"></div>
+                            <i class="fa-solid fa-star home-spark-star text-[9px] left-[9%] top-[16%]" style="animation-duration:2.8s; animation-delay:-0.5s;"></i>
+                            <i class="fa-solid fa-wand-magic-sparkles home-spark-star text-[11px] left-[24%] bottom-[18%]" style="animation-duration:3.4s; animation-delay:-1.7s;"></i>
+                            <i class="fa-solid fa-star home-spark-star text-[8px] left-[46%] top-[12%]" style="animation-duration:2.5s; animation-delay:-1.1s;"></i>
+                            <i class="fa-solid fa-star home-spark-star text-[10px] left-[66%] bottom-[22%]" style="animation-duration:3.1s; animation-delay:-2.1s;"></i>
+                            <i class="fa-solid fa-wand-magic-sparkles home-spark-star text-[12px] left-[81%] top-[20%]" style="animation-duration:3.6s; animation-delay:-0.9s;"></i>
+                            <i class="fa-solid fa-star home-spark-star text-[9px] left-[92%] bottom-[16%]" style="animation-duration:2.9s; animation-delay:-1.4s;"></i>
+                        ` : '');
+
+                        const badgeIconHtml = isNatal
+                            ? '<i class="fa-solid fa-snowflake text-[11px]"></i>'
+                            : (isAnoNovo ? '<i class="fa-solid fa-champagne-glasses text-[11px]"></i>' : '<i class="fa-solid fa-award text-[11px]"></i>');
+                        const badgeIconStyle = isNatal
+                            ? 'background: linear-gradient(135deg, #16a34a, #dc2626);'
+                            : (isAnoNovo
+                                ? 'background: linear-gradient(135deg, #d97706, #f59e0b);'
+                                : 'background: linear-gradient(135deg, var(--theme-color), rgba(var(--theme-r), var(--theme-g), var(--theme-b), 0.72));');
+                        const badgeTextHtml = isNatal
+                            ? `Boas Festas &bull; <span class="font-black bg-clip-text text-transparent bg-gradient-to-r ${heroTitleGrad}">Feliz Natal</span>`
+                            : (isAnoNovo
+                                ? `Boas Festas &bull; <span class="font-black bg-clip-text text-transparent bg-gradient-to-r ${heroTitleGrad}">Feliz Ano Novo ${seasonal.nextYear}</span>`
+                                : `Seja bem-vindo ao <span class="font-black bg-clip-text text-transparent bg-gradient-to-r ${heroTitleGrad}">Portal de Qualidade &amp; Treinamento</span>`);
 
                         const allSystemTabs = this.getAllSystemTabs();
                         const searchableTabs = allSystemTabs.filter(t => {
@@ -75478,26 +76754,26 @@ Object.assign(app.ui, {
                             ? app.notifications.buildIndicatorsAlertCardHtml()
                             : '';
 
-                        this.applyGlobalHomeTheme(themeId);
+                        this.applyGlobalHomeTheme(themeId, opts);
                         container.innerHTML = `
-                            <div class="w-full space-y-5 relative">
+                            <div class="w-full space-y-5 relative" data-home-seasonal="${seasonal.mode}">
                                 <div class="relative z-10 space-y-5">
                                     <div id="home-ind-alert-slot">${indAlertHomeHtml}</div>
 
-                                    <!-- Cabeçalho Hero Preservado + Busca ao Vivo -->
-                                    <div class="relative rounded-3xl ${theme.hero} p-6 sm:p-8 shadow-xl border transition-all duration-300">
+                                    <!-- Cabeçalho Hero Preservado + Tema Sazonal (exceto Gerente) + Busca ao Vivo -->
+                                    <div id="home-hero-card" class="relative rounded-3xl ${heroCls} p-6 sm:p-8 shadow-xl border transition-all duration-300">
                                         <div class="relative z-10 flex flex-col lg:flex-row lg:items-start justify-between gap-6">
                                             <div class="max-w-5xl w-full flex-1 min-w-0">
                                                 <div class="flex flex-wrap items-center gap-x-4 gap-y-2.5 mb-4">
                                                     <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
-                                                        Olá, <span class="bg-clip-text text-transparent bg-gradient-to-r ${theme.titleGrad}">${esc(currentUser.nome || 'Colaborador')}</span>
+                                                        Olá, <span class="bg-clip-text text-transparent bg-gradient-to-r ${heroTitleGrad}">${esc(currentUser.nome || 'Colaborador')}</span>
                                                     </h1>
                                                     <div class="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-2xl border backdrop-blur-md shadow-sm transition-all ${isLight ? 'bg-white/75 border-slate-200/80 text-slate-700 dark:bg-white/10 dark:border-white/15 dark:text-slate-100' : 'bg-white/[0.09] border-white/15 text-slate-100'}">
-                                                        <span class="w-6 h-6 rounded-xl flex items-center justify-center shrink-0 text-white shadow-sm" style="background: linear-gradient(135deg, var(--theme-color), rgba(var(--theme-r), var(--theme-g), var(--theme-b), 0.72));">
-                                                            <i class="fa-solid fa-award text-[11px]"></i>
+                                                        <span class="w-6 h-6 rounded-xl flex items-center justify-center shrink-0 text-white shadow-sm" style="${badgeIconStyle}">
+                                                            ${badgeIconHtml}
                                                         </span>
                                                         <p class="text-xs sm:text-sm font-semibold tracking-tight leading-snug">
-                                                            Seja bem-vindo ao <span class="font-black bg-clip-text text-transparent bg-gradient-to-r ${theme.titleGrad}">Portal de Qualidade &amp; Treinamento</span>
+                                                            ${badgeTextHtml}
                                                         </p>
                                                     </div>
                                                 </div>
@@ -75519,8 +76795,16 @@ Object.assign(app.ui, {
                                                 </div>
                                             </div>
 
-                                            <!-- Toggle Modo Claro / Escuro no canto direito -->
-                                            <div class="shrink-0 self-end lg:self-start flex items-center">
+                                            <!-- Controles do canto direito: Seletor Sazonal (Dev) + Modo Claro/Escuro -->
+                                            <div class="shrink-0 self-end lg:self-start flex flex-wrap items-center justify-end gap-2">
+                                                ${isDevProfile ? `
+                                                <div id="home-dev-seasonal-switcher" class="inline-flex items-center p-1 rounded-2xl border backdrop-blur-md shadow-sm bg-white/10 border-white/15" role="group" aria-label="Preview de tema sazonal (Dev)">
+                                                    <button type="button" onclick="app.ui.setDevSeasonalHomePreview('auto')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${seasonal.override === 'auto' ? 'bg-white text-slate-900 shadow-sm' : 'text-white/75 hover:text-white hover:bg-white/10'}" title="Seguir calendário automático (Natal de 21/12 a 25/12, Ano Novo de 26/12 a 04/01)">Auto</button>
+                                                    <button type="button" onclick="app.ui.setDevSeasonalHomePreview('natal')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer inline-flex items-center gap-1 ${seasonal.override === 'natal' ? 'bg-emerald-500 text-white shadow-sm' : 'text-white/75 hover:text-white hover:bg-white/10'}" title="Visualizar tema de Natal"><i class="fa-solid fa-snowflake text-[10px]"></i> Natal</button>
+                                                    <button type="button" onclick="app.ui.setDevSeasonalHomePreview('ano_novo')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer inline-flex items-center gap-1 ${seasonal.override === 'ano_novo' ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-white/75 hover:text-white hover:bg-white/10'}" title="Visualizar tema de Ano Novo"><i class="fa-solid fa-champagne-glasses text-[10px]"></i> Ano Novo</button>
+                                                    <button type="button" onclick="app.ui.setDevSeasonalHomePreview('normal')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${seasonal.override === 'normal' ? 'bg-slate-900 text-white shadow-sm' : 'text-white/75 hover:text-white hover:bg-white/10'}" title="Visualizar padrão sem tema festivo">Padrão</button>
+                                                </div>
+                                                ` : ''}
                                                 ${(() => {
                                                     const toggleScript = "if(!document.documentElement.classList.contains('dark'))return; const cb=document.getElementById('theme-checkbox'); if(cb) cb.checked=true; app.ui.toggleTheme(); if(app.mintZenTeste?.refreshRailUtilities) setTimeout(()=>app.mintZenTeste.refreshRailUtilities(),60);";
                                                     const toggleDarkScript = "if(document.documentElement.classList.contains('dark'))return; const cb=document.getElementById('theme-checkbox'); if(cb) cb.checked=false; app.ui.toggleTheme(); if(app.mintZenTeste?.refreshRailUtilities) setTimeout(()=>app.mintZenTeste.refreshRailUtilities(),60);";
@@ -75539,9 +76823,12 @@ Object.assign(app.ui, {
                                             </div>
                                         </div>
 
-                                        <!-- Grafismo decorativo -->
-                                        <div class="absolute -right-12 -bottom-12 w-96 h-96 ${theme.orb1} rounded-full blur-3xl pointer-events-none"></div>
-                                        <div class="absolute right-32 -top-12 w-64 h-64 ${theme.orb2} rounded-full blur-2xl pointer-events-none"></div>
+                                        <!-- Camada Decorativa Isolada (não corta o dropdown da busca) -->
+                                        <div class="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none">
+                                            <div class="absolute -right-12 -bottom-12 w-96 h-96 ${seasonalOrb1} rounded-full blur-3xl"></div>
+                                            <div class="absolute right-32 -top-12 w-64 h-64 ${seasonalOrb2} rounded-full blur-2xl"></div>
+                                            ${seasonalDecorHtml}
+                                        </div>
                                     </div>
 
                                     ${!isGerenteProfile ? `
@@ -75595,8 +76882,9 @@ Object.assign(app.ui, {
                                     <!-- Ata Diária Integrada na Aba Inicial -->
                                     <div id="home-ata-diaria-slot"></div>
 
-                                    <!-- Personalização de Tema de Fundo por Usuário -->
-                                    <div class="rounded-3xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/80 dark:border-slate-800 shadow-sm p-5">
+                                    <!-- Personalização de Tema de Fundo por Usuário (oculta durante período sazonal) -->
+                                    ${seasonal.isSeasonal ? '' : `
+                                    <div id="home-user-theme-picker" class="rounded-3xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/80 dark:border-slate-800 shadow-sm p-5">
                                         <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
                                             <div class="flex items-center gap-2">
                                                 <span class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center text-sm"><i class="fa-solid fa-palette"></i></span>
@@ -75624,7 +76912,7 @@ Object.assign(app.ui, {
                                                 `;
                                             }).join('')}
                                         </div>
-                                    </div>
+                                    </div>`}
 
                                     <!-- Calendário Interativo + Próximos Feriados -->
                                     <div id="home-calendar-slot"></div>
@@ -90800,6 +92088,7 @@ app.mintZenTeste = {
             'legal': 'scale',
             'registrar_acao': 'plus-circle',
             'laudos_atendimento': 'file-signature',
+            'calibragem_audio': 'headphones',
             'perfil': 'user'
         };
         return icons[tabId] || 'circle-dot';
@@ -91236,6 +92525,63 @@ app.mintZenTeste = {
         return visible;
     },
 
+    updateRailSeasonalDecor(modeOverride = null) {
+        const rail = document.getElementById('mz-global-icon-rail');
+        if (!rail) return;
+        const mode = (modeOverride !== null && modeOverride !== undefined)
+            ? String(modeOverride)
+            : String(document.body?.dataset?.seasonalActive || '');
+
+        let decorEl = document.getElementById('rail-seasonal-decor');
+        if (mode !== 'natal' && mode !== 'ano_novo') {
+            if (decorEl) decorEl.remove();
+            return;
+        }
+        if (!decorEl) {
+            decorEl = document.createElement('div');
+            decorEl.id = 'rail-seasonal-decor';
+            decorEl.className = 'absolute inset-0 rounded-[24px] overflow-hidden pointer-events-none z-0';
+            rail.insertBefore(decorEl, rail.firstChild);
+        }
+
+        if (mode === 'natal') {
+            const bulbsTop = ['left:12px;top:3px;color:#ef4444;', 'left:24px;top:2px;color:#22c55e;', 'right:24px;top:2px;color:#f59e0b;', 'right:12px;top:3px;color:#38bdf8;'];
+            const colors = ['#ef4444', '#22c55e', '#f59e0b', '#38bdf8'];
+            let sideBulbs = '';
+            for (let i = 0; i < 8; i++) {
+                const topPct = 8 + i * 11.5;
+                const cL = colors[i % colors.length];
+                const cR = colors[(i + 2) % colors.length];
+                const clsL = (i % 2 === 0) ? 'rail-pisca-a' : 'rail-pisca-b';
+                const clsR = (i % 2 === 0) ? 'rail-pisca-b' : 'rail-pisca-a';
+                sideBulbs += `<span class="rail-pisca-bulb ${clsL}" style="left:1.5px;top:${topPct}%;background:${cL};color:${cL};"></span>`;
+                sideBulbs += `<span class="rail-pisca-bulb ${clsR}" style="right:1.5px;top:${topPct + 4}%;background:${cR};color:${cR};"></span>`;
+            }
+            const topHtml = bulbsTop.map((st, idx) => `<span class="rail-pisca-bulb ${idx % 2 === 0 ? 'rail-pisca-a' : 'rail-pisca-b'}" style="${st}background:currentColor;"></span>`).join('');
+            decorEl.innerHTML = `
+                <div class="absolute inset-x-3 top-0 h-[3px] rounded-b-full bg-gradient-to-r from-emerald-700 via-green-600 to-rose-700 opacity-85"></div>
+                <div class="rail-pisca-wire-left"></div>
+                <div class="rail-pisca-wire-right"></div>
+                ${topHtml}
+                ${sideBulbs}
+            `;
+        } else {
+            decorEl.innerHTML = `
+                <div class="rail-gold-cap-top"></div>
+                <div class="rail-gold-cap-bottom"></div>
+                <div class="rail-gold-frame-glow"></div>
+                <div class="rail-gold-frame"></div>
+                <div class="rail-gold-clasp"></div>
+                <div class="rail-gold-inner-stitch" style="left:6px;"></div>
+                <div class="rail-gold-inner-stitch" style="right:6px;"></div>
+                <i class="fa-solid fa-star portal-star-spark" style="position:absolute;left:5px;top:14%;font-size:7px;"></i>
+                <i class="fa-solid fa-star portal-star-spark" style="position:absolute;right:5px;top:36%;font-size:7px;animation-delay:-0.9s;"></i>
+                <i class="fa-solid fa-star portal-star-spark" style="position:absolute;left:5px;top:64%;font-size:6px;animation-delay:-1.7s;"></i>
+                <i class="fa-solid fa-star portal-star-spark" style="position:absolute;right:5px;bottom:14%;font-size:7px;animation-delay:-2.3s;"></i>
+            `;
+        }
+    },
+
     syncGlobalPortalTheme(menusArg = null) {
         this.injectStylesOnce();
         if (menusArg && Array.isArray(menusArg)) {
@@ -91397,6 +92743,7 @@ app.mintZenTeste = {
             </div>
         `;
         if (!existingRail) document.body.appendChild(rail);
+        this.updateRailSeasonalDecor();
         this.refreshRailUtilities();
 
         const headerEl = document.querySelector('#view-app > header');
