@@ -3518,12 +3518,28 @@ storage: {
                     return str.trim();
                 },
 
-                getTempoCasaDoOperador(nomePesquisa) {
-                    const tc = app.config && app.config.tempoDeCasa;
-                    if (!tc) return null;
+                _getActiveAnaliseScope(dataOverride = null) {
+                    const cons = (dataOverride && typeof dataOverride === 'object')
+                        ? dataOverride
+                        : (app.analiseCSVDinamicoData?.consolidado || app.analiseCSVDinamicoData?._pendingOptionalBases || app.ui?._cachedQTPayload?.data || null);
+                    return cons;
+                },
+
+                _isApresentacaoScope() {
+                    return app.currentTab === 'analise_csv_dinamico' || app.currentTab === 'qualidade_treinamento';
+                },
+
+                getTempoCasaDoOperador(nomePesquisa, dataOverride = null) {
+                    const scopeCons = dataOverride || (this._isApresentacaoScope() ? this._getActiveAnaliseScope() : null);
+                    const inScopedAnalise = Boolean(dataOverride || this._isApresentacaoScope());
+                    const tc = inScopedAnalise
+                        ? (scopeCons && (scopeCons.rhTempoMap || scopeCons.rhSnapshot) ? (scopeCons.rhTempoMap || scopeCons.rhSnapshot) : null)
+                        : (app.config && app.config.tempoDeCasa);
+                    if (!tc || Object.keys(tc).length === 0) return null;
 
                     const usersArr = Array.isArray(app.users) ? app.users : [];
                     const aliasesObj = app.config && app.config.aliases ? app.config.aliases : null;
+                    const rhMatLocal = inScopedAnalise ? (scopeCons?.rhMatriculaPorNome || null) : (app.config?.rhMatriculaPorNome || null);
                     const tcLen = Object.keys(tc).length;
                     const alLen = aliasesObj ? Object.keys(aliasesObj).length : 0;
 
@@ -3531,6 +3547,7 @@ storage: {
                         !this._tcCache ||
                         this._tcCache.tc !== tc ||
                         this._tcCache.tcLen !== tcLen ||
+                        this._tcCache.rhMatLocal !== rhMatLocal ||
                         this._tcCache.aliases !== aliasesObj ||
                         this._tcCache.alLen !== alLen ||
                         this._tcCache.usersRef !== usersArr ||
@@ -3544,6 +3561,7 @@ storage: {
                         this._tcCache = {
                             tc,
                             tcLen,
+                            rhMatLocal,
                             aliases: aliasesObj,
                             alLen,
                             usersRef: usersArr,
@@ -3563,6 +3581,8 @@ storage: {
                     // 1. Tenta achar direto se o RH salvou pelo nome exato
                     if (tc[nomeStr] !== undefined) {
                         out = tc[nomeStr];
+                    } else if (rhMatLocal && rhMatLocal[nomeStr] && tc[rhMatLocal[nomeStr]] !== undefined) {
+                        out = tc[rhMatLocal[nomeStr]];
                     } else {
                         // 2. Tenta achar via Alias Global de vínculos criados
                         const matriculaAlias = aliasesObj && aliasesObj[nomeStr];
@@ -3666,9 +3686,15 @@ storage: {
                     return null;
                 },
 
-                mapearMatriculasDaSessao() {
-                    const rhMat = app.config && app.config.rhMatriculaPorNome ? app.config.rhMatriculaPorNome : null;
-                    const rhNome = app.config && app.config.rhNomePorMatricula ? app.config.rhNomePorMatricula : null;
+                mapearMatriculasDaSessao(dataOverride = null) {
+                    const scopeCons = dataOverride || (this._isApresentacaoScope() ? this._getActiveAnaliseScope() : null);
+                    const inScopedAnalise = Boolean(dataOverride || this._isApresentacaoScope());
+                    const rhMat = inScopedAnalise
+                        ? (scopeCons?.rhMatriculaPorNome || null)
+                        : (app.config && app.config.rhMatriculaPorNome ? app.config.rhMatriculaPorNome : null);
+                    const rhNome = inScopedAnalise
+                        ? (scopeCons?.rhNomePorMatricula || null)
+                        : (app.config && app.config.rhNomePorMatricula ? app.config.rhNomePorMatricula : null);
                     const rels = (app.analiseCSVDinamicoData && Array.isArray(app.analiseCSVDinamicoData.relatorios)) ? app.analiseCSVDinamicoData.relatorios : null;
                     const usersArr = Array.isArray(app.users) ? app.users : null;
                     const aliasesObj = app.config && app.config.aliases ? app.config.aliases : null;
@@ -3827,7 +3853,7 @@ storage: {
                 },
 
                 getTMADoOperador(nomePesquisa, snapshotOverride) {
-                    const store = snapshotOverride || (app.analiseCSVDinamicoData?.consolidado?.tmaSnapshot) || (app.ui?._cachedQTPayload?.data?.tmaSnapshot) || app.config?.tmaData;
+                    const store = snapshotOverride || (app.analiseCSVDinamicoData?.consolidado?.tmaSnapshot) || (app.analiseCSVDinamicoData?._pendingOptionalBases?.tmaSnapshot) || (app.ui?._cachedQTPayload?.data?.tmaSnapshot) || null;
                     if (!store) return null;
                     const storeKeys = Object.keys(store);
                     if (storeKeys.length === 0) return null;
@@ -4097,7 +4123,7 @@ storage: {
 
                     const qc = (app.ui && typeof app.ui.getQuadCfg === 'function') ? app.ui.getQuadCfg() : { q1: 90, q2: 80, q3: 70 };
                     const matCfg = (data && Array.isArray(data.matConfig) && data.matConfig.length > 0) ? data.matConfig : null;
-                    const tmaSnap = (data && data.tmaSnapshot) || (app.config && app.config.tmaData && Object.keys(app.config.tmaData).length > 0 ? app.config.tmaData : null);
+                    const tmaSnap = (data && data.tmaSnapshot) || null;
                     const rhSnap = (data && data.rhSnapshot) || null;
 
                     const mkBucket = (label) => ({
@@ -4280,17 +4306,20 @@ storage: {
                     };
                 },
 
-                reconciliarBaseTMAComRH(targetStore, force = false) {
-                    const store = targetStore || (app.config && app.config.tmaData) || (app.analiseCSVDinamicoData?.consolidado?.tmaSnapshot);
+                reconciliarBaseTMAComRH(targetStore, force = false, targetData = null) {
+                    const scopeCons = targetData || app.analiseCSVDinamicoData?.consolidado || app.analiseCSVDinamicoData?._pendingOptionalBases || app.ui?._cachedQTPayload?.data || null;
+                    const store = targetStore || (scopeCons && scopeCons.tmaSnapshot) || null;
                     if (!store) return { cruzados: 0, total: 0 };
                     const chaves = Object.keys(store);
                     if (chaves.length === 0) return { cruzados: 0, total: 0 };
 
-                    const consolidado = app.analiseCSVDinamicoData?.consolidado || null;
+                    const consolidado = app.analiseCSVDinamicoData?.consolidado || scopeCons || null;
                     const operadoresConsolidado = consolidado?.operadores || {};
                     const opsNomes = Object.keys(operadoresConsolidado);
                     const usersLen = Array.isArray(app.users) ? app.users.length : 0;
-                    const rhNomeLen = (app.config && app.config.rhNomePorMatricula) ? Object.keys(app.config.rhNomePorMatricula).length : 0;
+                    const activeRhNome = scopeCons?.rhNomePorMatricula || null;
+                    const activeRhMat = scopeCons?.rhMatriculaPorNome || null;
+                    const rhNomeLen = activeRhNome ? Object.keys(activeRhNome).length : 0;
                     const qtPayload = app.ui?._cachedQTPayload?.data || null;
 
                     if (
@@ -4329,12 +4358,12 @@ storage: {
                         let mat = entry.mat ? String(entry.mat).trim() : '';
                         let nome = entry.nome ? String(entry.nome).trim() : '';
 
-                        // 1. Se tem matrícula mas não tem nome (ou nome genérico), resgata nome pelo RH
+                        // 1. Se tem matrícula mas não tem nome (ou nome genérico), resgata nome pelo RH da apresentação
                         if (mat && (!nome || nome === 'Não Identificado' || nome === '')) {
-                            const nRH = (app.config && app.config.rhNomePorMatricula && (
-                                app.config.rhNomePorMatricula[mat] ||
-                                app.config.rhNomePorMatricula[mat.replace(/^0+/, '')] ||
-                                app.config.rhNomePorMatricula[mat.padStart(6, '0')]
+                            const nRH = (activeRhNome && (
+                                activeRhNome[mat] ||
+                                activeRhNome[mat.replace(/^0+/, '')] ||
+                                activeRhNome[mat.padStart(6, '0')]
                             )) || (mapaSessao.matParaNome[mat] || mapaSessao.matParaNome[mat.replace(/^0+/, '')]);
 
                             if (nRH) {
@@ -4343,12 +4372,12 @@ storage: {
                             }
                         }
 
-                        // 2. Se tem nome mas não tem matrícula, resgata matrícula pelo RH
+                        // 2. Se tem nome mas não tem matrícula, resgata matrícula pelo RH da apresentação
                         if (nome && !mat) {
                             const normN = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
-                            const mRH = (app.config && app.config.rhMatriculaPorNome && (
-                                app.config.rhMatriculaPorNome[nome] ||
-                                app.config.rhMatriculaPorNome[normN]
+                            const mRH = (activeRhMat && (
+                                activeRhMat[nome] ||
+                                activeRhMat[normN]
                             )) || (mapaSessao.nomeParaMat[nome] || mapaSessao.nomeParaMat[normN]);
 
                             if (mRH) {
@@ -4412,16 +4441,12 @@ storage: {
                         }
                     });
 
-                    // Sincroniza app.config.tmaData e os snapshots
-                    if (app.config) {
-                        if (!app.config.tmaData) app.config.tmaData = {};
-                        Object.assign(app.config.tmaData, store);
-                    }
+                    // Sincroniza exclusivamente nos snapshots da apresentação ativa (nunca em app.config global)
                     if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
-                        app.analiseCSVDinamicoData.consolidado.tmaSnapshot = { ...(app.config?.tmaData || {}), ...store };
+                        app.analiseCSVDinamicoData.consolidado.tmaSnapshot = { ...(app.analiseCSVDinamicoData.consolidado.tmaSnapshot || {}), ...store };
                     }
                     if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
-                        app.ui._cachedQTPayload.data.tmaSnapshot = { ...(app.config?.tmaData || {}), ...store };
+                        app.ui._cachedQTPayload.data.tmaSnapshot = { ...(app.ui._cachedQTPayload.data.tmaSnapshot || {}), ...store };
                     }
 
                     const resObj = { cruzados, total: uniqueEntries.length };
@@ -4734,16 +4759,16 @@ storage: {
 
                 computeQualidadeSatisfacaoStats(data, opts = {}) {
                     if (!data || !data.operadores) return null;
-                    const npsSnap = opts.npsSnapshot || data.npsSnapshot || (app.config?.npsData && app.config.npsData.items ? app.config.npsData : null);
-                    const csatSnap = opts.csatSnapshot || data.csatSnapshot || (app.config?.csatData && app.config.csatData.items ? app.config.csatData : null);
+                    const npsSnap = opts.npsSnapshot || data.npsSnapshot || null;
+                    const csatSnap = opts.csatSnapshot || data.csatSnapshot || null;
                     const hasNPS = Boolean(npsSnap && npsSnap.items && Object.keys(npsSnap.items).length > 0);
                     const hasCSAT = Boolean(csatSnap && csatSnap.items && Object.keys(csatSnap.items).length > 0);
                     if (!hasNPS && !hasCSAT) return null;
 
                     const qc = (app.ui && typeof app.ui.getQuadCfg === 'function') ? app.ui.getQuadCfg() : { q1: 90, q2: 80, q3: 70 };
                     const metaNota = Number(opts.metaNota !== undefined ? opts.metaNota : qc.q2) || 80;
-                    const metaCSAT = Number(opts.metaCSAT !== undefined ? opts.metaCSAT : (data.metaCSAT ?? app.config?.metaCSAT ?? 80));
-                    const metaNPS = Number(opts.metaNPS !== undefined ? opts.metaNPS : (data.metaNPS ?? app.config?.metaNPS ?? 50));
+                    const metaCSAT = Number(opts.metaCSAT !== undefined ? opts.metaCSAT : (data.metaCSAT ?? 80));
+                    const metaNPS = Number(opts.metaNPS !== undefined ? opts.metaNPS : (data.metaNPS ?? 50));
 
                     let metricaAtiva = opts.metrica || app.ui?.pesquisaMetricaModo || '';
                     if (metricaAtiva === 'nps' && !hasNPS) metricaAtiva = '';
@@ -4972,14 +4997,14 @@ storage: {
 
                 computeCruzamentoTriploStats(data, opts = {}) {
                     if (!data || !data.operadores) return null;
-                    const tmaSnap = opts.tmaSnapshot || data.tmaSnapshot || (app.config?.tmaData && Object.keys(app.config.tmaData).length > 0 ? app.config.tmaData : null);
+                    const tmaSnap = opts.tmaSnapshot || data.tmaSnapshot || null;
                     if (!tmaSnap || Object.keys(tmaSnap).length === 0) return null;
                     const satStats = this.computeQualidadeSatisfacaoStats(data, opts);
                     if (!satStats || satStats.totalOps === 0) return null;
 
                     const qc = (app.ui && typeof app.ui.getQuadCfg === 'function') ? app.ui.getQuadCfg() : { q2: 80 };
                     const metaNota = Number(opts.metaNota !== undefined ? opts.metaNota : qc.q2) || 80;
-                    const metaTMA = Number(opts.metaTMA || data.metaTMA || app.config?.metaTMA || 360);
+                    const metaTMA = Number(opts.metaTMA || data.metaTMA || 360);
 
                     const arquetiposDefs = [
                         { id: 'A1', tmaOk: true, notaOk: true, pesqOk: true, titulo: 'Benchmark Sustentável', badge: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300', dot: 'bg-emerald-500', regra: 'TMA OK + Nota OK + Pesquisa OK', desc: 'Eficiência real sem perda de experiência.' },
@@ -5067,12 +5092,12 @@ storage: {
 
                 computeCap6Analytics(data, opts = {}) {
                     if (!data || !data.operadores) return null;
-                    const tmaSnap = opts.tmaSnapshot || data.tmaSnapshot || (app.config?.tmaData && Object.keys(app.config.tmaData).length > 0 ? app.config.tmaData : null);
+                    const tmaSnap = opts.tmaSnapshot || data.tmaSnapshot || null;
                     if (!tmaSnap || Object.keys(tmaSnap).length === 0) return null;
 
                     const qc = (app.ui && typeof app.ui.getQuadCfg === 'function') ? app.ui.getQuadCfg() : { q2: 80 };
                     const metaNota = Number(opts.metaNota !== undefined ? opts.metaNota : qc.q2) || 80;
-                    const metaTMA = Number(opts.metaTMA || data.metaTMA || app.config?.metaTMA || 360);
+                    const metaTMA = Number(opts.metaTMA || data.metaTMA || 360);
                     const mc = (app.ui && typeof app.ui.getMatCfg === 'function') ? app.ui.getMatCfg() : { m1: 90, m2: 180, m3: 365, nomeM1: 'BABY', nomeM2: 'Júnior', nomeM3: 'Pleno', nomeM4: 'Veterano' };
                     const localSnap = data.localSnapshot && Object.keys(data.localSnapshot).length > 0 ? data.localSnapshot : null;
                     const satStats = this.computeQualidadeSatisfacaoStats ? this.computeQualidadeSatisfacaoStats(data, opts) : null;
@@ -5100,7 +5125,7 @@ storage: {
                         const quad = this.classificarQuadranteTMA(media, tmaObj.tmaSegundos, metaNota, metaTMA);
                         if (!quad) return;
 
-                        const diasCasa = this.getTempoCasaDoOperador(op.nome);
+                        const diasCasa = this.getTempoCasaDoOperador(op.nome, data);
                         let maturidade = 'Não Mapeado';
                         if (diasCasa !== null && diasCasa !== undefined && !isNaN(Number(diasCasa))) {
                             const dNum = Number(diasCasa);
@@ -33245,7 +33270,7 @@ storage: {
                                     <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm cursor-pointer transition">
                                         <i class="fa-solid fa-upload"></i>
                                         <span>Importar Base de RH (.xlsx / .csv)</span>
-                                        <input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
+                                        <input type="file" accept=".xlsx,.xls,.csv" data-rh-scope="global" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
                                     </label>
                                 </div>
                             </div>
@@ -33297,7 +33322,7 @@ storage: {
                                     <div class="flex flex-wrap items-center gap-2">
                                         <label class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-xs transition flex items-center gap-2 cursor-pointer">
                                             <i class="fa-solid fa-upload"></i> ${cruzamento.hasFullNominalRH ? 'Atualizar Base RH' : 'Importar Base RH'}
-                                            <input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
+                                            <input type="file" accept=".xlsx,.xls,.csv" data-rh-scope="global" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
                                         </label>
                                         <button type="button" onclick="app.ui.exportarCruzamentoSetorialRHExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition flex items-center gap-2 cursor-pointer">
                                             <i class="fa-solid fa-file-excel"></i> Exportar Excel (.xlsx)
@@ -48118,8 +48143,8 @@ storage: {
 
                 openEditarTMACorteModal() {
                     const curMeta = (app.analiseCSVDinamicoData?.consolidado?.metaTMA)
+                        || (app.analiseCSVDinamicoData?._pendingOptionalBases?.metaTMA)
                         || (this._cachedQTPayload?.data?.metaTMA)
-                        || app.config?.metaTMA
                         || 360;
                     const curFmt = app.utils.formatSecondsToTMA(curMeta);
                     const modalTitle = document.getElementById('modal-title');
@@ -48172,10 +48197,9 @@ storage: {
                     if (!newSec) {
                         return this.showAlert("Valor Inválido", "Informe um TMA válido no formato HH:MM:SS, MM:SS ou segundos (ex: 00:06:00, 06:00 ou 360).", "warning");
                     }
-                    if (!app.config) app.config = {};
-                    app.config.metaTMA = newSec;
                     if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
                         app.analiseCSVDinamicoData.consolidado.metaTMA = newSec;
+                        app.analiseCSVDinamicoData._unsaved = true;
                     }
                     if (this._cachedQTPayload && this._cachedQTPayload.data) {
                         this._cachedQTPayload.data.metaTMA = newSec;
@@ -48187,9 +48211,6 @@ storage: {
                     }
                     if (typeof localforage !== 'undefined' && app.analiseCSVDinamicoData) {
                         localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                    }
-                    if (app.storage && typeof app.storage.saveConfig === 'function') {
-                        app.storage.saveConfig().catch(() => {});
                     }
 
                     const modal = document.getElementById('global-modal');
@@ -48652,16 +48673,16 @@ storage: {
                     if (isNaN(csatV) || csatV < 0 || csatV > 100 || isNaN(npsV) || npsV < -100 || npsV > 100) {
                         return this.showAlert("Valores Inválidos", "Informe % CSAT entre 0 e 100 e Score NPS entre -100 e 100.", "warning");
                     }
-                    if (!app.config) app.config = {};
-                    app.config.metaCSAT = csatV;
-                    app.config.metaNPS = npsV;
                     if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
                         app.analiseCSVDinamicoData.consolidado.metaCSAT = csatV;
                         app.analiseCSVDinamicoData.consolidado.metaNPS = npsV;
                         app.analiseCSVDinamicoData._unsaved = true;
                         if (typeof localforage !== 'undefined') localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
                     }
-                    app.storage.saveConfig().catch(() => {});
+                    if (this._cachedQTPayload && this._cachedQTPayload.data) {
+                        this._cachedQTPayload.data.metaCSAT = csatV;
+                        this._cachedQTPayload.data.metaNPS = npsV;
+                    }
                     document.getElementById('global-modal').classList.add('hidden');
                     this._refreshComMemoriaDeScroll();
                 },
@@ -50261,28 +50282,28 @@ storage: {
 
                 openGerenciarBasesModal(editingRelId = null) {
                     const data = app.analiseCSVDinamicoData;
-                    const cons = data && data.consolidado ? data.consolidado : null;
+                    const cons = (data && data.consolidado) ? data.consolidado : (data && data._pendingOptionalBases ? data._pendingOptionalBases : null);
                     const esc = this._escapeAnaliseModalHtml ? this._escapeAnaliseModalHtml : (v => String(v ?? ''));
 
                     const rhStore = (cons && cons.rhSnapshot && Object.keys(cons.rhSnapshot).length > 0)
                         ? cons.rhSnapshot
-                        : ((app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0) ? app.config.tempoDeCasa : null);
+                        : ((cons && cons.rhTempoMap && Object.keys(cons.rhTempoMap).length > 0) ? cons.rhTempoMap : null);
                     const hasRh = Boolean(rhStore && Object.keys(rhStore).length > 0);
 
                     const tmaStore = (cons && cons.tmaSnapshot && Object.keys(cons.tmaSnapshot).length > 0)
                         ? cons.tmaSnapshot
-                        : ((app.config && app.config.tmaData && Object.keys(app.config.tmaData).length > 0) ? app.config.tmaData : null);
+                        : null;
                     const hasTma = Boolean(tmaStore && Object.keys(tmaStore).length > 0);
 
                     const localSnap = cons && cons.localSnapshot && Object.keys(cons.localSnapshot).length > 0 ? cons.localSnapshot : null;
                     const hasLocalSnap = Boolean(localSnap);
                     const npsSnap = (cons && cons.npsSnapshot && cons.npsSnapshot.items && Object.keys(cons.npsSnapshot.items).length > 0)
                         ? cons.npsSnapshot
-                        : ((app.config?.npsData && app.config.npsData.items && Object.keys(app.config.npsData.items).length > 0) ? app.config.npsData : null);
+                        : null;
                     const hasNpsSnap = Boolean(npsSnap);
                     const csatSnap = (cons && cons.csatSnapshot && cons.csatSnapshot.items && Object.keys(cons.csatSnapshot.items).length > 0)
                         ? cons.csatSnapshot
-                        : ((app.config?.csatData && app.config.csatData.items && Object.keys(app.config.csatData.items).length > 0) ? app.config.csatData : null);
+                        : null;
                     const hasCsatSnap = Boolean(csatSnap);
 
                     const relatorios = (data && Array.isArray(data.relatorios)) ? data.relatorios : [];
@@ -50308,7 +50329,7 @@ storage: {
                         }
                         return Object.keys(tmaStore).length;
                     })() : 0;
-                    const tmaCorteSeg = (cons && cons.metaTMA) || (app.config && app.config.metaTMA) || 360;
+                    const tmaCorteSeg = (cons && cons.metaTMA) || 360;
 
                     const localStats = hasLocalSnap ? app.utils.computeLocalTrabalhoStats(cons, localSnap) : null;
 
@@ -52938,13 +52959,10 @@ storage: {
                                 app.analiseCSVDinamicoData._savedSignature = this.getAnaliseSignature(app.analiseCSVDinamicoData);
                             }
                         }
-                        if (parsed && parsed.consolidado && parsed.consolidado.tmaSnapshot) {
-                            if (!app.config.tmaData || Object.keys(app.config.tmaData).length === 0) {
-                                app.config.tmaData = { ...parsed.consolidado.tmaSnapshot };
-                            }
-                            if (parsed.consolidado.metaTMA) app.config.metaTMA = parsed.consolidado.metaTMA;
-                        }
                         const finalConsolidado = (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) ? app.analiseCSVDinamicoData.consolidado : (parsed ? parsed.consolidado : null);
+                        if (app.admin && typeof app.admin._clearLegacyGlobalAnaliseBases === 'function') {
+                            app.admin._clearLegacyGlobalAnaliseBases();
+                        }
                         this._cachedQTPayload = { id: aprId, data: finalConsolidado };
                         return finalConsolidado;
                     } catch (e) {
@@ -53388,9 +53406,9 @@ storage: {
                     if(lista.length === 0) {
                         htmlList += `<div class="text-center text-slate-400 italic p-6 border border-slate-200 dark:border-slate-700 border-dashed rounded-xl">Nenhum operador enquadrado neste quadrante.</div>`;
                     } else {
-                        const rhModalLoaded = !!(app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0);
+                        const rhModalLoaded = Boolean((data?.rhSnapshot && Object.keys(data.rhSnapshot).length > 0) || (data?.rhTempoMap && Object.keys(data.rhTempoMap).length > 0));
                         lista.forEach((op, i) => {
-                            const semVinculoRH = rhModalLoaded && (app.utils.getTempoCasaDoOperador(op.nome) === null || app.utils.getTempoCasaDoOperador(op.nome) === undefined);
+                            const semVinculoRH = rhModalLoaded && (app.utils.getTempoCasaDoOperador(op.nome, data) === null || app.utils.getTempoCasaDoOperador(op.nome, data) === undefined);
                             htmlList += `
                                 <div onclick="document.getElementById('global-modal').classList.add('hidden'); setTimeout(() => app.ui.openOperadorAnaliseModal('${encodeURIComponent(op.nome)}'), 300)" class="flex justify-between items-center bg-slate-50 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-slate-400 hover:shadow-md transition-all group">
                                     <div class="flex items-center gap-4">
@@ -53689,12 +53707,12 @@ storage: {
                     const stripMatPrefix = (s) => String(s || '').replace(/^\s*[A-Za-z0-9]+\s*[-–—]\s*/, '').trim();
                     const incluirDesligados = (app.ui.analiseIncluirDesligados !== false);
                     const rhLoaded = Boolean(
-                        (app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0) ||
+                        (consolidado.rhTempoMap && Object.keys(consolidado.rhTempoMap).length > 0) ||
                         (consolidado.rhSnapshot && Object.keys(consolidado.rhSnapshot).length > 0)
                     );
 
                     const getDiasCasa = (opNome) => {
-                        let d = (app.utils && typeof app.utils.getTempoCasaDoOperador === 'function') ? app.utils.getTempoCasaDoOperador(opNome) : null;
+                        let d = (app.utils && typeof app.utils.getTempoCasaDoOperador === 'function') ? app.utils.getTempoCasaDoOperador(opNome, consolidado) : null;
                         if ((d === null || d === undefined) && consolidado.rhSnapshot) {
                             const kNorm = fix(opNome).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
                             const snap = consolidado.rhSnapshot[opNome] !== undefined ? consolidado.rhSnapshot[opNome] : consolidado.rhSnapshot[kNorm];
@@ -55548,6 +55566,13 @@ storage: {
                         localforage.removeItem('soft_analise_data').catch(() => {});
                     }
                     app.analiseCSVDinamicoData = null;
+                    if (app.admin && typeof app.admin._clearLegacyGlobalAnaliseBases === 'function') {
+                        app.admin._clearLegacyGlobalAnaliseBases();
+                    }
+                    if (app.utils) {
+                        app.utils._tcCache = null;
+                        app.utils._sessaoMatCache = null;
+                    }
                     this._afterSaveTrocarApresentacao = null;
                     this._resetAnaliseFiltrosEEstado();
                     const modal = document.getElementById('global-modal');
@@ -56458,8 +56483,8 @@ storage: {
                                         </button>
                                         <div class="absolute left-0 top-full mt-2 w-56 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 overflow-hidden flex flex-col py-1">
                                             <label class="px-4 py-3 hover:bg-blue-50 dark:hover:bg-blue-900/20 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-3 transition-colors border-b border-slate-100 dark:border-slate-700/50">
-                                                <i class="fa-solid fa-file-csv text-blue-500 w-4 text-center"></i> <span>CSV / Excel Padrão</span>
-                                                <input type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="app.admin.processarCSVAvancado(this)" onclick="this.value = null">
+                                                <i class="fa-solid fa-file-csv text-blue-500 w-4 text-center"></i> <span>CSV / Excel Padrão (1 ou mais)</span>
+                                                <input type="file" accept=".xlsx, .xls, .csv" multiple class="hidden" onchange="app.admin.processarCSVAvancado(this)" onclick="this.value = null">
                                             </label>
                                             <button onclick="app.admin.abrirModalImportacaoTripla()" class="px-4 py-3 text-left hover:bg-teal-50 dark:hover:bg-teal-900/20 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-3 transition-colors border-b border-slate-100 dark:border-slate-700/50">
                                                 <i class="fa-solid fa-cubes-stacked text-teal-500 w-4 text-center"></i> <span>Unir 3 Arquivos</span>
@@ -56572,17 +56597,17 @@ storage: {
                         return;
                     }
 
-                    // --- DETECTOR CORPORATIVO DE OPERADORES INATIVOS / DESLIGADOS (BASE DE RH) ---
+                    // --- DETECTOR CORPORATIVO DE OPERADORES INATIVOS / DESLIGADOS (BASE DE RH DA APRESENTAÇÃO) ---
                     const deslStats = (data && data.desligadosStats) ? data.desligadosStats : null;
                     const rhBaseCarregada = deslStats
                         ? !!deslStats.rhBaseCarregada
                         : !!(
-                            (app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0) ||
+                            (data && data.rhTempoMap && Object.keys(data.rhTempoMap).length > 0) ||
                             (data && data.rhSnapshot && Object.keys(data.rhSnapshot).length > 0)
                         );
                     const isOpInativoRH = (nomeOp) => {
                         if (!rhBaseCarregada) return false;
-                        const d = app.utils.getTempoCasaDoOperador(nomeOp);
+                        const d = app.utils.getTempoCasaDoOperador(nomeOp, data);
                         if (d !== null && d !== undefined && !isNaN(Number(d))) return false;
                         if (data && data.rhSnapshot) {
                             const kNorm = app.utils.fixEncoding(String(nomeOp || '')).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
@@ -65185,10 +65210,96 @@ storage: {
                     input.value = ''; // Limpa o input
                 },
 
+                _clearLegacyGlobalAnaliseBases() {
+                    if (app.config) {
+                        app.config.tmaData = {};
+                        app.config.localTrabalhoData = {};
+                        app.config.npsData = null;
+                        app.config.csatData = null;
+                    }
+                    if (app.utils) {
+                        app.utils._tmaStoreIdxCache = new WeakMap();
+                        app.utils._localStoreIdxCache = new WeakMap();
+                        app.utils._npsStoreIdxCache = new WeakMap();
+                        app.utils._csatStoreIdxCache = new WeakMap();
+                        app.utils._lastReconcilCache = null;
+                    }
+                    if (typeof localforage !== 'undefined') {
+                        ['soft_tma_data', 'soft_local_trabalho_data', 'soft_nps_data', 'soft_csat_data'].forEach(k => {
+                            localforage.removeItem(k).catch(() => {});
+                        });
+                    }
+                },
+
+                _attachOptionalBaseToActiveAnalise(patch = {}, opts = {}) {
+                    if (!app.analiseCSVDinamicoData || typeof app.analiseCSVDinamicoData !== 'object') {
+                        app.analiseCSVDinamicoData = { relatorios: [], consolidado: null, _pendingOptionalBases: {} };
+                    }
+                    const d = app.analiseCSVDinamicoData;
+                    if (!d._pendingOptionalBases || typeof d._pendingOptionalBases !== 'object') {
+                        d._pendingOptionalBases = {};
+                    }
+                    Object.entries(patch).forEach(([k, v]) => {
+                        if (v === undefined) return;
+                        if (d.consolidado) d.consolidado[k] = v;
+                        if (!d.consolidado || !Array.isArray(d.relatorios) || d.relatorios.length === 0) {
+                            d._pendingOptionalBases[k] = v;
+                        }
+                    });
+                    d._unsaved = true;
+                    if (app.utils) {
+                        app.utils._tcCache = null;
+                        app.utils._sessaoMatCache = null;
+                    }
+                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
+                        const qtSameSess = app.ui.qtFonteAtivaId === '__sessao_atual__' || (d._savedAprId && String(app.ui.qtFonteAtivaId) === String(d._savedAprId));
+                        if (qtSameSess) {
+                            Object.entries(patch).forEach(([k, v]) => {
+                                if (v !== undefined) app.ui._cachedQTPayload.data[k] = v;
+                            });
+                        }
+                    }
+                    if (!opts.skipRebuild && d.consolidado && Array.isArray(d.relatorios) && d.relatorios.length > 0) {
+                        try { this.gerarInteligenciaCSV(); } catch (errG) { console.warn('Aviso ao reconstruir apresentação:', errG); }
+                    }
+                    if (typeof localforage !== 'undefined') {
+                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
+                },
+
+                _clearOptionalBaseFromActiveAnalise(keys = [], toastMsg = 'Base removida da apresentação.') {
+                    this._clearLegacyGlobalAnaliseBases();
+                    const d = app.analiseCSVDinamicoData;
+                    if (d) {
+                        keys.forEach(k => {
+                            if (d.consolidado && Object.prototype.hasOwnProperty.call(d.consolidado, k)) d.consolidado[k] = null;
+                            if (d._pendingOptionalBases && Object.prototype.hasOwnProperty.call(d._pendingOptionalBases, k)) delete d._pendingOptionalBases[k];
+                        });
+                        d._unsaved = true;
+                        if (d.consolidado && Array.isArray(d.relatorios) && d.relatorios.length > 0) {
+                            try { this.gerarInteligenciaCSV(); } catch (e) {}
+                        }
+                    }
+                    if (app.utils) {
+                        app.utils._tcCache = null;
+                        app.utils._sessaoMatCache = null;
+                    }
+                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
+                        keys.forEach(k => { app.ui._cachedQTPayload.data[k] = null; });
+                    }
+                    if (typeof localforage !== 'undefined' && app.analiseCSVDinamicoData) {
+                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
+                    app.ui.openGerenciarBasesModal();
+                    app.ui._refreshComMemoriaDeScroll();
+                    app.ui?.showToast?.(toastMsg, "info");
+                },
+
                 processarTempoDeCasa(input) {
                     const file = input.files[0];
                     if (!file) return;
                     const fromBasesModal = Boolean(input && input.dataset && input.dataset.fromBasesModal === '1');
+                    const isGlobalRH = !fromBasesModal && (Boolean(input && input.dataset && input.dataset.rhScope === 'global') || app.currentTab === 'analitico_visao_geral');
                     const notifyMsg = (title, html, type) => {
                         if (fromBasesModal && app.ui && typeof app.ui.showToast === 'function') {
                             app.ui.showToast(String(html || title).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), type);
@@ -65198,7 +65309,7 @@ storage: {
                     };
 
                     if (fromBasesModal) app.ui?.showToast?.("Lendo Base RH...", "info");
-                    else app.ui.showAlert("Lendo Base RH...", "Cruzando matrículas, nomes e tempo de empresa na base de dados...", "info");
+                    else app.ui.showAlert("Lendo Base RH...", isGlobalRH ? "Cruzando matrículas, nomes e tempo de empresa na base de dados..." : "Cruzando matrículas, nomes e tempo de empresa apenas para esta apresentação...", "info");
 
                     const reader = new FileReader();
                     reader.onload = (e) => {
@@ -65229,19 +65340,21 @@ storage: {
                             const rows = XLSX.utils.sheet_to_json(worksheet, { range: headerRowIndex, defval: "" });
                             if (rows.length === 0) return app.ui.showAlert("Erro", "A planilha anexada está vazia ou sem linhas após o cabeçalho.", "error");
 
-                            // Inicializa cofres de RH
-                            if (!app.config.tempoDeCasa) app.config.tempoDeCasa = {};
-                            if (!app.config.headcountRH) app.config.headcountRH = {};
-                            if (!app.config.rhMatriculaPorNome) app.config.rhMatriculaPorNome = {};
-                            if (!app.config.rhNomePorMatricula) app.config.rhNomePorMatricula = {};
-                            if (!app.config.rhOperadoresPorMes) app.config.rhOperadoresPorMes = {};
+                            let prevHeadcountRH = {};
+                            if (isGlobalRH) {
+                                if (!app.config) app.config = {};
+                                prevHeadcountRH = { ...(app.config.headcountRH || {}) };
+                                app.config.tempoDeCasa = {};
+                                app.config.headcountRH = {};
+                                app.config.rhMatriculaPorNome = {};
+                                app.config.rhNomePorMatricula = {};
+                                app.config.rhOperadores = [];
+                                if (!app.config.rhOperadoresPorMes) app.config.rhOperadoresPorMes = {};
+                            }
 
-                            const prevHeadcountRH = { ...(app.config.headcountRH || {}) };
-                            app.config.tempoDeCasa = {};
-                            app.config.headcountRH = {};
-                            app.config.rhMatriculaPorNome = {};
-                            app.config.rhNomePorMatricula = {};
-                            app.config.rhOperadores = [];
+                            const targetTempo = isGlobalRH ? app.config.tempoDeCasa : {};
+                            const targetMatPorNome = isGlobalRH ? app.config.rhMatriculaPorNome : {};
+                            const targetNomePorMat = isGlobalRH ? app.config.rhNomePorMatricula : {};
 
                             let contagemMapeados = 0;
                             let contagemComTempo = 0;
@@ -65293,7 +65406,7 @@ storage: {
                                 const supRh = getVal(['SUPERVISOR', 'LIDER', 'GESTOR', 'COORDENADOR']);
 
                                 let setorLimpo = '';
-                                if (setor !== undefined && setor !== null && String(setor).trim() !== '') {
+                                if (isGlobalRH && setor !== undefined && setor !== null && String(setor).trim() !== '') {
                                     setorLimpo = cleanFirebaseKey(setor);
                                     if (setorLimpo !== "") {
                                         app.config.headcountRH[setorLimpo] = (app.config.headcountRH[setorLimpo] || 0) + 1;
@@ -65332,7 +65445,7 @@ storage: {
 
                                 let added = false;
 
-                                if (matLimpa || nomeLimpo) {
+                                if (isGlobalRH && (matLimpa || nomeLimpo)) {
                                     const rhKey = matLimpa || (nomeLimpo.normalize('NFD').replace(/[\u0300-\u036f]/g, '') + '|' + setorLimpo);
                                     rhOpsDedup.set(rhKey, {
                                         matricula: matLimpa,
@@ -65345,29 +65458,29 @@ storage: {
 
                                 // 1. Mapeia Matrícula <-> Nome (INDEPENDENTE de ter coluna de dias ou não!)
                                 if (matLimpa && nomeLimpo) {
-                                    app.config.rhMatriculaPorNome[nomeLimpo] = matLimpa;
+                                    targetMatPorNome[nomeLimpo] = matLimpa;
                                     const normNome = nomeLimpo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-                                    app.config.rhMatriculaPorNome[normNome] = matLimpa;
+                                    targetMatPorNome[normNome] = matLimpa;
 
-                                    app.config.rhNomePorMatricula[matLimpa] = nomeLimpo;
+                                    targetNomePorMat[matLimpa] = nomeLimpo;
                                     const matSemZero = matLimpa.replace(/^0+/, '');
-                                    if (matSemZero) app.config.rhNomePorMatricula[matSemZero] = nomeLimpo;
-                                    app.config.rhNomePorMatricula[matLimpa.padStart(6, '0')] = nomeLimpo;
+                                    if (matSemZero) targetNomePorMat[matSemZero] = nomeLimpo;
+                                    targetNomePorMat[matLimpa.padStart(6, '0')] = nomeLimpo;
                                     added = true;
                                 }
 
                                 // 2. Registra Tempo de Casa
                                 if (diasInt !== null && diasInt >= 0) {
                                     if (matLimpa) {
-                                        app.config.tempoDeCasa[matLimpa] = diasInt;
+                                        targetTempo[matLimpa] = diasInt;
                                         const matSemZero = matLimpa.replace(/^0+/, '');
-                                        if (matSemZero) app.config.tempoDeCasa[matSemZero] = diasInt;
+                                        if (matSemZero) targetTempo[matSemZero] = diasInt;
                                         added = true;
                                     }
                                     if (nomeLimpo) {
-                                        app.config.tempoDeCasa[nomeLimpo] = diasInt;
+                                        targetTempo[nomeLimpo] = diasInt;
                                         const normNome = nomeLimpo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-                                        app.config.tempoDeCasa[normNome] = diasInt;
+                                        targetTempo[normNome] = diasInt;
                                         added = true;
                                     }
                                     contagemComTempo++;
@@ -65380,73 +65493,70 @@ storage: {
                                 return notifyMsg("Aviso", "Não foi possível identificar colunas válidas de Matrícula e Nome na planilha.", "warning");
                             }
 
-                            if (Object.keys(app.config.headcountRH).length === 0 && Object.keys(prevHeadcountRH).length > 0) {
-                                app.config.headcountRH = prevHeadcountRH;
+                            if (isGlobalRH) {
+                                if (Object.keys(app.config.headcountRH).length === 0 && Object.keys(prevHeadcountRH).length > 0) {
+                                    app.config.headcountRH = prevHeadcountRH;
+                                }
+                                app.config.rhOperadores = Array.from(rhOpsDedup.values());
+                                if (!app.config.headcountRHPorMes) app.config.headcountRHPorMes = {};
+                                app.config.headcountRHPorMes[app.currentMonth] = { ...app.config.headcountRH };
+                                if (!app.config.rhOperadoresPorMes) app.config.rhOperadoresPorMes = {};
+                                app.config.rhOperadoresPorMes[app.currentMonth] = app.config.rhOperadores;
+                                try {
+                                    localStorage.setItem('soft_rh_matricula_por_nome', JSON.stringify(app.config.rhMatriculaPorNome));
+                                    localStorage.setItem('soft_rh_nome_por_matricula', JSON.stringify(app.config.rhNomePorMatricula));
+                                    localStorage.setItem('soft_rh_operadores_backup', JSON.stringify(app.config.rhOperadores));
+                                } catch (e) {}
+                                if (typeof localforage !== 'undefined') {
+                                    localforage.setItem('soft_rh_operadores_por_mes', app.config.rhOperadoresPorMes).catch(() => {});
+                                }
+                                app.storage.saveConfig().then(() => {
+                                    notifyMsg("Base de RH Atualizada!", `Base setorial global mapeada com <b>${contagemMapeados} colaboradores</b>.`, "success");
+                                    app.ui.renderTab('analitico_visao_geral', true);
+                                });
+                                return;
                             }
 
-                            app.config.rhOperadores = Array.from(rhOpsDedup.values());
-
-                            // Salva na gaveta mensal do período ativo
-                            if (!app.config.headcountRHPorMes) app.config.headcountRHPorMes = {};
-                            app.config.headcountRHPorMes[app.currentMonth] = { ...app.config.headcountRH };
-                            if (!app.config.rhOperadoresPorMes) app.config.rhOperadoresPorMes = {};
-                            app.config.rhOperadoresPorMes[app.currentMonth] = app.config.rhOperadores;
-
-                            try {
-                                localStorage.setItem('soft_rh_matricula_por_nome', JSON.stringify(app.config.rhMatriculaPorNome));
-                                localStorage.setItem('soft_rh_nome_por_matricula', JSON.stringify(app.config.rhNomePorMatricula));
-                                localStorage.setItem('soft_rh_operadores_backup', JSON.stringify(app.config.rhOperadores));
-                            } catch (e) {}
-                            if (typeof localforage !== 'undefined') {
-                                localforage.setItem('soft_rh_operadores_por_mes', app.config.rhOperadoresPorMes).catch(() => {});
+                            // Escopo exclusivo da Apresentação de Resultados ativa (sem vazar entre operações)
+                            const rhSnap = { ...targetTempo };
+                            if (app.analiseCSVDinamicoData?.consolidado?.operadores) {
+                                const scopeForOps = { rhTempoMap: targetTempo, rhMatriculaPorNome: targetMatPorNome, rhNomePorMatricula: targetNomePorMat };
+                                Object.keys(app.analiseCSVDinamicoData.consolidado.operadores).forEach(nome => {
+                                    const d = app.utils.getTempoCasaDoOperador(nome, scopeForOps);
+                                    if (d !== null && d !== undefined) rhSnap[nome] = d;
+                                });
                             }
 
-                            // Salva as configurações de forma atômica
-                            app.storage.saveConfig().then(() => {
-                                // Se já houver Base TMA em memória, dispara a reconciliação automática imediata!
-                                let resTMA = { cruzados: 0 };
-                                if (app.config.tmaData && Object.keys(app.config.tmaData).length > 0) {
-                                    resTMA = app.utils.reconciliarBaseTMAComRH();
-                                }
+                            this._attachOptionalBaseToActiveAnalise({
+                                rhTempoMap: targetTempo,
+                                rhSnapshot: rhSnap,
+                                rhMatriculaPorNome: targetMatPorNome,
+                                rhNomePorMatricula: targetNomePorMat
+                            }, { skipRebuild: true });
 
-                                const msgExtraTMA = resTMA.cruzados > 0 ? `<br><br><span class="text-emerald-600 font-bold"><i class="fa-solid fa-circle-check"></i> Reconciliação Automática:</span> <b>${resTMA.cruzados} colaboradores</b> da Base TMA foram imediatamente conectados à monitoria atual!` : '';
+                            let resTMA = { cruzados: 0 };
+                            const activeCons = app.analiseCSVDinamicoData?.consolidado || app.analiseCSVDinamicoData?._pendingOptionalBases;
+                            if (activeCons?.tmaSnapshot && Object.keys(activeCons.tmaSnapshot).length > 0) {
+                                resTMA = app.utils.reconciliarBaseTMAComRH(activeCons.tmaSnapshot, true, activeCons);
+                            }
+                            if (app.analiseCSVDinamicoData?.consolidado && Array.isArray(app.analiseCSVDinamicoData.relatorios) && app.analiseCSVDinamicoData.relatorios.length > 0) {
+                                try { this.gerarInteligenciaCSV(); } catch (errG) {}
+                            }
+                            if (typeof localforage !== 'undefined' && app.analiseCSVDinamicoData) {
+                                localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                            }
 
-                                // Recalcula a tabela para aplicar possíveis atualizações instantaneamente
-                                if (app.analiseCSVDinamicoData) {
-                                    app.admin.gerarInteligenciaCSV();
-                                    if (app.analiseCSVDinamicoData.consolidado) {
-                                        const rhSnap = {};
-                                        Object.keys(app.analiseCSVDinamicoData.consolidado.operadores || {}).forEach(nome => {
-                                            const d = app.utils.getTempoCasaDoOperador(nome);
-                                            if (d !== null && d !== undefined) rhSnap[nome] = d;
-                                        });
-                                        app.analiseCSVDinamicoData.consolidado.rhSnapshot = rhSnap;
-                                        app.analiseCSVDinamicoData.consolidado.rhMatriculaPorNome = { ...(app.config.rhMatriculaPorNome || {}) };
-                                        app.analiseCSVDinamicoData.consolidado.rhNomePorMatricula = { ...(app.config.rhNomePorMatricula || {}) };
-                                    }
-                                    app.analiseCSVDinamicoData._unsaved = true;
-                                    if (typeof localforage !== 'undefined') {
-                                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                                    }
-                                }
-                                if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.consolidado) {
-                                    const rhSnapQT = {};
-                                    Object.keys(app.ui._cachedQTPayload.consolidado.operadores || {}).forEach(nome => {
-                                        const d = app.utils.getTempoCasaDoOperador(nome);
-                                        if (d !== null && d !== undefined) rhSnapQT[nome] = d;
-                                    });
-                                    app.ui._cachedQTPayload.consolidado.rhSnapshot = rhSnapQT;
-                                }
-                                if (fromBasesModal) {
-                                    app.ui.openGerenciarBasesModal();
-                                    app.ui._refreshComMemoriaDeScroll();
-                                    notifyMsg("Base RH Atualizada", `Base de RH atualizada (${contagemMapeados} colaboradores mapeados)!`, "success");
-                                } else {
-                                    notifyMsg("Importação Bem Sucedida!", `O sistema mapeou e memorizou <b>${contagemMapeados} colaboradores</b> da Base de RH (${contagemComTempo} com tempo de empresa calculado).<br><br>O vínculo entre Matrículas e Nomes está ativo e conectado à monitoria!${msgExtraTMA}`, "success");
-                                    const targetTab = ['qualidade_treinamento', 'analitico_visao_geral'].includes(app.currentTab) ? app.currentTab : 'analise_csv_dinamico';
-                                    app.ui.renderTab(targetTab, true);
-                                }
-                            });
+                            const msgExtraTMA = resTMA.cruzados > 0 ? `<br><br><span class="text-emerald-600 font-bold"><i class="fa-solid fa-circle-check"></i> Reconciliação Automática:</span> <b>${resTMA.cruzados} colaboradores</b> da Base TMA foram imediatamente conectados à apresentação atual!` : '';
+
+                            if (fromBasesModal) {
+                                app.ui.openGerenciarBasesModal();
+                                app.ui._refreshComMemoriaDeScroll();
+                                notifyMsg("Base RH Vinculada", `Base de RH vinculada apenas a esta apresentação (${contagemMapeados} colaboradores)!`, "success");
+                            } else {
+                                notifyMsg("Base de RH Vinculada!", `Mapeados <b>${contagemMapeados} colaboradores</b> (${contagemComTempo} com tempo de empresa) exclusivamente para esta apresentação.${msgExtraTMA}`, "success");
+                                const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
+                                app.ui.renderTab(targetTab, true);
+                            }
 
                         } catch (error) {
                             console.error(error);
@@ -65501,8 +65611,7 @@ storage: {
                             const rows = XLSX.utils.sheet_to_json(worksheet, { range: headerRowIndex, defval: "" });
                             if (rows.length === 0) return app.ui.showAlert("Erro", "Nenhuma linha de dados encontrada na planilha após o cabeçalho.", "error");
 
-                            if (!app.config.tmaData) app.config.tmaData = {};
-                            app.config.tmaData = {};
+                            const nextTmaData = {};
                             let contagem = 0;
                             let somaSegundos = 0;
 
@@ -65513,7 +65622,10 @@ storage: {
                                 .replace(/\s+/g, ' ')
                                 .trim();
 
-                            const mapaSessao = app.utils.mapearMatriculasDaSessao();
+                            const activeScopeCons = app.analiseCSVDinamicoData?.consolidado || app.analiseCSVDinamicoData?._pendingOptionalBases || null;
+                            const activeRhNome = activeScopeCons?.rhNomePorMatricula || null;
+                            const activeRhMat = activeScopeCons?.rhMatriculaPorNome || null;
+                            const mapaSessao = app.utils.mapearMatriculasDaSessao(activeScopeCons);
 
                             rows.forEach(row => {
                                 const getVal = (keywords, exclude = []) => {
@@ -65555,12 +65667,12 @@ storage: {
                                     let matLimpa = mat !== undefined ? cleanFirebaseKey(mat) : '';
                                     let nomeLimpo = nome !== undefined ? cleanFirebaseKey(nome) : '';
 
-                                    // Cruzamento dinâmico com Base de RH
+                                    // Cruzamento dinâmico com Base de RH desta apresentação / sessão
                                     if (matLimpa && !nomeLimpo) {
-                                        if (app.config.rhNomePorMatricula && app.config.rhNomePorMatricula[matLimpa]) {
-                                            nomeLimpo = app.config.rhNomePorMatricula[matLimpa];
-                                        } else if (app.config.rhNomePorMatricula && app.config.rhNomePorMatricula[matLimpa.replace(/^0+/, '')]) {
-                                            nomeLimpo = app.config.rhNomePorMatricula[matLimpa.replace(/^0+/, '')];
+                                        if (activeRhNome && activeRhNome[matLimpa]) {
+                                            nomeLimpo = activeRhNome[matLimpa];
+                                        } else if (activeRhNome && activeRhNome[matLimpa.replace(/^0+/, '')]) {
+                                            nomeLimpo = activeRhNome[matLimpa.replace(/^0+/, '')];
                                         } else if (mapaSessao.matParaNome[matLimpa]) {
                                             nomeLimpo = mapaSessao.matParaNome[matLimpa];
                                         } else if (mapaSessao.matParaNome[matLimpa.replace(/^0+/, '')]) {
@@ -65568,8 +65680,8 @@ storage: {
                                         }
                                     }
                                     if (nomeLimpo && !matLimpa) {
-                                        if (app.config.rhMatriculaPorNome && app.config.rhMatriculaPorNome[nomeLimpo]) {
-                                            matLimpa = app.config.rhMatriculaPorNome[nomeLimpo];
+                                        if (activeRhMat && activeRhMat[nomeLimpo]) {
+                                            matLimpa = activeRhMat[nomeLimpo];
                                         } else if (mapaSessao.nomeParaMat[nomeLimpo]) {
                                             matLimpa = mapaSessao.nomeParaMat[nomeLimpo];
                                         }
@@ -65584,16 +65696,16 @@ storage: {
 
                                     let added = false;
                                     if (matLimpa) {
-                                        app.config.tmaData[matLimpa] = entry;
+                                        nextTmaData[matLimpa] = entry;
                                         const matSemZero = matLimpa.replace(/^0+/, '');
-                                        if (matSemZero) app.config.tmaData[matSemZero] = entry;
-                                        app.config.tmaData[matLimpa.padStart(6, '0')] = entry;
+                                        if (matSemZero) nextTmaData[matSemZero] = entry;
+                                        nextTmaData[matLimpa.padStart(6, '0')] = entry;
                                         added = true;
                                     }
                                     if (nomeLimpo) {
-                                        app.config.tmaData[nomeLimpo] = entry;
+                                        nextTmaData[nomeLimpo] = entry;
                                         const normN = nomeLimpo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-                                        app.config.tmaData[normN] = entry;
+                                        nextTmaData[normN] = entry;
                                         added = true;
                                     }
 
@@ -65608,45 +65720,31 @@ storage: {
                                 return notifyTma("Aviso", "Não foi possível identificar colunas válidas de TMA e Matrícula/Nome na planilha.", "warning");
                             }
 
-                            if (!app.config.metaTMA || app.config.metaTMA <= 0) {
-                                app.config.metaTMA = Math.round(somaSegundos / contagem) || 360;
-                            }
+                            const nextMetaTMA = (activeScopeCons && activeScopeCons.metaTMA > 0)
+                                ? activeScopeCons.metaTMA
+                                : (Math.round(somaSegundos / contagem) || 360);
 
-                            // Dispara reconciliação profunda de 3 vias (TMA <-> RH <-> Monitoria)
-                            const resReconc = app.utils.reconciliarBaseTMAComRH();
+                            const resReconc = app.utils.reconciliarBaseTMAComRH(nextTmaData, true, activeScopeCons);
 
-                            app.storage.saveConfig().then(() => {
-                                if (app.analiseCSVDinamicoData) {
-                                    if (!app.analiseCSVDinamicoData.consolidado) app.analiseCSVDinamicoData.consolidado = {};
-                                    app.analiseCSVDinamicoData.consolidado.tmaSnapshot = { ...app.config.tmaData };
-                                    app.analiseCSVDinamicoData.consolidado.metaTMA = app.config.metaTMA;
-                                    app.analiseCSVDinamicoData._unsaved = true;
-                                    try { app.admin.gerarInteligenciaCSV(); } catch (e) {}
-                                    if (typeof localforage !== 'undefined') {
-                                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                                        localforage.setItem('soft_tma_data', app.config.tmaData).catch(() => {});
-                                    }
-                                }
-                                if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
-                                    app.ui._cachedQTPayload.data.tmaSnapshot = { ...app.config.tmaData };
-                                    app.ui._cachedQTPayload.data.metaTMA = app.config.metaTMA;
-                                }
-
-                                const tmaMedioFmt = app.utils.formatSecondsToTMA(Math.round(somaSegundos / contagem));
-                                const cruzadosTxt = resReconc.cruzados > 0 
-                                    ? `<b>${resReconc.cruzados} operadores</b> da avaliação atual foram vinculados com sucesso!`
-                                    : `Registros gravados, mas ainda não vinculados à monitoria atual (Dica: utilize o <b>Raio-X (Debug)</b> para auditar o cruzamento).`;
-
-                                if (fromBasesModal) {
-                                    app.ui.openGerenciarBasesModal();
-                                    app.ui._refreshComMemoriaDeScroll();
-                                    notifyTma("Base TMA Atualizada", `Base TMA substituída (${contagem} registros · TMA Médio ${tmaMedioFmt})!`, "success");
-                                } else {
-                                    notifyTma("Base TMA Integrada!", `Mapeado o TMA de <b>${contagem} colaboradores</b> (TMA Médio: <b>${tmaMedioFmt}</b>).<br><br>${cruzadosTxt}`, "success");
-                                    const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
-                                    app.ui.renderTab(targetTab, true);
-                                }
+                            this._attachOptionalBaseToActiveAnalise({
+                                tmaSnapshot: nextTmaData,
+                                metaTMA: nextMetaTMA
                             });
+
+                            const tmaMedioFmt = app.utils.formatSecondsToTMA(Math.round(somaSegundos / contagem));
+                            const cruzadosTxt = resReconc.cruzados > 0
+                                ? `<b>${resReconc.cruzados} operadores</b> desta apresentação foram vinculados com sucesso!`
+                                : `Registros vinculados exclusivamente a esta apresentação (caso ainda não haja relatório principal, eles serão cruzados assim que você importar o CSV).`;
+
+                            if (fromBasesModal) {
+                                app.ui.openGerenciarBasesModal();
+                                app.ui._refreshComMemoriaDeScroll();
+                                notifyTma("Base TMA Atualizada", `Base TMA vinculada apenas a esta apresentação (${contagem} registros · TMA Médio ${tmaMedioFmt})!`, "success");
+                            } else {
+                                notifyTma("Base TMA Integrada!", `Mapeado o TMA de <b>${contagem} colaboradores</b> (TMA Médio: <b>${tmaMedioFmt}</b>) apenas para esta apresentação.<br><br>${cruzadosTxt}`, "success");
+                                const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
+                                app.ui.renderTab(targetTab, true);
+                            }
 
                         } catch (error) {
                             console.error('Erro ao ler base TMA:', error);
@@ -65756,7 +65854,10 @@ storage: {
                                     .replace(/\s+/g, ' ')
                                     .trim();
 
-                                const mapaSessao = app.utils.mapearMatriculasDaSessao();
+                                const activeScopeCons = app.analiseCSVDinamicoData?.consolidado || app.analiseCSVDinamicoData?._pendingOptionalBases || null;
+                                const activeRhNome = activeScopeCons?.rhNomePorMatricula || null;
+                                const activeRhMat = activeScopeCons?.rhMatriculaPorNome || null;
+                                const mapaSessao = app.utils.mapearMatriculasDaSessao(activeScopeCons);
                                 const nextLocalMap = {};
                                 let contagemTotal = 0;
                                 let contagemHO = 0;
@@ -65777,16 +65878,16 @@ storage: {
 
                                     if (matLimpa && !nomeLimpo) {
                                         const matNoZero = matLimpa.replace(/^0+/, '');
-                                        if (app.config.rhNomePorMatricula) {
-                                            nomeLimpo = app.config.rhNomePorMatricula[matLimpa] || (matNoZero && app.config.rhNomePorMatricula[matNoZero]) || '';
+                                        if (activeRhNome) {
+                                            nomeLimpo = activeRhNome[matLimpa] || (matNoZero && activeRhNome[matNoZero]) || '';
                                         }
                                         if (!nomeLimpo && mapaSessao && mapaSessao.matParaNome) {
                                             nomeLimpo = mapaSessao.matParaNome[matLimpa] || (matNoZero && mapaSessao.matParaNome[matNoZero]) || '';
                                         }
                                     }
                                     if (nomeLimpo && !matLimpa) {
-                                        if (app.config.rhMatriculaPorNome && app.config.rhMatriculaPorNome[nomeLimpo]) {
-                                            matLimpa = app.config.rhMatriculaPorNome[nomeLimpo];
+                                        if (activeRhMat && activeRhMat[nomeLimpo]) {
+                                            matLimpa = activeRhMat[nomeLimpo];
                                         } else if (mapaSessao && mapaSessao.nomeParaMat && mapaSessao.nomeParaMat[nomeLimpo]) {
                                             matLimpa = mapaSessao.nomeParaMat[nomeLimpo];
                                         }
@@ -65807,43 +65908,24 @@ storage: {
                                     return notifyLoc("Aviso", "Não foram encontradas linhas válidas com valores de Home Office ou Presencial na coluna Local.", "warning");
                                 }
 
-                                if (!app.config) app.config = {};
-                                app.config.localTrabalhoData = nextLocalMap;
                                 if (app.utils) app.utils._localStoreIdxCache = new WeakMap();
-
-                                if (app.analiseCSVDinamicoData) {
-                                    if (!app.analiseCSVDinamicoData.consolidado) app.analiseCSVDinamicoData.consolidado = {};
-                                    app.analiseCSVDinamicoData.consolidado.localSnapshot = nextLocalMap;
-                                    app.analiseCSVDinamicoData._unsaved = true;
-                                    try { app.admin.gerarInteligenciaCSV(); } catch (errG) { console.warn('Erro gerarInteligenciaCSV Base Local:', errG); }
-                                    if (typeof localforage !== 'undefined') {
-                                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                                    }
-                                }
-                                if (typeof localforage !== 'undefined') {
-                                    localforage.setItem('soft_local_trabalho_data', nextLocalMap).catch(() => {});
-                                }
+                                this._attachOptionalBaseToActiveAnalise({ localSnapshot: nextLocalMap });
 
                                 const statsSessao = (app.analiseCSVDinamicoData?.consolidado)
                                     ? app.utils.computeLocalTrabalhoStats(app.analiseCSVDinamicoData.consolidado, nextLocalMap)
                                     : null;
                                 const vincTxt = (statsSessao && statsSessao.totalMapeadosOps > 0)
                                     ? `<br><br><b>${statsSessao.totalMapeadosOps} operadores</b> da apresentação atual foram vinculados (${statsSessao.ho.qtdOps} Home Office / ${statsSessao.pr.qtdOps} Presencial).`
-                                    : (app.analiseCSVDinamicoData?.consolidado ? '<br><br>Nenhum operador da sessão coincidiu por matrícula/nome — importe a <b>Base de RH (Dias)</b> caso o relatório principal traga apenas nomes.' : '');
+                                    : (app.analiseCSVDinamicoData?.consolidado ? '<br><br>Nenhum operador da sessão coincidiu por matrícula/nome — importe a <b>Base de RH (Dias)</b> nesta apresentação caso o relatório principal traga apenas nomes.' : '<br><br>Base vinculada exclusivamente a esta apresentação.');
 
                                 if (fromBasesModal) {
                                     app.ui.openGerenciarBasesModal();
                                     app.ui._refreshComMemoriaDeScroll();
-                                    notifyLoc("Base Local Atualizada", `Base Local atualizada (${contagemHO} HO / ${contagemPres} Presencial)!`, "success");
+                                    notifyLoc("Base Local Atualizada", `Base Local vinculada apenas a esta apresentação (${contagemHO} HO / ${contagemPres} Presencial)!`, "success");
                                 } else {
-                                    notifyLoc("Base Local Integrada!", `Lidos <b>${contagemTotal} registros</b> (${contagemHO} Home Office e ${contagemPres} Presencial).${vincTxt}`, "success");
+                                    notifyLoc("Base Local Integrada!", `Lidos <b>${contagemTotal} registros</b> (${contagemHO} Home Office e ${contagemPres} Presencial) apenas para esta apresentação.${vincTxt}`, "success");
                                     app.ui.renderTab('analise_csv_dinamico', true);
                                 }
-
-                                // Sincroniza na nuvem em segundo plano sem travar a tela
-                                app.storage.saveConfig().catch(errSave => {
-                                    console.warn('Falha ao persistir config após Base Local:', errSave);
-                                });
                             } catch (error) {
                                 console.error('Erro ao ler Base Local:', error);
                                 notifyLoc("Erro de Leitura", "Falha ao processar planilha de Local de Trabalho. Verifique as colunas Matrícula e Local.", "error");
@@ -65854,81 +65936,20 @@ storage: {
                 },
 
                 removerBaseLocalAnalise() {
-                    if (!app.config) app.config = {};
-                    app.config.localTrabalhoData = {};
                     if (app.ui) app.ui.analiseFiltroLocal = [];
-                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
-                        app.analiseCSVDinamicoData.consolidado.localSnapshot = null;
-                        app.analiseCSVDinamicoData._unsaved = true;
-                        try { this.gerarInteligenciaCSV(); } catch (e) {}
-                    }
-                    if (typeof localforage !== 'undefined') {
-                        localforage.removeItem('soft_local_trabalho_data').catch(() => {});
-                        if (app.analiseCSVDinamicoData) localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                    }
-                    app.storage.saveConfig().catch(() => {});
-                    app.ui.openGerenciarBasesModal();
-                    app.ui._refreshComMemoriaDeScroll();
-                    app.ui?.showToast?.("Base Local removida da apresentação.", "info");
+                    this._clearOptionalBaseFromActiveAnalise(['localSnapshot'], "Base Local removida desta apresentação.");
                 },
 
                 removerBaseTMAAnalise() {
-                    if (!app.config) app.config = {};
-                    app.config.tmaData = {};
-                    if (app.utils) app.utils._tmaStoreIdxCache = new WeakMap();
-                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
-                        app.analiseCSVDinamicoData.consolidado.tmaSnapshot = null;
-                        app.analiseCSVDinamicoData.consolidado.metaTMA = null;
-                        app.analiseCSVDinamicoData._unsaved = true;
-                        try { this.gerarInteligenciaCSV(); } catch (e) {}
-                    }
-                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
-                        app.ui._cachedQTPayload.data.tmaSnapshot = null;
-                    }
-                    if (typeof localforage !== 'undefined') {
-                        localforage.removeItem('soft_tma_data').catch(() => {});
-                        if (app.analiseCSVDinamicoData) localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                    }
-                    app.storage.saveConfig().catch(() => {});
-                    app.ui.openGerenciarBasesModal();
-                    app.ui._refreshComMemoriaDeScroll();
-                    app.ui?.showToast?.("Base TMA removida da apresentação.", "info");
+                    this._clearOptionalBaseFromActiveAnalise(['tmaSnapshot', 'metaTMA'], "Base TMA removida desta apresentação.");
                 },
 
                 removerBaseRHAnalise() {
-                    if (!app.config) app.config = {};
-                    app.config.tempoDeCasa = {};
-                    app.config.rhMatriculaPorNome = {};
-                    app.config.rhNomePorMatricula = {};
-                    try {
-                        localStorage.removeItem('soft_rh_matricula_por_nome');
-                        localStorage.removeItem('soft_rh_nome_por_matricula');
-                    } catch (e) {}
-                    if (app.utils) {
-                        app.utils._tcCache = null;
-                        app.utils._sessaoMatCache = null;
-                    }
                     if (app.ui) {
                         app.ui.analiseIncluirDesligados = true;
                         app.ui.analiseFiltroMaturidade = [];
                     }
-                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
-                        app.analiseCSVDinamicoData.consolidado.rhSnapshot = null;
-                        app.analiseCSVDinamicoData.consolidado.rhMatriculaPorNome = null;
-                        app.analiseCSVDinamicoData.consolidado.rhNomePorMatricula = null;
-                        app.analiseCSVDinamicoData._unsaved = true;
-                        try { this.gerarInteligenciaCSV(); } catch (e) {}
-                    }
-                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.consolidado) {
-                        app.ui._cachedQTPayload.consolidado.rhSnapshot = null;
-                    }
-                    if (typeof localforage !== 'undefined' && app.analiseCSVDinamicoData) {
-                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                    }
-                    app.storage.saveConfig().catch(() => {});
-                    app.ui.openGerenciarBasesModal();
-                    app.ui._refreshComMemoriaDeScroll();
-                    app.ui?.showToast?.("Base de RH removida da apresentação.", "info");
+                    this._clearOptionalBaseFromActiveAnalise(['rhSnapshot', 'rhTempoMap', 'rhMatriculaPorNome', 'rhNomePorMatricula'], "Base de RH removida desta apresentação.");
                 },
 
                 processarArquivoNPS(input) {
@@ -66061,7 +66082,10 @@ storage: {
                                 };
 
                                 const colQtdPesq = findColKey(['QTDPESQUISA', 'QTDRESPOSTAS', 'RESPOSTAS', 'AMOSTRA', 'QUANTIDADE', 'QTD'], ['MONITORIA']);
-                                const mapaSessao = app.utils.mapearMatriculasDaSessao();
+                                const activeScopePesq = app.analiseCSVDinamicoData?.consolidado || app.analiseCSVDinamicoData?._pendingOptionalBases || null;
+                                const activeRhNomePesq = activeScopePesq?.rhNomePorMatricula || null;
+                                const activeRhMatPesq = activeScopePesq?.rhMatriculaPorNome || null;
+                                const mapaSessao = app.utils.mapearMatriculasDaSessao(activeScopePesq);
                                 const rawParsedRows = [];
                                 let maxVal = -Infinity;
                                 let minVal = Infinity;
@@ -66082,16 +66106,16 @@ storage: {
 
                                     if (matLimpa && !nomeLimpo) {
                                         const matNoZero = matLimpa.replace(/^0+/, '');
-                                        if (app.config.rhNomePorMatricula) {
-                                            nomeLimpo = app.config.rhNomePorMatricula[matLimpa] || (matNoZero && app.config.rhNomePorMatricula[matNoZero]) || '';
+                                        if (activeRhNomePesq) {
+                                            nomeLimpo = activeRhNomePesq[matLimpa] || (matNoZero && activeRhNomePesq[matNoZero]) || '';
                                         }
                                         if (!nomeLimpo && mapaSessao && mapaSessao.matParaNome) {
                                             nomeLimpo = mapaSessao.matParaNome[matLimpa] || (matNoZero && mapaSessao.matParaNome[matNoZero]) || '';
                                         }
                                     }
                                     if (nomeLimpo && !matLimpa) {
-                                        if (app.config.rhMatriculaPorNome && app.config.rhMatriculaPorNome[nomeLimpo]) {
-                                            matLimpa = app.config.rhMatriculaPorNome[nomeLimpo];
+                                        if (activeRhMatPesq && activeRhMatPesq[nomeLimpo]) {
+                                            matLimpa = activeRhMatPesq[nomeLimpo];
                                         } else if (mapaSessao && mapaSessao.nomeParaMat && mapaSessao.nomeParaMat[nomeLimpo]) {
                                             matLimpa = mapaSessao.nomeParaMat[nomeLimpo];
                                         }
@@ -66206,41 +66230,21 @@ storage: {
                                     index
                                 };
 
-                                if (!app.config) app.config = {};
-                                if (tipo === 'NPS') app.config.npsData = snapObj;
-                                else app.config.csatData = snapObj;
-
-                                if (app.analiseCSVDinamicoData) {
-                                    if (!app.analiseCSVDinamicoData.consolidado) app.analiseCSVDinamicoData.consolidado = {};
-                                    if (tipo === 'NPS') app.analiseCSVDinamicoData.consolidado.npsSnapshot = snapObj;
-                                    else app.analiseCSVDinamicoData.consolidado.csatSnapshot = snapObj;
-                                    app.analiseCSVDinamicoData._unsaved = true;
-                                    try { app.admin.gerarInteligenciaCSV(); } catch (errG) {}
-                                    if (typeof localforage !== 'undefined') {
-                                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                                    }
-                                }
-                                if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
-                                    if (tipo === 'NPS') app.ui._cachedQTPayload.data.npsSnapshot = snapObj;
-                                    else app.ui._cachedQTPayload.data.csatSnapshot = snapObj;
-                                }
-                                if (typeof localforage !== 'undefined') {
-                                    localforage.setItem(tipo === 'NPS' ? 'soft_nps_data' : 'soft_csat_data', snapObj).catch(() => {});
-                                }
+                                this._attachOptionalBaseToActiveAnalise(tipo === 'NPS' ? { npsSnapshot: snapObj } : { csatSnapshot: snapObj });
 
                                 const statsCruz = app.analiseCSVDinamicoData?.consolidado
                                     ? app.utils.computeQualidadeSatisfacaoStats(app.analiseCSVDinamicoData.consolidado)
                                     : null;
                                 const vincMsg = statsCruz && statsCruz.totalOps > 0
-                                    ? `<br><br><b>${statsCruz.totalOps} colaboradores</b> da apresentação atual vinculados (${statsCruz.atomicMatches.length} matches atômicos por Protocolo/Tel+Data).`
-                                    : '';
+                                    ? `<br><br><b>${statsCruz.totalOps} colaboradores</b> desta apresentação vinculados (${statsCruz.atomicMatches.length} matches atômicos por Protocolo/Tel+Data).`
+                                    : (!app.analiseCSVDinamicoData?.consolidado ? '<br><br>Base vinculada exclusivamente a esta apresentação (será cruzada ao importar os CSVs principais).' : '');
 
                                 if (fromBasesModal) {
                                     app.ui.openGerenciarBasesModal();
                                     app.ui._refreshComMemoriaDeScroll();
-                                    notifyPesq(`Base ${tipo} Atualizada`, `${tipo} atualizado (${validRows.length} registros · ${Object.keys(items).length} operadores)!`, "success");
+                                    notifyPesq(`Base ${tipo} Atualizada`, `${tipo} vinculado apenas a esta apresentação (${validRows.length} registros · ${Object.keys(items).length} operadores)!`, "success");
                                 } else {
-                                    notifyPesq(`Base ${tipo} Integrada!`, `Lidos <b>${validRows.length} registros</b> (${Object.keys(items).length} matrículas únicas · modo ${modoAgregado ? 'score direto' : `escala até ${escalaMax}`}).${vincMsg}`, "success");
+                                    notifyPesq(`Base ${tipo} Integrada!`, `Lidos <b>${validRows.length} registros</b> (${Object.keys(items).length} matrículas únicas · modo ${modoAgregado ? 'score direto' : `escala até ${escalaMax}`}) apenas para esta apresentação.${vincMsg}`, "success");
                                     const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
                                     app.ui.renderTab(targetTab, true);
                                 }
@@ -66254,43 +66258,11 @@ storage: {
                 },
 
                 removerBaseNPSAnalise() {
-                    if (!app.config) app.config = {};
-                    app.config.npsData = null;
-                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
-                        app.analiseCSVDinamicoData.consolidado.npsSnapshot = null;
-                        app.analiseCSVDinamicoData._unsaved = true;
-                        try { this.gerarInteligenciaCSV(); } catch (e) {}
-                    }
-                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
-                        app.ui._cachedQTPayload.data.npsSnapshot = null;
-                    }
-                    if (typeof localforage !== 'undefined') {
-                        localforage.removeItem('soft_nps_data').catch(() => {});
-                        if (app.analiseCSVDinamicoData) localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                    }
-                    app.ui.openGerenciarBasesModal();
-                    app.ui._refreshComMemoriaDeScroll();
-                    app.ui?.showToast?.("Base NPS removida da apresentação.", "info");
+                    this._clearOptionalBaseFromActiveAnalise(['npsSnapshot', 'metaNPS'], "Base NPS removida desta apresentação.");
                 },
 
                 removerBaseCSATAnalise() {
-                    if (!app.config) app.config = {};
-                    app.config.csatData = null;
-                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
-                        app.analiseCSVDinamicoData.consolidado.csatSnapshot = null;
-                        app.analiseCSVDinamicoData._unsaved = true;
-                        try { this.gerarInteligenciaCSV(); } catch (e) {}
-                    }
-                    if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
-                        app.ui._cachedQTPayload.data.csatSnapshot = null;
-                    }
-                    if (typeof localforage !== 'undefined') {
-                        localforage.removeItem('soft_csat_data').catch(() => {});
-                        if (app.analiseCSVDinamicoData) localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                    }
-                    app.ui.openGerenciarBasesModal();
-                    app.ui._refreshComMemoriaDeScroll();
-                    app.ui?.showToast?.("Base CSAT removida da apresentação.", "info");
+                    this._clearOptionalBaseFromActiveAnalise(['csatSnapshot', 'metaCSAT'], "Base CSAT removida desta apresentação.");
                 },
 
                 substituirBaseRelatorio(input, relId) {
@@ -66354,50 +66326,129 @@ storage: {
                 },
 
                 processarCSVAvancado(input) {
-                    const file = input.files[0];
-                    if (!file) return;
+                    const files = Array.from((input && input.files) || []).filter(Boolean);
+                    if (files.length === 0) return;
 
-                    app.ui.showAlert("Lendo...", "Abrindo o arquivo e preparando para importação...", "info");
+                    app.ui.showAlert("Lendo...", files.length > 1 ? `Abrindo ${files.length} arquivos e preparando para nomeação...` : "Abrindo o arquivo e preparando para importação...", "info");
 
-                    const reader = new FileReader();
-                    reader.onload = (e) => {
-                        try {
-                            const data = e.target.result;
-                            const workbook = XLSX.read(data, { type: 'binary', raw: true });
-                            const firstSheet = workbook.SheetNames[0];
-                            const rows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: "" });
-
-                            if (rows.length === 0) {
-                                return app.ui.showAlert("Erro", "A planilha anexada está vazia.", "error");
+                    const readOne = (file) => new Promise((resolve) => {
+                        const reader = new FileReader();
+                        reader.onload = (e) => {
+                            try {
+                                const arr = new Uint8Array(e.target.result);
+                                const workbook = XLSX.read(arr, { type: 'array', raw: true });
+                                const firstSheet = workbook.SheetNames[0];
+                                const rows = firstSheet ? XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: "" }) : [];
+                                resolve({ ok: rows.length > 0, fileName: file.name, rows, empty: rows.length === 0 });
+                            } catch (err) {
+                                console.error('Erro ao ler arquivo CSV/XLSX:', file.name, err);
+                                resolve({ ok: false, fileName: file.name, error: true });
                             }
+                        };
+                        reader.onerror = () => resolve({ ok: false, fileName: file.name, error: true });
+                        reader.readAsArrayBuffer(file);
+                    });
 
-                            window.tempCSVAnaliseData = rows;
-                            
-                            // Abre modal compacto para nomear o arquivo CSV
-                            const modalBox = document.querySelector('#global-modal > div');
-                            if (modalBox) {
-                                modalBox.classList.remove('max-w-lg', 'max-w-2xl', 'max-w-3xl', 'max-w-5xl', 'p-6');
-                                modalBox.classList.add('max-w-sm', 'p-5');
-                            }
+                    Promise.all(files.map(readOne)).then((results) => {
+                        const validFiles = results.filter(r => r.ok);
+                        const failedFiles = results.filter(r => !r.ok);
+
+                        if (validFiles.length === 0) {
+                            const anyErr = failedFiles.some(f => f.error);
+                            return app.ui.showAlert("Erro", anyErr ? "Falha ao ler a estrutura do arquivo. Verifique se é um CSV/XLSX válido." : "As planilhas anexadas estão vazias.", "error");
+                        }
+
+                        const cleanSuggestedName = (fname) => String(fname || '')
+                            .replace(/\.[^.]+$/, '')
+                            .replace(/[_-]+/g, ' ')
+                            .replace(/\s+/g, ' ')
+                            .trim()
+                            .toUpperCase();
+
+                        window.tempCSVAnaliseList = validFiles.map(v => ({
+                            fileName: v.fileName,
+                            suggestedName: cleanSuggestedName(v.fileName),
+                            rows: v.rows
+                        }));
+                        window.tempCSVAnaliseData = validFiles[0].rows;
+
+                        const escAttr = (s) => (app.utils && typeof app.utils.escapeHtml === 'function')
+                            ? app.utils.escapeHtml(String(s ?? ''))
+                            : String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+                        const modalBox = document.querySelector('#global-modal > div');
+                        if (modalBox) {
+                            modalBox.classList.remove('max-w-lg', 'max-w-2xl', 'max-w-3xl', 'max-w-5xl', 'p-6');
+                            modalBox.classList.add(validFiles.length > 1 ? 'max-w-xl' : 'max-w-sm', 'p-5');
+                        }
+
+                        const warnHtml = failedFiles.length > 0
+                            ? `<div class="mb-3 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-200">${failedFiles.length} arquivo(s) ignorado(s) por estarem vazios ou inválidos: ${failedFiles.map(f => escAttr(f.fileName)).join(', ')}.</div>`
+                            : '';
+
+                        if (validFiles.length === 1) {
+                            const item = window.tempCSVAnaliseList[0];
                             document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-tag text-blue-500 text-sm"></i> <span class="text-base">Nomear CSV</span>`;
                             document.getElementById('modal-content').innerHTML = `
-                                <input type="text" id="csv-form-name" oninput="this.value = this.value.toUpperCase()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.admin.confirmarNomeCSV(); }" class="w-full px-3 py-2.5 text-sm font-bold uppercase rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 dark:text-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500" placeholder="NOME DO FORMULÁRIO (EX: QUALIDADE SAC)">
+                                ${warnHtml}
+                                <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-2 flex items-center justify-between gap-2">
+                                    <span class="truncate" title="${escAttr(item.fileName)}"><i class="fa-solid fa-file-csv text-blue-500 mr-1"></i> ${escAttr(item.fileName)}</span>
+                                    <span class="shrink-0 tabular-nums">${item.rows.length} linhas</span>
+                                </div>
+                                <input type="text" id="csv-form-name-0" data-csv-multi-idx="0" oninput="this.value = this.value.toUpperCase()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.admin.confirmarNomeCSV(); }" class="w-full px-3 py-2.5 text-sm font-bold uppercase rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 dark:text-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500" placeholder="NOME DO FORMULÁRIO (EX: QUALIDADE SAC)">
                             `;
                             document.getElementById('modal-actions').innerHTML = `
-                                <button onclick="app.admin._restoreGlobalModalSize(); document.getElementById('global-modal').classList.add('hidden')" class="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg font-bold text-xs transition-colors">Cancelar</button>
+                                <button onclick="window.tempCSVAnaliseList=null; window.tempCSVAnaliseData=null; app.admin._restoreGlobalModalSize(); document.getElementById('global-modal').classList.add('hidden')" class="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg font-bold text-xs transition-colors">Cancelar</button>
                                 <button onclick="app.admin.confirmarNomeCSV()" class="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs shadow-sm transition-all">Importar</button>
                             `;
-                            document.getElementById('global-modal').classList.remove('hidden');
-                            
-                            // Foca automaticamente no campo para digitar
-                            setTimeout(() => document.getElementById('csv-form-name')?.focus(), 80);
-                            
-                        } catch (error) {
-                            console.error(error);
-                            app.ui.showAlert("Erro", "Falha ao ler a estrutura do arquivo. Verifique se é um CSV/XLSX válido.", "error");
+                        } else {
+                            const rowsHtml = window.tempCSVAnaliseList.map((item, idx) => {
+                                const nextFocusJs = idx < validFiles.length - 1
+                                    ? `document.getElementById('csv-form-name-${idx + 1}')?.focus()`
+                                    : `app.admin.confirmarNomeCSV()`;
+                                return `
+                                    <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 space-y-1.5">
+                                        <div class="flex items-center justify-between gap-2 text-[11px]">
+                                            <span class="font-bold text-slate-700 dark:text-slate-200 truncate" title="${escAttr(item.fileName)}">
+                                                <span class="inline-flex items-center justify-center w-5 h-5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-black text-[10px] mr-1">${idx + 1}</span>
+                                                ${escAttr(item.fileName)}
+                                            </span>
+                                            <span class="text-slate-400 font-bold shrink-0 tabular-nums">${item.rows.length} linhas</span>
+                                        </div>
+                                        <input type="text" id="csv-form-name-${idx}" data-csv-multi-idx="${idx}" oninput="this.value = this.value.toUpperCase(); this.classList.remove('border-red-500','ring-2','ring-red-500/30');" onkeydown="if(event.key==='Enter'){ event.preventDefault(); ${nextFocusJs}; }" class="w-full px-3 py-2 text-xs font-bold uppercase rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500" placeholder="NOME DO FORMULÁRIO ${idx + 1} (EX: QUALIDADE SAC)">
+                                    </div>
+                                `;
+                            }).join('');
+
+                            document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-tags text-blue-500 text-sm"></i> <span class="text-base">Nomear Planilhas (${validFiles.length} arquivos)</span>`;
+                            document.getElementById('modal-content').innerHTML = `
+                                ${warnHtml}
+                                <div class="flex items-center justify-between gap-2 mb-2.5">
+                                    <span class="text-xs text-slate-500 dark:text-slate-400">Defina o nome de cada formulário importado nesta apresentação:</span>
+                                    <button type="button" onclick="app.admin.preencherNomesCSVDoArquivo()" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 shrink-0 cursor-pointer" title="Preencher automaticamente com os nomes dos arquivos">Usar nomes dos arquivos</button>
+                                </div>
+                                <div class="space-y-2.5 max-h-[54vh] overflow-y-auto custom-scrollbar pr-1">${rowsHtml}</div>
+                            `;
+                            document.getElementById('modal-actions').innerHTML = `
+                                <button onclick="window.tempCSVAnaliseList=null; window.tempCSVAnaliseData=null; app.admin._restoreGlobalModalSize(); document.getElementById('global-modal').classList.add('hidden')" class="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg font-bold text-xs transition-colors">Cancelar</button>
+                                <button onclick="app.admin.confirmarNomeCSV()" class="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs shadow-sm transition-all">Importar (${validFiles.length})</button>
+                            `;
                         }
-                    };
-                    reader.readAsBinaryString(file);
+
+                        document.getElementById('global-modal').classList.remove('hidden');
+                        setTimeout(() => document.getElementById('csv-form-name-0')?.focus(), 80);
+                    });
+                },
+
+                preencherNomesCSVDoArquivo() {
+                    const list = Array.isArray(window.tempCSVAnaliseList) ? window.tempCSVAnaliseList : [];
+                    list.forEach((item, idx) => {
+                        const inp = document.getElementById(`csv-form-name-${idx}`);
+                        if (inp && !inp.value.trim() && item.suggestedName) {
+                            inp.value = item.suggestedName;
+                            inp.classList.remove('border-red-500', 'ring-2', 'ring-red-500/30');
+                        }
+                    });
                 },
 
                 // NOVA FUNÇÃO: RAIO-X DE PESOS E FALHAS DA PLANILHA
@@ -66817,45 +66868,32 @@ storage: {
                     if (!window._debugParsedTMA || Object.keys(window._debugParsedTMA).length === 0) {
                         return app.ui.showAlert("Aviso", "Nenhum dado válido de TMA para aplicar.", "warning");
                     }
-                    if (!app.config.tmaData) app.config.tmaData = {};
-                    Object.assign(app.config.tmaData, window._debugParsedTMA);
-                    if (window._debugTMAMeta && (!app.config.metaTMA || app.config.metaTMA <= 0)) {
-                        app.config.metaTMA = window._debugTMAMeta;
-                    }
-                    const resReconc = app.utils.reconciliarBaseTMAComRH();
+                    const nextTma = { ...(window._debugParsedTMA || {}) };
+                    const scopeCons = app.analiseCSVDinamicoData?.consolidado || app.analiseCSVDinamicoData?._pendingOptionalBases || null;
+                    const nextMetaTMA = (scopeCons && scopeCons.metaTMA > 0)
+                        ? scopeCons.metaTMA
+                        : (window._debugTMAMeta || 360);
 
-                    app.storage.saveConfig().then(() => {
-                        if (typeof localforage !== 'undefined') {
-                            localforage.setItem('soft_tma_data', app.config.tmaData).catch(() => {});
-                            if (app.analiseCSVDinamicoData) {
-                                localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
-                            }
-                        }
-                        if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
-                            app.analiseCSVDinamicoData.consolidado.tmaSnapshot = { ...app.config.tmaData };
-                            app.analiseCSVDinamicoData.consolidado.metaTMA = app.config.metaTMA;
-                            try { app.admin.gerarInteligenciaCSV(); } catch(e) {}
-                        }
-                        if (app.ui && app.ui._cachedQTPayload && app.ui._cachedQTPayload.data) {
-                            app.ui._cachedQTPayload.data.tmaSnapshot = { ...app.config.tmaData };
-                            app.ui._cachedQTPayload.data.metaTMA = app.config.metaTMA;
-                        }
-
-                        const modalBox = document.querySelector('#global-modal > div');
-                        if (modalBox) {
-                            modalBox.classList.remove('max-w-4xl', 'max-w-5xl');
-                            modalBox.classList.add('max-w-lg');
-                        }
-                        document.getElementById('global-modal').classList.add('hidden');
-
-                        const cruzadosTxt = resReconc.cruzados > 0 
-                            ? `Foram vinculados com sucesso <b>${resReconc.cruzados} colaboradores</b> à avaliação atual!`
-                            : `Dados de TMA salvos com sucesso na memória do sistema.`;
-
-                        app.ui.showAlert("Base TMA Integrada!", cruzadosTxt, "success");
-                        const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
-                        app.ui.renderTab(targetTab, true);
+                    const resReconc = app.utils.reconciliarBaseTMAComRH(nextTma, true, scopeCons);
+                    this._attachOptionalBaseToActiveAnalise({
+                        tmaSnapshot: nextTma,
+                        metaTMA: nextMetaTMA
                     });
+
+                    const modalBox = document.querySelector('#global-modal > div');
+                    if (modalBox) {
+                        modalBox.classList.remove('max-w-4xl', 'max-w-5xl');
+                        modalBox.classList.add('max-w-lg');
+                    }
+                    document.getElementById('global-modal').classList.add('hidden');
+
+                    const cruzadosTxt = resReconc.cruzados > 0
+                        ? `Foram vinculados com sucesso <b>${resReconc.cruzados} colaboradores</b> exclusivamente a esta apresentação!`
+                        : `Dados de TMA vinculados exclusivamente a esta apresentação.`;
+
+                    app.ui.showAlert("Base TMA Integrada!", cruzadosTxt, "success");
+                    const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
+                    app.ui.renderTab(targetTab, true);
                 },
 
                 execDebugRH(worksheet, rows, rawMatrix, headerRowIndex) {
@@ -67086,40 +67124,47 @@ storage: {
 
                 confirmarEAplicarRHdoDebug() {
                     if (!window._debugParsedRH) return app.ui.showAlert("Aviso", "Nenhum dado válido de RH para aplicar.", "warning");
-                    if (!app.config.rhMatriculaPorNome) app.config.rhMatriculaPorNome = {};
-                    if (!app.config.rhNomePorMatricula) app.config.rhNomePorMatricula = {};
-                    if (!app.config.tempoDeCasa) app.config.tempoDeCasa = {};
+                    const dbgTempo = { ...(window._debugParsedRH.tempoDeCasa || {}) };
+                    const dbgMat = { ...(window._debugParsedRH.rhMatriculaPorNome || {}) };
+                    const dbgNome = { ...(window._debugParsedRH.rhNomePorMatricula || {}) };
+                    const rhSnap = { ...dbgTempo };
+                    if (app.analiseCSVDinamicoData?.consolidado?.operadores) {
+                        const scopeOps = { rhTempoMap: dbgTempo, rhMatriculaPorNome: dbgMat, rhNomePorMatricula: dbgNome };
+                        Object.keys(app.analiseCSVDinamicoData.consolidado.operadores).forEach(nomeOp => {
+                            const d = app.utils.getTempoCasaDoOperador(nomeOp, scopeOps);
+                            if (d !== null && d !== undefined) rhSnap[nomeOp] = d;
+                        });
+                    }
+                    this._attachOptionalBaseToActiveAnalise({
+                        rhTempoMap: dbgTempo,
+                        rhSnapshot: rhSnap,
+                        rhMatriculaPorNome: dbgMat,
+                        rhNomePorMatricula: dbgNome
+                    }, { skipRebuild: true });
 
-                    Object.assign(app.config.rhMatriculaPorNome, window._debugParsedRH.rhMatriculaPorNome || {});
-                    Object.assign(app.config.rhNomePorMatricula, window._debugParsedRH.rhNomePorMatricula || {});
-                    Object.assign(app.config.tempoDeCasa, window._debugParsedRH.tempoDeCasa || {});
+                    let resTMA = { cruzados: 0 };
+                    const activeCons = app.analiseCSVDinamicoData?.consolidado || app.analiseCSVDinamicoData?._pendingOptionalBases;
+                    if (activeCons?.tmaSnapshot && Object.keys(activeCons.tmaSnapshot).length > 0) {
+                        resTMA = app.utils.reconciliarBaseTMAComRH(activeCons.tmaSnapshot, true, activeCons);
+                    }
+                    if (app.analiseCSVDinamicoData?.consolidado && Array.isArray(app.analiseCSVDinamicoData.relatorios) && app.analiseCSVDinamicoData.relatorios.length > 0) {
+                        try { app.admin.gerarInteligenciaCSV(); } catch (e) {}
+                    }
+                    if (typeof localforage !== 'undefined' && app.analiseCSVDinamicoData) {
+                        localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(() => {});
+                    }
 
-                    try {
-                        localStorage.setItem('soft_rh_matricula_por_nome', JSON.stringify(app.config.rhMatriculaPorNome));
-                        localStorage.setItem('soft_rh_nome_por_matricula', JSON.stringify(app.config.rhNomePorMatricula));
-                    } catch (e) {}
+                    const modalBox = document.querySelector('#global-modal > div');
+                    if (modalBox) {
+                        modalBox.classList.remove('max-w-4xl', 'max-w-5xl');
+                        modalBox.classList.add('max-w-lg');
+                    }
+                    document.getElementById('global-modal').classList.add('hidden');
 
-                    app.storage.saveConfig().then(() => {
-                        let resTMA = { cruzados: 0 };
-                        if (app.config.tmaData && Object.keys(app.config.tmaData).length > 0) {
-                            resTMA = app.utils.reconciliarBaseTMAComRH();
-                        }
-                        if (app.analiseCSVDinamicoData) {
-                            app.admin.gerarInteligenciaCSV();
-                        }
-
-                        const modalBox = document.querySelector('#global-modal > div');
-                        if (modalBox) {
-                            modalBox.classList.remove('max-w-4xl', 'max-w-5xl');
-                            modalBox.classList.add('max-w-lg');
-                        }
-                        document.getElementById('global-modal').classList.add('hidden');
-
-                        const msgExtra = resTMA.cruzados > 0 ? `<br><br><b>${resTMA.cruzados} colaboradores</b> da Base TMA foram imediatamente conectados à monitoria!` : '';
-                        app.ui.showAlert("Base de RH Aplicada!", `Dados de RH salvos com sucesso na base do sistema!${msgExtra}`, "success");
-                        const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
-                        app.ui.renderTab(targetTab, true);
-                    });
+                    const msgExtra = resTMA.cruzados > 0 ? `<br><br><b>${resTMA.cruzados} colaboradores</b> da Base TMA foram imediatamente conectados à apresentação atual!` : '';
+                    app.ui.showAlert("Base de RH Vinculada!", `Dados de RH aplicados exclusivamente a esta apresentação!${msgExtra}`, "success");
+                    const targetTab = app.currentTab === 'qualidade_treinamento' ? 'qualidade_treinamento' : 'analise_csv_dinamico';
+                    app.ui.renderTab(targetTab, true);
                 },
 
                 execDebugPesosFalhas(rows, chaves) {
@@ -67638,35 +67683,15 @@ storage: {
 
                             // Congela snapshot de Tempo de Casa (RH) dentro do consolidado para que a aba Qualidade & Treinamento saiba quem está ativo
                             if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
-                                const rhSnap = { ...(app.analiseCSVDinamicoData.consolidado.rhSnapshot || {}) };
-                                Object.keys(app.analiseCSVDinamicoData.consolidado.operadores || {}).forEach(nomeOp => {
-                                    const dias = app.utils.getTempoCasaDoOperador(nomeOp);
+                                const cRef = app.analiseCSVDinamicoData.consolidado;
+                                const rhSnap = { ...(cRef.rhSnapshot || {}) };
+                                Object.keys(cRef.operadores || {}).forEach(nomeOp => {
+                                    const dias = app.utils.getTempoCasaDoOperador(nomeOp, cRef);
                                     if (dias !== null && dias !== undefined) {
                                         rhSnap[nomeOp] = dias;
                                     }
                                 });
-                                app.analiseCSVDinamicoData.consolidado.rhSnapshot = rhSnap;
-                                if (app.config.tmaData && Object.keys(app.config.tmaData).length > 0) {
-                                    app.analiseCSVDinamicoData.consolidado.tmaSnapshot = { ...(app.analiseCSVDinamicoData.consolidado.tmaSnapshot || {}), ...app.config.tmaData };
-                                }
-                                if (app.config.localTrabalhoData && Object.keys(app.config.localTrabalhoData).length > 0 && !app.analiseCSVDinamicoData.consolidado.localSnapshot) {
-                                    app.analiseCSVDinamicoData.consolidado.localSnapshot = { ...app.config.localTrabalhoData };
-                                }
-                                if (app.config.npsData && app.config.npsData.items && !app.analiseCSVDinamicoData.consolidado.npsSnapshot) {
-                                    app.analiseCSVDinamicoData.consolidado.npsSnapshot = app.config.npsData;
-                                }
-                                if (app.config.csatData && app.config.csatData.items && !app.analiseCSVDinamicoData.consolidado.csatSnapshot) {
-                                    app.analiseCSVDinamicoData.consolidado.csatSnapshot = app.config.csatData;
-                                }
-                                if (app.config.metaCSAT != null && app.analiseCSVDinamicoData.consolidado.metaCSAT == null) {
-                                    app.analiseCSVDinamicoData.consolidado.metaCSAT = app.config.metaCSAT;
-                                }
-                                if (app.config.metaNPS != null && app.analiseCSVDinamicoData.consolidado.metaNPS == null) {
-                                    app.analiseCSVDinamicoData.consolidado.metaNPS = app.config.metaNPS;
-                                }
-                                if (app.config.metaTMA) {
-                                    app.analiseCSVDinamicoData.consolidado.metaTMA = app.config.metaTMA;
-                                }
+                                if (Object.keys(rhSnap).length > 0) cRef.rhSnapshot = rhSnap;
                             }
 
                             const userMat = String(app.currentUser?.matricula || (app.isAdmin ? 'gestaosoft' : '')).trim();
@@ -68345,6 +68370,11 @@ storage: {
                         const jsonDescompactado = isCompressed ? LZString.decompressFromBase64(rawPayload) : rawPayload;
                         
                         app.analiseCSVDinamicoData = JSON.parse(jsonDescompactado);
+                        this._clearLegacyGlobalAnaliseBases();
+                        if (app.utils) {
+                            app.utils._tcCache = null;
+                            app.utils._sessaoMatCache = null;
+                        }
                         if (app.ui && typeof app.ui._resetAnaliseFiltrosEEstado === 'function') {
                             app.ui._resetAnaliseFiltrosEEstado();
                         }
@@ -68379,6 +68409,11 @@ storage: {
                     if (app.analiseCSVDinamicoData.relatorios.length === 0) {
                         if (typeof localforage !== 'undefined') localforage.removeItem('soft_analise_data').catch(() => {});
                         app.analiseCSVDinamicoData = null;
+                        this._clearLegacyGlobalAnaliseBases();
+                        if (app.utils) {
+                            app.utils._tcCache = null;
+                            app.utils._sessaoMatCache = null;
+                        }
                         app.ui.analiseFiltroRelatorio = [];
                         document.getElementById('global-modal').classList.add('hidden');
                         app.ui.renderTab('analise_csv_dinamico', true);
@@ -68810,54 +68845,78 @@ storage: {
                 _restoreGlobalModalSize() {
                     const modalBox = document.querySelector('#global-modal > div');
                     if (modalBox) {
-                        modalBox.classList.remove('max-w-sm', 'max-w-2xl', 'max-w-3xl', 'max-w-4xl', 'max-w-5xl', 'p-5');
+                        modalBox.classList.remove('max-w-sm', 'max-w-xl', 'max-w-2xl', 'max-w-3xl', 'max-w-4xl', 'max-w-5xl', 'p-5');
                         modalBox.classList.add('max-w-lg', 'p-6');
                     }
                 },
 
                 confirmarNomeCSV() {
-                    const inputEl = document.getElementById('csv-form-name');
-                    const nomeForm = (inputEl?.value || '').trim().toUpperCase();
-                    if(!nomeForm) {
-                        if (inputEl) {
-                            inputEl.classList.add('border-red-500', 'ring-2', 'ring-red-500/30');
-                            inputEl.placeholder = 'Informe um nome...';
-                            inputEl.focus();
+                    const pendingList = Array.isArray(window.tempCSVAnaliseList) && window.tempCSVAnaliseList.length > 0
+                        ? window.tempCSVAnaliseList
+                        : (window.tempCSVAnaliseData ? [{ fileName: 'Planilha', rows: window.tempCSVAnaliseData }] : []);
+                    if (pendingList.length === 0) return;
+
+                    const namedEntries = [];
+                    let firstInvalidEl = null;
+
+                    pendingList.forEach((item, idx) => {
+                        const inputEl = document.getElementById(`csv-form-name-${idx}`) || (idx === 0 ? document.getElementById('csv-form-name') : null);
+                        const nomeForm = (inputEl?.value || '').trim().toUpperCase();
+                        if (!nomeForm) {
+                            if (inputEl) {
+                                inputEl.classList.add('border-red-500', 'ring-2', 'ring-red-500/30');
+                                inputEl.placeholder = 'Informe um nome...';
+                                if (!firstInvalidEl) firstInvalidEl = inputEl;
+                            }
+                        } else {
+                            namedEntries.push({ nome: nomeForm, rows: item.rows });
                         }
+                    });
+
+                    if (firstInvalidEl || namedEntries.length !== pendingList.length) {
+                        if (firstInvalidEl) firstInvalidEl.focus();
                         return;
                     }
-                    
+
                     this._restoreGlobalModalSize();
                     document.getElementById('global-modal').classList.add('hidden');
-                    
-                    // Inicializa a Gaveta se for a primeira vez
-                    if(!app.analiseCSVDinamicoData || !app.analiseCSVDinamicoData.relatorios) {
-                        app.analiseCSVDinamicoData = { relatorios: [], consolidado: null };
+
+                    // Inicializa a Gaveta preservando eventuais bases opcionais já anexadas nesta apresentação antes do CSV
+                    if (!app.analiseCSVDinamicoData || !app.analiseCSVDinamicoData.relatorios) {
+                        app.analiseCSVDinamicoData = {
+                            relatorios: [],
+                            consolidado: null,
+                            _pendingOptionalBases: app.analiseCSVDinamicoData?._pendingOptionalBases || null
+                        };
                     }
-                    
-                    // Salva na memória o arquivo Bruto + O nome
-                    app.analiseCSVDinamicoData.relatorios.push({
-                        id: Date.now(),
-                        nome: nomeForm,
-                        rows: window.tempCSVAnaliseData
+
+                    const baseTs = Date.now();
+                    namedEntries.forEach((ent, idx) => {
+                        app.analiseCSVDinamicoData.relatorios.push({
+                            id: baseTs + idx,
+                            nome: ent.nome,
+                            rows: ent.rows
+                        });
                     });
                     app.analiseCSVDinamicoData._unsaved = true;
-                    
-                    window.tempCSVAnaliseData = null; // Limpa cache
-                    
+
+                    window.tempCSVAnaliseData = null;
+                    window.tempCSVAnaliseList = null;
+
                     // Força a UI a mostrar "Visão Consolidada" quando entra algo novo
-                    app.ui.analiseFiltroRelatorio = []; 
-                    
-                    // MÁGICA DE PERSISTÊNCIA: Salva usando IndexedDB (Sem limites de 5MB)
+                    app.ui.analiseFiltroRelatorio = [];
+
+                    // Reconstrução + persistência local isolada desta apresentação
+                    this.gerarInteligenciaCSV();
                     localforage.setItem('soft_analise_data', app.analiseCSVDinamicoData).catch(err => {
                         console.error("Erro ao salvar no cache local HD:", err);
                     });
-                    
-                    // Reconstrói a Inteligência cruzando tudo que tem na Gaveta
-                    this.gerarInteligenciaCSV();
-                    
+
                     app.ui.renderTab('analise_csv_dinamico', true);
-                    app.ui.showAlert("Concluído!", "Dados importados e salvos localmente. O sistema atualizou as médias de operadores e isolou as perguntas no consolidado geral.", "success");
+                    const msgSuc = namedEntries.length > 1
+                        ? `<b>${namedEntries.length} planilhas</b> (${namedEntries.map(n => n.nome).join(', ')}) importadas e consolidadas nesta apresentação.`
+                        : `Planilha <b>${namedEntries[0].nome}</b> importada e consolidada localmente.`;
+                    app.ui.showAlert("Concluído!", msgSuc, "success");
                 },
 
                 aplicarMelhoriasUX() {
@@ -69113,11 +69172,44 @@ storage: {
                     if (Array.isArray(app.ui.analiseFiltroCiclo) && app.ui.analiseFiltroCiclo.length > 0) {
                         app.ui.analiseFiltroCiclo = app.ui.analiseFiltroCiclo.filter(c => ciclosDisp.has(c));
                     }
+                    // Resgata memória e bases opcionais EXCLUSIVAMENTE desta apresentação (nunca compartilha entre operações)
+                    const prevCons = app.analiseCSVDinamicoData?.consolidado || null;
+                    const pendOpt = app.analiseCSVDinamicoData?._pendingOptionalBases || null;
+
+                    let oldComments = prevCons?.comments || {};
+                    let oldAcoes = prevCons?.acoesSelecionadas || [];
+                    let oldCustomTitle = prevCons?.customTitle || null;
+                    let oldTitleColor = prevCons?.titleColor || '';
+                    let oldBgColor = prevCons?.bgColor || '';
+                    let oldChapterCustomData = prevCons?.chapterCustomData || {};
+
+                    let oldRhSnapshot = pendOpt?.rhSnapshot ?? prevCons?.rhSnapshot ?? null;
+                    let oldRhTempoMap = pendOpt?.rhTempoMap ?? prevCons?.rhTempoMap ?? null;
+                    let oldRhMatPorNome = pendOpt?.rhMatriculaPorNome ?? prevCons?.rhMatriculaPorNome ?? null;
+                    let oldRhNomePorMat = pendOpt?.rhNomePorMatricula ?? prevCons?.rhNomePorMatricula ?? null;
+                    let oldTmaSnapshot = pendOpt?.tmaSnapshot ?? prevCons?.tmaSnapshot ?? null;
+                    let oldLocalSnapshot = pendOpt?.localSnapshot ?? prevCons?.localSnapshot ?? null;
+                    let oldNpsSnapshot = pendOpt?.npsSnapshot ?? prevCons?.npsSnapshot ?? null;
+                    let oldCsatSnapshot = pendOpt?.csatSnapshot ?? prevCons?.csatSnapshot ?? null;
+                    let oldMetaTMA = pendOpt?.metaTMA ?? prevCons?.metaTMA ?? null;
+                    let oldMetaCSAT = pendOpt?.metaCSAT ?? prevCons?.metaCSAT ?? null;
+                    let oldMetaNPS = pendOpt?.metaNPS ?? prevCons?.metaNPS ?? null;
+                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData._pendingOptionalBases) {
+                        delete app.analiseCSVDinamicoData._pendingOptionalBases;
+                    }
+
+                    const activeRhScope = {
+                        rhTempoMap: oldRhTempoMap,
+                        rhSnapshot: oldRhSnapshot,
+                        rhMatriculaPorNome: oldRhMatPorNome,
+                        rhNomePorMatricula: oldRhNomePorMat
+                    };
+
                     const diasCasaOpCache = Object.create(null);
                     const getNivelMaturidadeOp = (opNome, matCfg) => {
                         let diasCasa = diasCasaOpCache[opNome];
                         if (diasCasa === undefined) {
-                            diasCasa = app.utils.getTempoCasaDoOperador(opNome);
+                            diasCasa = app.utils.getTempoCasaDoOperador(opNome, activeRhScope);
                             diasCasaOpCache[opNome] = diasCasa;
                         }
                         if (diasCasa === null) return "Não Mapeado";
@@ -69130,71 +69222,12 @@ storage: {
                     const ciclosOrdenados = Array.from(ciclosDisp).sort((a,b) => parseInt(a) - parseInt(b));
 
                     const _mc = app.ui.getMatCfg();
-                    let matConfigFallback = app.analiseCSVDinamicoData?.consolidado?.matConfig || [
+                    let matConfigFallback = prevCons?.matConfig || [
                         { id: 'm1', nome: _mc.nomeM1 || 'BABY', maxDias: _mc.m1 }, { id: 'm2', nome: _mc.nomeM2 || 'Júnior', maxDias: _mc.m2 },
                         { id: 'm3', nome: _mc.nomeM3 || 'Pleno', maxDias: _mc.m3 }, { id: 'm4', nome: _mc.nomeM4 || 'Veterano', maxDias: 99999 }
                     ];
                     if (matConfigFallback && matConfigFallback[0] && (matConfigFallback[0].nome === 'Ramp-Up' || matConfigFallback[0].nome === 'Ramp Up' || matConfigFallback[0].nome === 'Novato (Ramp-up)')) {
                         matConfigFallback[0].nome = _mc.nomeM1 || 'BABY';
-                    }
-
-                    // [NOVO] Resgatando a memória do usuário antes de recriar a estrutura!
-                    let oldComments = {};
-                    let oldAcoes = [];
-                    let oldCustomTitle = null;
-                    let oldTitleColor = '';
-                    let oldBgColor = '';
-                    let oldRhSnapshot = null;
-                    let oldTmaSnapshot = null;
-                    let oldLocalSnapshot = null;
-                    let oldNpsSnapshot = null;
-                    let oldCsatSnapshot = null;
-                    let oldMetaTMA = null;
-                    let oldMetaCSAT = null;
-                    let oldMetaNPS = null;
-                    let oldChapterCustomData = {}; // <--- SALVA VIDAS DOS CAPÍTULOS
-
-                    if (app.analiseCSVDinamicoData && app.analiseCSVDinamicoData.consolidado) {
-                        oldComments = app.analiseCSVDinamicoData.consolidado.comments || {};
-                        oldAcoes = app.analiseCSVDinamicoData.consolidado.acoesSelecionadas || [];
-                        oldCustomTitle = app.analiseCSVDinamicoData.consolidado.customTitle || null;
-                        oldTitleColor = app.analiseCSVDinamicoData.consolidado.titleColor || '';
-                        oldBgColor = app.analiseCSVDinamicoData.consolidado.bgColor || '';
-                        oldRhSnapshot = app.analiseCSVDinamicoData.consolidado.rhSnapshot || null;
-                        oldTmaSnapshot = app.analiseCSVDinamicoData.consolidado.tmaSnapshot || (app.config.tmaData && Object.keys(app.config.tmaData).length > 0 ? { ...app.config.tmaData } : null);
-                        if (app.analiseCSVDinamicoData.consolidado.localSnapshot !== undefined) {
-                            oldLocalSnapshot = app.analiseCSVDinamicoData.consolidado.localSnapshot;
-                        } else if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.localTrabalhoData && Object.keys(app.config.localTrabalhoData).length > 0) {
-                            oldLocalSnapshot = { ...app.config.localTrabalhoData };
-                        }
-                        if (app.analiseCSVDinamicoData.consolidado.npsSnapshot !== undefined) {
-                            oldNpsSnapshot = app.analiseCSVDinamicoData.consolidado.npsSnapshot;
-                        } else if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.npsData && app.config.npsData.items) {
-                            oldNpsSnapshot = app.config.npsData;
-                        }
-                        if (app.analiseCSVDinamicoData.consolidado.csatSnapshot !== undefined) {
-                            oldCsatSnapshot = app.analiseCSVDinamicoData.consolidado.csatSnapshot;
-                        } else if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.csatData && app.config.csatData.items) {
-                            oldCsatSnapshot = app.config.csatData;
-                        }
-                        oldMetaTMA = app.analiseCSVDinamicoData.consolidado.metaTMA || app.config.metaTMA || null;
-                        oldMetaCSAT = app.analiseCSVDinamicoData.consolidado.metaCSAT ?? app.config.metaCSAT ?? null;
-                        oldMetaNPS = app.analiseCSVDinamicoData.consolidado.metaNPS ?? app.config.metaNPS ?? null;
-                        oldChapterCustomData = app.analiseCSVDinamicoData.consolidado.chapterCustomData || {}; // <--- RESGATA DA MEMÓRIA ANTERIOR
-                    } else {
-                        if (app.config.tmaData && Object.keys(app.config.tmaData).length > 0) {
-                            oldTmaSnapshot = { ...app.config.tmaData };
-                            oldMetaTMA = app.config.metaTMA || null;
-                        }
-                        if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.localTrabalhoData && Object.keys(app.config.localTrabalhoData).length > 0) {
-                            oldLocalSnapshot = { ...app.config.localTrabalhoData };
-                        }
-                        if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.npsData && app.config.npsData.items) {
-                            oldNpsSnapshot = app.config.npsData;
-                        }
-                        if (!app.analiseCSVDinamicoData._savedAprId && app.config && app.config.csatData && app.config.csatData.items) {
-                            oldCsatSnapshot = app.config.csatData;
-                        }
                     }
 
                     const data = {
@@ -69220,6 +69253,9 @@ storage: {
                         titleColor: oldTitleColor,
                         bgColor: oldBgColor,
                         rhSnapshot: oldRhSnapshot,
+                        rhTempoMap: oldRhTempoMap,
+                        rhMatriculaPorNome: oldRhMatPorNome,
+                        rhNomePorMatricula: oldRhNomePorMat,
                         tmaSnapshot: oldTmaSnapshot,
                         localSnapshot: oldLocalSnapshot,
                         npsSnapshot: oldNpsSnapshot,
@@ -69227,30 +69263,23 @@ storage: {
                         metaTMA: oldMetaTMA,
                         metaCSAT: oldMetaCSAT,
                         metaNPS: oldMetaNPS,
-                        chapterCustomData: oldChapterCustomData, // <--- DEVOLVE PRA ESTRUTURA BLINDADA
-                        notasDistribuicao: {}, // <--- NOVO: Armazena a contagem exata de cada nota
-                        assuntosDistribuicao: {} // <--- CORREÇÃO: A "estante" mestra que estava faltando para as caixinhas!
+                        chapterCustomData: oldChapterCustomData,
+                        notasDistribuicao: {},
+                        assuntosDistribuicao: {}
                     };
 
-                    // Controle corporativo de desligados (operadores sem vínculo ativo na Base de RH / snapshot)
-                    const rhLocalLoaded = !!(app.config && app.config.tempoDeCasa && Object.keys(app.config.tempoDeCasa).length > 0);
-                    const rhSnapObj = (!rhLocalLoaded && oldRhSnapshot && typeof oldRhSnapshot === 'object' && Object.keys(oldRhSnapshot).length > 0) ? oldRhSnapshot : null;
-                    const rhBaseDisponivel = rhLocalLoaded || Boolean(rhSnapObj);
+                    // Controle de desligados restrito à Base de RH anexada a ESTA apresentação
+                    const rhBaseDisponivel = Boolean(
+                        (oldRhTempoMap && Object.keys(oldRhTempoMap).length > 0) ||
+                        (oldRhSnapshot && typeof oldRhSnapshot === 'object' && Object.keys(oldRhSnapshot).length > 0)
+                    );
                     const incluirDesligados = (app.ui.analiseIncluirDesligados !== false) || !rhBaseDisponivel;
-                    const normRhOpKey = (s) => app.utils.fixEncoding(String(s || '')).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
                     const ativoOpCache = Object.create(null);
                     const isOpAtivoRH = (opNome) => {
                         if (!rhBaseDisponivel) return true;
                         if (ativoOpCache[opNome] !== undefined) return ativoOpCache[opNome];
-                        let ativo = false;
-                        if (rhLocalLoaded) {
-                            const d = app.utils.getTempoCasaDoOperador(opNome);
-                            ativo = d !== null && d !== undefined && !isNaN(Number(d));
-                        } else if (rhSnapObj) {
-                            const kNorm = normRhOpKey(opNome);
-                            const dSnap = rhSnapObj[opNome] !== undefined ? rhSnapObj[opNome] : rhSnapObj[kNorm];
-                            ativo = dSnap !== undefined && dSnap !== null && !isNaN(Number(dSnap));
-                        }
+                        const d = app.utils.getTempoCasaDoOperador(opNome, activeRhScope);
+                        const ativo = d !== null && d !== undefined && !isNaN(Number(d));
                         ativoOpCache[opNome] = ativo;
                         return ativo;
                     };
