@@ -312,6 +312,82 @@ const app = {
                 return raw;
             },
 
+            _isOperacaoNomeValido(raw) {
+                const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+                if (!clean) return false;
+                if (clean.toUpperCase() === '[OBJECT OBJECT]') return false;
+                // Rejeita chaves puramente numéricas (ex: índices ou códigos soltos herdados de planilhas)
+                return /[A-Za-zÀ-ÿ]/.test(clean);
+            },
+
+            _sanitizeHeadcountMap(hcObj) {
+                const out = {};
+                if (!hcObj || typeof hcObj !== 'object') return out;
+                Object.entries(hcObj).forEach(([k, v]) => {
+                    if (!this._isOperacaoNomeValido(k)) return;
+                    out[k] = v;
+                });
+                return out;
+            },
+
+            _pickBestOperacaoColumn(rows) {
+                if (!Array.isArray(rows) || rows.length === 0) return null;
+                const headers = new Set();
+                const sample = rows.slice(0, 80);
+                sample.forEach(r => { if (r && typeof r === 'object') Object.keys(r).forEach(k => headers.add(k)); });
+                const priorityKeywords = [
+                    'DESCCUSTO', 'DESCRICAOCENTROCUSTO', 'DESCRICAOCCUSTO', 'DESCRICAOSETOR', 'DESCRICAOOPERACAO',
+                    'NOMESETOR', 'NOMEOPERACAO', 'OPERACAOSETOR', 'OPERAOSETOR',
+                    'OPERACAO', 'OPERAO', 'SETOR', 'CARTEIRA', 'CELULA', 'ILHA',
+                    'CAMPANHA', 'SEGMENTO', 'EQUIPE', 'LOTACAO', 'CONTRATO', 'PROJETO',
+                    'CLIENTE', 'UNIDADE', 'DEPARTAMENTO', 'AREA', 'DESCRICAO',
+                    'CENTRODECUSTO', 'CENTROCUSTO'
+                ];
+                const excludeKeywords = ['SUBSETOR', 'MATRICULA', 'CPF', 'TELEFONE', 'CELULAR', 'EMAIL', 'ADMISSAO', 'DATA', 'SUPERVISOR', 'MONITOR', 'COORDENADOR', 'GESTOR', 'CARGO', 'FUNCAO', 'CODIGO', 'NOTA', 'STATUS'];
+                const normCol = (k) => (this.utils && typeof this.utils.fixEncoding === 'function' ? this.utils.fixEncoding(String(k || '').replace(/[\r\n]+/g, ' ').trim()) : String(k || '').replace(/[\r\n]+/g, ' ').trim())
+                    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+                const candidates = [];
+                headers.forEach(colKey => {
+                    const cn = normCol(colKey);
+                    if (!cn || excludeKeywords.some(ex => cn.includes(ex))) return;
+                    let kwRank = -1;
+                    let isExact = false;
+                    for (let i = 0; i < priorityKeywords.length; i++) {
+                        const kw = priorityKeywords[i];
+                        if (cn === kw) { kwRank = i; isExact = true; break; }
+                        if (cn.includes(kw)) { kwRank = i; break; }
+                    }
+                    if (kwRank === -1) return;
+
+                    let nonEmpty = 0;
+                    let textCount = 0;
+                    let numOnlyCount = 0;
+                    sample.forEach(r => {
+                        const raw = r ? r[colKey] : undefined;
+                        if (raw === undefined || raw === null) return;
+                        const s = String(raw).trim();
+                        if (!s) return;
+                        nonEmpty++;
+                        if (this._isOperacaoNomeValido(s)) textCount++;
+                        else numOnlyCount++;
+                    });
+                    if (nonEmpty === 0) return;
+
+                    const textRatio = textCount / nonEmpty;
+                    const score = (textCount > 0 ? 10000 : -10000)
+                        + Math.round(textRatio * 1000)
+                        + (isExact ? 150 : 0)
+                        - (kwRank * 10)
+                        - (numOnlyCount > textCount ? 2000 : 0);
+                    candidates.push({ colKey, score, textCount, nonEmpty });
+                });
+
+                if (candidates.length === 0) return null;
+                candidates.sort((a, b) => b.score - a.score);
+                return candidates[0].textCount > 0 ? candidates[0].colKey : null;
+            },
+
             // Helpers de Operações Setoriais & Cálculo de Span por Monitor/Líder
             getOperacoesSetoriais() {
                 const ignorados = Array.isArray(this.config?.ignoredSetoresRH) ? this.config.ignoredSetoresRH : [];
@@ -329,7 +405,7 @@ const app = {
                 // 1. Prioridade: Base RH da Visão Geral Setorial (já unificando grupos configurados)
                 Object.keys(headcounts).forEach(setor => {
                     const nomeRaw = String(setor || '').trim().toUpperCase();
-                    if (!nomeRaw || ignorados.includes(setor) || ignorados.includes(nomeRaw)) return;
+                    if (!this._isOperacaoNomeValido(nomeRaw) || ignorados.includes(setor) || ignorados.includes(nomeRaw)) return;
                     const nome = this.resolverNomeOperacao(nomeRaw);
                     const hcVal = parseInt(headcounts[setor]) || 0;
                     const regraPorOp = getRegraSetor(nome);
@@ -352,7 +428,7 @@ const app = {
                 // 2. Complementa com setores do CSV de Qualidade da Visão Geral Setorial (já aplicando DE/PARA e unificações)
                 Object.keys(qualidadeRaw).forEach(sQual => {
                     const destinoRaw = String(dePara[sQual] || sQual || '').trim().toUpperCase();
-                    if (!destinoRaw || ignorados.includes(destinoRaw)) return;
+                    if (!this._isOperacaoNomeValido(destinoRaw) || ignorados.includes(destinoRaw)) return;
                     const destino = this.resolverNomeOperacao(destinoRaw);
                     if (!mapOps[destino]) {
                         const hcVal = parseInt(headcounts[destinoRaw]) || parseInt(headcounts[destino]) || 0;
@@ -373,7 +449,7 @@ const app = {
                 // Fallback caso ainda não tenha importado o relatório Setorial
                 const fallbackMap = {};
                 Object.values(this.operacoesList || {})
-                    .filter(op => op && op.nome)
+                    .filter(op => op && op.nome && this._isOperacaoNomeValido(op.nome))
                     .forEach(op => {
                         const nomeRaw = String(op.nome).trim().toUpperCase();
                         const nome = this.resolverNomeOperacao(nomeRaw);
@@ -1929,7 +2005,7 @@ storage: {
                     const norm = {};
                     Object.keys(rawObj).forEach(k => {
                         const cleanK = app.utils.fixEncoding(String(k || '')).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
-                        if (!cleanK) return;
+                        if (!cleanK || (app._isOperacaoNomeValido && !app._isOperacaoNomeValido(cleanK))) return;
                         if (!norm[cleanK]) {
                             norm[cleanK] = {
                                 count: 0,
@@ -6166,8 +6242,11 @@ storage: {
                     ));
                     if (uniqueMats.length === 0) return Promise.resolve();
 
-                    const tituloNotif = `Apresentação pronta: ${opNome}`;
-                    const textoMsg = `Apresentação de ${opNome} (${aprNome}) de ${aprData} pronta para visualização e ação!`;
+                    const sameOpAndName = this._normTxt ? (this._normTxt(opNome) === this._normTxt(aprNome)) : (opNome.toUpperCase() === aprNome.toUpperCase());
+                    const tituloNotif = `Nova apresentação: ${opNome}`;
+                    const textoMsg = !sameOpAndName && aprNome
+                        ? `${aprNome} • Por ${fromName}`
+                        : `Compartilhada por ${fromName}`;
 
                     const ops = uniqueMats.map((toMat, idx) => {
                         const safeMat = app.storage
@@ -6185,7 +6264,7 @@ storage: {
                             fromName,
                             toMat,
                             text: textoMsg,
-                            details: `Compartilhada por ${fromName}. Abra para visualizar os resultados ou iniciar ações em Qualidade & Treinamento.`,
+                            details: '',
                             createdAt: nowTs,
                             acknowledged: false,
                             acknowledgedAt: null
@@ -10779,7 +10858,7 @@ storage: {
                     setNivelSaude('atencao');
                 }
                 if (alunosAtencao.length > 0) {
-                    alertasSaude.push(`${alunosAtencao.length} aluno(s) com 2+ faltas acumuladas.`);
+                    alertasSaude.push(`${alunosAtencao.length} participante(s) com 2+ faltas acumuladas.`);
                 }
 
                 const saudeLabel = saude === 'critico' ? 'Atenção Crítica' : (saude === 'atencao' ? 'Requer Atenção' : 'Andamento Saudável');
@@ -11110,17 +11189,17 @@ storage: {
                                             <div class="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-wrap gap-1.5">
                                                 ${item.absItems.map(a => `
                                                     <span class="px-2 py-0.5 rounded-md bg-amber-100/80 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
-                                                        ABS: ${esc(a.nome || a.matricula || 'Aluno')}${a.motivo ? ` (${esc(a.motivo)})` : ''}
+                                                        ABS: ${esc(a.nome || a.matricula || 'Participante')}${a.motivo ? ` (${esc(a.motivo)})` : ''}
                                                     </span>
                                                 `).join('')}
                                                 ${item.deslItems.map(dl => `
                                                     <span class="px-2 py-0.5 rounded-md bg-rose-100/80 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 text-[10px] font-bold">
-                                                        T.O: ${esc(dl.nome || dl.matricula || 'Aluno')}${dl.motivo ? ` (${esc(dl.motivo)})` : ''}
+                                                        T.O: ${esc(dl.nome || dl.matricula || 'Participante')}${dl.motivo ? ` (${esc(dl.motivo)})` : ''}
                                                     </span>
                                                 `).join('')}
                                                 ${item.altItems.map(al => `
                                                     <span class="px-2 py-0.5 rounded-md bg-indigo-100/80 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-300 text-[10px] font-bold">
-                                                        Reman.: ${esc(al.nome || al.matricula || 'Aluno')}${al.destino ? ` (${esc(al.origem || '?')} -> ${esc(al.destino)})` : ''}
+                                                        Reman.: ${esc(al.nome || al.matricula || 'Participante')}${al.destino ? ` (${esc(al.origem || '?')} -> ${esc(al.destino)})` : ''}
                                                     </span>
                                                 `).join('')}
                                             </div>
@@ -11601,7 +11680,7 @@ storage: {
                 // CONFIRMAÇÃO 1 DE 2:
                 app.ui.showConfirm(
                     "Confirmação 1 de 2: Salvar Turma",
-                    `Deseja realmente salvar a turma <strong>"${t.numeroTurma}"</strong> (${t.operacao}) com <strong>${t.colaboradores.length}</strong> alunos matriculados?<br><br><span class="text-xs text-slate-500">Revise com atenção todos os dados antes de prosseguir.</span>`,
+                    `Deseja realmente salvar a turma <strong>"${t.numeroTurma}"</strong> (${t.operacao}) com <strong>${t.colaboradores.length}</strong> participantes matriculados?<br><br><span class="text-xs text-slate-500">Revise com atenção todos os dados antes de prosseguir.</span>`,
                     () => {
                         // CONFIRMAÇÃO 2 DE 2 (BLOQUEIO DEFINITIVO):
                         app.ui.showConfirm(
@@ -11966,7 +12045,7 @@ storage: {
                         ? `Turma de Reciclagem "${t.numeroTurma}"${badgeCodMsg} (${t.operacao}) registrada com ${t.quantidadeAlunos || 0} participante(s)!`
                         : (t.tipoTurma === 'integracao' && !travar
                             ? `Lista "${t.numeroTurma}"${badgeCodMsg} salva em aberto com ${t.colaboradores.length} participante(s). Integração não utiliza Diário de Bordo: baixe a lista em PDF para assinaturas e anexe a foto assinada depois.`
-                            : `A turma "${t.numeroTurma}"${badgeCodMsg} (${t.operacao}) com ${t.colaboradores.length} alunos foi registrada. Logins dos alunos criados (Matrícula e Senha CPF).`);
+                            : `A turma "${t.numeroTurma}"${badgeCodMsg} (${t.operacao}) com ${t.colaboradores.length} participantes foi registrada. Logins dos participantes criados (Matrícula e Senha CPF).`);
                     if (faltasInt.length > 0) {
                         msgSucesso += `<br><br><div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-bold"><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1.5"></i>Sinalização: ${faltasInt.length} colaborador(es) com falta registrada nesta integração já foram sinalizados para Gestão/Dev na aba Faltas na Integração.</div>`;
                     }
@@ -12066,8 +12145,8 @@ storage: {
                             <h4 class="font-extrabold text-sm text-slate-700 dark:text-slate-200">Nenhuma avaliação respondida ainda</h4>
                             <p class="text-xs text-slate-500 max-w-sm mx-auto">
                                 ${t.status === 'Entregue' || t.status === 'Integrados' 
-                                    ? 'A turma já foi finalizada, mas os alunos ainda não enviaram suas pesquisas CSAT no portal.' 
-                                    : 'A pesquisa de satisfação CSAT será liberada aos alunos assim que a turma for finalizada.'}
+                                    ? 'A turma já foi finalizada, mas os participantes ainda não enviaram suas pesquisas CSAT no portal.' 
+                                    : 'A pesquisa de satisfação CSAT será liberada aos participantes assim que a turma for finalizada.'}
                             </p>
                             ${isDev ? `
                                 <div class="pt-3 border-t border-slate-200 dark:border-slate-700 flex justify-center">
@@ -12144,7 +12223,7 @@ storage: {
                             <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Adesão &amp; Amostra</span>
                             <div class="flex items-baseline gap-2 my-1">
                                 <span class="text-2xl font-black text-slate-800 dark:text-white">${totalAvaliacoes}</span>
-                                <span class="text-xs text-slate-500">de ${totalAlunos} alunos</span>
+                                <span class="text-xs text-slate-500">de ${totalAlunos} participantes</span>
                             </div>
                             <div class="text-[11px] font-bold text-slate-600 dark:text-slate-300">
                                 <span class="text-emerald-600">${csat.satisfeitos} Sat.</span> • 
@@ -12216,7 +12295,7 @@ storage: {
                         </div>
 
                         ${comentariosAnonimos.length === 0 ? `
-                            <p class="text-xs text-slate-400 italic py-2">Nenhum comentário por escrito registrado pelos alunos.</p>
+                            <p class="text-xs text-slate-400 italic py-2">Nenhum comentário por escrito registrado pelos participantes.</p>
                         ` : `
                             <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
                                 ${comentariosAnonimos.map(c => `
@@ -12248,7 +12327,7 @@ storage: {
 
                 app.ui.showConfirm(
                     "Atenção Dev: Excluir Todas as Notas CSAT?",
-                    `Deseja realmente <strong>excluir e zerar todas as avaliações CSAT</strong> da turma <strong>${t.numeroTurma || ''}</strong>?<br><br>Esta ação removerá todas as notas gravadas e permitirá que os alunos (ou o próprio dev em teste) avaliem novamente.`,
+                    `Deseja realmente <strong>excluir e zerar todas as avaliações CSAT</strong> da turma <strong>${t.numeroTurma || ''}</strong>?<br><br>Esta ação removerá todas as notas gravadas e permitirá que os participantes (ou o próprio dev em teste) avaliem novamente.`,
                     () => {
                         t.respostasCSAT = [];
                         t.avaliadosMatriculas = [];
@@ -12301,7 +12380,7 @@ storage: {
                         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                             <div>• Início: <strong>${fmtDt(t.dataInicio)}</strong></div>
                             <div>• Prev. Entrega: <strong>${fmtDt(t.previsaoEntrega)}</strong></div>
-                            <div>• ${isRec ? 'Participantes' : 'Total Inicial'}: <strong>${totalQtd} ${isRec ? 'colaboradores' : 'alunos'}</strong></div>
+                            <div>• ${isRec ? 'Participantes' : 'Total Inicial'}: <strong>${totalQtd} ${isRec ? 'colaboradores' : 'participantes'}</strong></div>
                             ${isRec ? `
                                 <div>• Modalidade: <strong class="text-violet-600 font-black">Reciclagem</strong></div>
                                 <div>• Anexos: <strong>${this.getAnexosTurma(t).length} arquivo(s)</strong></div>
@@ -13087,7 +13166,7 @@ storage: {
                 }
                 app.ui.showConfirm(
                     "Excluir Turma de Treinamento",
-                    `Deseja realmente excluir a turma "${item.numeroTurma}" (${item.operacao}) com ${item.colaboradores?.length || 0} alunos?`,
+                    `Deseja realmente excluir a turma "${item.numeroTurma}" (${item.operacao}) com ${item.colaboradores?.length || 0} participantes?`,
                     `delete app.turmasTreinamentoList['${id}']; app.storage.saveTurmasTreinamento('${id}').then(() => app.ui.renderTab('diario_bordo', true));`,
                     true
                 );
@@ -13454,7 +13533,7 @@ storage: {
 
                 if (adicionados > 0) {
                     const msgDup = duplicados > 0 ? (' (' + duplicados + (duplicados > 1 ? ' matrículas já estavam cadastradas' : ' matrícula já estava cadastrada') + ' e foram ignoradas)') : '';
-                    app.ui.showAlert(isIntegracao ? "Participantes Importados!" : "Alunos Importados!", adicionados + (adicionados > 1 ? ' colaboradores inseridos' : ' colaborador inserido') + ' com sucesso!' + msgDup, "success");
+                    app.ui.showAlert("Participantes Importados!", adicionados + (adicionados > 1 ? ' colaboradores inseridos' : ' colaborador inserido') + ' com sucesso!' + msgDup, "success");
                 } else {
                     app.ui.showAlert("Atenção", 'Nenhum novo colaborador inserido. Todas as ' + duplicados + ' matrículas já constavam na lista.', "warning");
                 }
@@ -13599,14 +13678,14 @@ storage: {
 
                 const lista = Array.isArray(t.colaboradores) ? t.colaboradores : [];
                 const showSubSetor = subSetoresOp.length > 0 || lista.some(c => Boolean(String(c?.subSetor || '').trim()));
-                if (badgeTotal) badgeTotal.textContent = `${lista.length} aluno${lista.length !== 1 ? 's' : ''}`;
+                if (badgeTotal) badgeTotal.textContent = `${lista.length} participante${lista.length !== 1 ? 's' : ''}`;
 
                 if (thead) {
                     thead.innerHTML = `
                         <tr class="bg-slate-50 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 text-[10px] font-black uppercase tracking-wider border-b border-slate-200 dark:border-slate-700">
                             <th class="p-2.5 w-12 text-center">#</th>
                             <th class="p-2.5 w-32">Matrícula</th>
-                            <th class="p-2.5">Nome do Aluno</th>
+                            <th class="p-2.5">Nome do Participante</th>
                             ${showSubSetor ? `<th class="p-2.5 w-56 text-indigo-600 dark:text-indigo-400">Sub-setor (${this._escapeDbHtml(opAtual)})</th>` : ''}
                             <th class="p-2.5 w-36">CPF</th>
                             <th class="p-2.5 w-32">Data Admissão</th>
@@ -13619,7 +13698,7 @@ storage: {
                     tbody.innerHTML = `
                         <tr>
                             <td colspan="${showSubSetor ? 7 : 6}" class="p-6 text-center text-xs text-slate-400 italic">
-                                Nenhum colaborador adicionado ainda. Preencha os campos acima para matricular alunos nesta turma.
+                                Nenhum colaborador adicionado ainda. Preencha os campos acima para matricular participantes nesta turma.
                             </td>
                         </tr>
                     `;
@@ -13653,7 +13732,7 @@ storage: {
                             <td class="p-2.5 text-xs text-slate-500 dark:text-slate-400">${c.dataAdmissao ? c.dataAdmissao.split('-').reverse().join('/') : '-'}</td>
                             <td class="p-2.5 text-right w-24">
                                 <div class="flex items-center justify-end gap-1.5">
-                                    <button type="button" onclick="app.diarioBordo.alternarStatusColaboradorTurma(${idx})" class="p-1 text-xs rounded transition cursor-pointer ${isTO ? 'text-amber-600 hover:text-amber-800' : 'text-rose-500 hover:text-rose-700'}" title="${isTO ? 'Reativar Aluno' : 'Marcar como T.O'}">
+                                    <button type="button" onclick="app.diarioBordo.alternarStatusColaboradorTurma(${idx})" class="p-1 text-xs rounded transition cursor-pointer ${isTO ? 'text-amber-600 hover:text-amber-800' : 'text-rose-500 hover:text-rose-700'}" title="${isTO ? 'Reativar Participante' : 'Marcar como T.O'}">
                                         <i class="fa-solid ${isTO ? 'fa-rotate-left' : 'fa-user-xmark'}"></i>
                                     </button>
                                     <button type="button" onclick="app.diarioBordo.removerColaboradorTurma(${idx})" class="p-1 text-xs text-rose-500 hover:text-rose-700 rounded transition cursor-pointer" title="Remover da Turma">
@@ -14678,13 +14757,14 @@ storage: {
                     if (typeof app.getOperacoesSetoriais === 'function') {
                         const setoriais = app.getOperacoesSetoriais() || [];
                         setoriais.forEach(o => {
-                            const n = typeof o === 'string' ? o : o.nome;
-                            if (n) opsSet.add(String(n).trim());
+                            const n = String((typeof o === 'string' ? o : o.nome) || '').trim();
+                            if (n && (!app._isOperacaoNomeValido || app._isOperacaoNomeValido(n))) opsSet.add(n);
                         });
                     }
                     if (app.operacoesList) {
                         Object.values(app.operacoesList).forEach(op => {
-                            if (op && op.nome) opsSet.add(String(op.nome).trim());
+                            const n = String(op?.nome || '').trim();
+                            if (n && (!app._isOperacaoNomeValido || app._isOperacaoNomeValido(n))) opsSet.add(n);
                         });
                     }
                 } catch(e) {}
@@ -14772,7 +14852,7 @@ storage: {
                 const tBaseArg = turmaId ? this.getTurmaById(turmaId) : null;
                 const fonteTurmas = turmasCadastradas.length > 0 ? turmasCadastradas : turmasDisp;
                 if (!tBaseArg && fonteTurmas.length === 0) {
-                    app.ui.showAlert("Cadastre uma Turma Primeiro", "Para preencher o Diário de Bordo pela lista de chamada dos alunos sem digitação manual, cadastre primeiro sua turma.", "info");
+                    app.ui.showAlert("Cadastre uma Turma Primeiro", "Para preencher o Diário de Bordo pela lista de chamada dos participantes sem digitação manual, cadastre primeiro sua turma.", "info");
                     return this.novaTurma();
                 }
 
@@ -15035,7 +15115,7 @@ storage: {
 
                 if (!silent) {
                     app.ui.renderTab('diario_bordo', true);
-                    app.ui.showAlert("Turma Carregada", `Turma "${t.numeroTurma}" (${t.operacao}) vinculada com ${this.diarioEmEdicao.chamada.length} alunos!`, "success");
+                    app.ui.showAlert("Turma Carregada", `Turma "${t.numeroTurma}" (${t.operacao}) vinculada com ${this.diarioEmEdicao.chamada.length} participantes!`, "success");
                     return;
                 }
 
@@ -15419,7 +15499,7 @@ storage: {
                         }
                         return app.ui.showAlert(
                             "Perfil do Colaborador Obrigatório",
-                            `Preencha o "Perfil do Colaborador no Dia" para todos os alunos da chamada (${semPerfil.length} pendente${semPerfil.length > 1 ? 's' : ''}, ex.: ${semPerfil[0].nome || semPerfil[0].matricula}).`,
+                            `Preencha o "Perfil do Colaborador no Dia" para todos os participantes da chamada (${semPerfil.length} pendente${semPerfil.length > 1 ? 's' : ''}, ex.: ${semPerfil[0].nome || semPerfil[0].matricula}).`,
                             "warning"
                         );
                     }
@@ -16972,7 +17052,7 @@ storage: {
                         tableWidth: contentWidth,
                         rowPageBreak: 'avoid',
                         showHead: 'everyPage',
-                        head: [['Matrícula', 'Nome do Aluno', 'CPF', 'Presença / Status', 'Perfil Comportamental / Desempenho no Dia']],
+                        head: [['Matrícula', 'Nome do Participante', 'CPF', 'Presença / Status', 'Perfil Comportamental / Desempenho no Dia']],
                         body: chamadaRows,
                         theme: 'striped',
                         headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5, cellPadding: 2 },
@@ -17402,7 +17482,7 @@ storage: {
                 };
 
                 renderKpi(marginX, "TOTAL INICIAL", `${totalInicial} matriculados`, "Quadro original", 248, 250, 252, 226, 232, 240, 71, 85, 105);
-                renderKpi(marginX + (cardW + 3), "ALUNOS ENTREGUES", `${ativos} formados`, `${pctRetencao}% retenção`, 240, 253, 244, 187, 247, 208, 22, 101, 52);
+                renderKpi(marginX + (cardW + 3), "PARTICIPANTES ENTREGUES", `${ativos} formados`, `${pctRetencao}% retenção`, 240, 253, 244, 187, 247, 208, 22, 101, 52);
                 renderKpi(marginX + (cardW + 3) * 2, "EVASÕES / T.O", `${toCount} evasões`, `${pctTO}% turnover da turma`, 255, 241, 242, 254, 205, 211, 190, 24, 93);
                 renderKpi(marginX + (cardW + 3) * 3, "DIAS EM SALA", `${diasSala} dias`, "Teoria & Simulação", 239, 246, 255, 191, 219, 254, 29, 78, 216);
                 renderKpi(marginX + (cardW + 3) * 4, "ALÔ ACOMPANHADO", `${diasAlo} de ${t.diasAloAcompanhado || 4} dias`, "Monitoria em Ilha", 245, 243, 255, 221, 214, 254, 109, 40, 217);
@@ -17480,7 +17560,7 @@ storage: {
                     doc.setFont("helvetica", "normal");
                     doc.setFontSize(7.5);
                     doc.setTextColor(148, 163, 184);
-                    doc.text(`Operação: ${String(t.operacao || '').toUpperCase()}  |  Turma: ${String(t.numeroTurma || '').toUpperCase()}  |  Total: ${colabs.length} alunos`, pageWidth - marginX, 12, { align: 'right' });
+                    doc.text(`Operação: ${String(t.operacao || '').toUpperCase()}  |  Turma: ${String(t.numeroTurma || '').toUpperCase()}  |  Total: ${colabs.length} participantes`, pageWidth - marginX, 12, { align: 'right' });
                 };
 
                 doc.addPage();
@@ -20417,7 +20497,7 @@ storage: {
                         titulo: "Suporte e Esclarecimento de Dúvidas",
                         categoria: "Atenção & Paciência",
                         icone: "fa-circle-question",
-                        descricao: "O instrutor foi paciente, acessível e prestativo para tirar suas dúvidas, incentivando a participação de todos os alunos da sala?"
+                        descricao: "O instrutor foi paciente, acessível e prestativo para tirar suas dúvidas, incentivando a participação de todos os participantes da sala?"
                     },
                     {
                         num: 4,
@@ -25889,7 +25969,7 @@ storage: {
                             icon: 'fa-graduation-cap',
                             accent: 'from-blue-600 via-indigo-600 to-violet-600',
                             title: 'Passo 1: Cadastrar a Turma Oficialmente',
-                            subtitle: 'Toda chamada nasce de uma Turma Cadastrada com alunos vinculados à matrícula e operação.',
+                            subtitle: 'Toda chamada nasce de uma Turma Cadastrada com participantes vinculados à matrícula e operação.',
                             bodyHtml: `
                                 <div class="space-y-3 text-xs">
                                     <div class="flex items-start gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
@@ -25902,8 +25982,8 @@ storage: {
                                     <div class="flex items-start gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
                                         <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 font-black tabular-nums">2</div>
                                         <div>
-                                            <div class="font-black text-slate-800 dark:text-white">Adicione os Alunos (Matrícula + Nome + CPF)</div>
-                                            <p class="text-slate-600 dark:text-slate-300 mt-0.5">Ao salvar a turma, o sistema cria automaticamente o login de cada aluno para responder a <strong>Pesquisa de Treinamento</strong>.</p>
+                                            <div class="font-black text-slate-800 dark:text-white">Adicione os Participantes (Matrícula + Nome + CPF)</div>
+                                            <p class="text-slate-600 dark:text-slate-300 mt-0.5">Ao salvar a turma, o sistema cria automaticamente o login de cada participante para responder a <strong>Pesquisa de Treinamento</strong>.</p>
                                         </div>
                                     </div>
                                     <div class="flex items-start gap-3 p-3.5 rounded-2xl bg-amber-50/80 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70">
@@ -25926,7 +26006,7 @@ storage: {
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                                     <div class="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1.5">
                                         <div class="font-black text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5"><i class="fa-solid fa-users-viewfinder"></i> Vínculo com a Turma</div>
-                                        <p class="text-slate-600 dark:text-slate-300 leading-relaxed">Selecione a turma cadastrada e a data da aula. Os alunos vinculados carregam prontos para marcação de presença, falta ou desligamento.</p>
+                                        <p class="text-slate-600 dark:text-slate-300 leading-relaxed">Selecione a turma cadastrada e a data da aula. Os participantes vinculados carregam prontos para marcação de presença, falta ou desligamento.</p>
                                     </div>
                                     <div class="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1.5">
                                         <div class="font-black text-rose-700 dark:text-rose-300 flex items-center gap-1.5"><i class="fa-solid fa-user-xmark"></i> ABS, Atestados e Desligamentos</div>
@@ -25951,7 +26031,7 @@ storage: {
                                         <div class="font-black text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
                                             <i class="fa-solid fa-folder-open"></i> Aba "Turmas Cadastradas"
                                         </div>
-                                        <p class="text-slate-600 dark:text-slate-300 leading-relaxed">Mostra todas as turmas com quantidade de alunos, instrutor, progresso dos dias e acesso rápido ao dossiê individual da turma.</p>
+                                        <p class="text-slate-600 dark:text-slate-300 leading-relaxed">Mostra todas as turmas com quantidade de participantes, instrutor, progresso dos dias e acesso rápido ao dossiê individual da turma.</p>
                                     </div>
                                     <div class="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 space-y-1.5">
                                         <div class="font-black text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
@@ -26232,77 +26312,97 @@ storage: {
                     const hasReplies = reminders.some(r => r.kind === 'task_reply');
                     const headline = reminders.length === 1
                         ? (onlyAprs
-                            ? `Apresentação pronta para visualização e ação!`
+                            ? `Nova apresentação disponível`
                             : (first.kind === 'task_reply'
-                                ? `${firstSender} respondeu à sua demanda!`
-                                : `Você recebeu uma tarefa de ${firstSender}!`))
+                                ? `${firstSender} respondeu`
+                                : `Nova tarefa de ${firstSender}`))
                         : (onlyAprs
-                            ? `${reminders.length} apresentações prontas para você!`
+                            ? `${reminders.length} novas apresentações`
                             : (onlyReplies
-                                ? `Você recebeu ${reminders.length} respostas de demandas!`
-                                : (hasReplies || hasAprs
-                                    ? `Você recebeu ${reminders.length} novos avisos!`
-                                    : `Você recebeu ${reminders.length} tarefas!`)));
+                                ? `${reminders.length} respostas de demandas`
+                                : `${reminders.length} novos avisos`));
 
                     const wrapper = document.createElement('div');
                     wrapper.id = 'task-reminder-popup-modal';
-                    wrapper.className = 'fixed inset-0 z-[96] flex items-center justify-center bg-slate-900/65 dark:bg-black/80 backdrop-blur-sm p-4 animate-fade-in';
+                    wrapper.className = 'fixed inset-0 z-[96] flex items-center justify-center bg-slate-900/55 dark:bg-black/75 backdrop-blur-xs p-4 animate-fade-in';
                     wrapper.innerHTML = `
-                        <div class="bg-white dark:bg-dark-surface rounded-3xl shadow-2xl max-w-xl w-full border-2 ${onlyAprs ? 'border-blue-400 dark:border-blue-700' : (onlyReplies ? 'border-emerald-400 dark:border-emerald-700' : 'border-indigo-400 dark:border-indigo-700')} overflow-hidden">
-                            <div class="px-6 py-4 bg-gradient-to-r ${onlyAprs ? 'from-blue-600 via-indigo-600 to-emerald-500' : (onlyReplies ? 'from-emerald-600 via-teal-600 to-cyan-600' : 'from-indigo-600 via-blue-600 to-sky-600')} text-white flex items-center justify-between gap-3">
-                                <div class="flex items-center gap-3">
-                                    <div class="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center text-xl shrink-0">
-                                        <i class="fa-solid ${onlyAprs ? 'fa-chart-pie' : (onlyReplies ? 'fa-reply' : 'fa-paper-plane')} animate-bounce"></i>
+                        <div class="bg-white dark:bg-dark-surface rounded-2xl shadow-2xl ${onlyAprs ? 'max-w-md' : 'max-w-lg'} w-full border border-slate-200 dark:border-slate-700/80 overflow-hidden">
+                            <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <div class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center text-sm shrink-0">
+                                        <i class="fa-solid ${onlyAprs ? 'fa-chart-pie' : (onlyReplies ? 'fa-reply' : 'fa-bell')}"></i>
                                     </div>
-                                    <div>
-                                        <div class="text-[10px] font-black uppercase tracking-wider opacity-90">${onlyAprs ? 'Nova Apresentação Compartilhada' : (onlyReplies ? 'Retorno de Demanda Enviada' : 'Lembrete de Tarefa &amp; Retorno')}</div>
-                                        <h3 class="text-base sm:text-lg font-black leading-tight">${esc(headline)}</h3>
+                                    <div class="min-w-0">
+                                        <h3 class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-tight truncate">${esc(headline)}</h3>
+                                        ${!onlyAprs ? `<p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">${onlyReplies ? 'Retorno de demanda' : 'Avisos pendentes'}</p>` : ''}
                                     </div>
                                 </div>
+                                <button type="button" onclick="app.notifications.acknowledgeTaskReminders(${idsJson}, false)" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition cursor-pointer shrink-0" title="Fechar">
+                                    <i class="fa-solid fa-xmark text-sm"></i>
+                                </button>
                             </div>
-                            <div class="p-6 space-y-3 max-h-[60vh] overflow-y-auto custom-scrollbar">
+                            <div class="p-4 space-y-2.5 max-h-[60vh] overflow-y-auto custom-scrollbar">
                                 ${reminders.map((r, rIdx) => {
                                     const isApr = r.kind === 'apresentacao_pronta';
                                     const isReply = r.kind === 'task_reply';
                                     const sp = r.triad && app.gtd && app.gtd.TRIAD_SPHERES[r.triad] ? app.gtd.TRIAD_SPHERES[r.triad] : null;
                                     const dueFmt = r.dueDate ? r.dueDate.split('-').reverse().join('/') : '';
                                     const dtFmt = r.createdAt ? new Date(r.createdAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
-                                    const canReply = !isApr && !!String(r.fromMat || '').trim();
+                                    if (isApr) {
+                                        const opLbl = String(r.aprOperacao || 'Apresentação').trim();
+                                        const nomeLbl = String(r.aprNome || '').trim();
+                                        const showSubNome = nomeLbl && nomeLbl.toUpperCase() !== opLbl.toUpperCase();
+                                        const autorCurto = String(r.fromName || 'Gestão').trim().split(/\s+/).slice(0, 2).join(' ');
+                                        const dataCurta = dtFmt || String(r.aprData || '').trim();
+                                        return `
+                                            <div id="trem-card-${rIdx}" class="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/55 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
+                                                <div class="flex items-start justify-between gap-2">
+                                                    <div class="min-w-0">
+                                                        <div class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${esc(opLbl)}</div>
+                                                        <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 tabular-nums">
+                                                            ${showSubNome ? `<span class="font-semibold text-slate-700 dark:text-slate-200">${esc(nomeLbl)}</span> &bull; ` : ''}Por ${esc(autorCurto)}${dataCurta ? ` &bull; ${esc(dataCurta)}` : ''}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                ${r.aprId ? `
+                                                    <div class="flex items-center gap-2">
+                                                        <button type="button" onclick="app.notifications.acknowledgeTaskReminders(${idsJson}, false, '${esc(r.aprId)}', 'analise_csv_dinamico')" class="flex-1 py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                                                            <i class="fa-solid fa-eye text-[11px]"></i> Visualizar
+                                                        </button>
+                                                        <button type="button" onclick="app.notifications.acknowledgeTaskReminders(${idsJson}, false, '${esc(r.aprId)}', 'qualidade_treinamento')" class="py-2 px-3 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                                                            <i class="fa-solid fa-compass-drafting text-[11px]"></i> Ações Q&amp;T
+                                                        </button>
+                                                    </div>
+                                                ` : ''}
+                                            </div>
+                                        `;
+                                    }
+                                    const canReply = !!String(r.fromMat || '').trim();
                                     return `
-                                        <div id="trem-card-${rIdx}" class="p-4 rounded-2xl ${isApr ? 'bg-blue-50/75 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/70' : (isReply ? 'bg-emerald-50/75 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70' : 'bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/70')} space-y-2">
+                                        <div id="trem-card-${rIdx}" class="p-3.5 rounded-xl ${isReply ? 'bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-800/60' : 'bg-slate-50/80 dark:bg-slate-800/55 border border-slate-200/80 dark:border-slate-700/70'} space-y-2">
                                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full ${isApr ? 'bg-blue-600' : (isReply ? 'bg-emerald-600' : 'bg-indigo-600')} text-white text-[11px] font-black">
-                                                    <i class="fa-solid ${isApr ? 'fa-chart-pie' : (isReply ? 'fa-reply' : 'fa-user-tie')} text-[10px]"></i> ${isApr ? `${esc(r.aprOperacao || 'Apresentação')} • Por ${esc(r.fromName || 'Gestão')}` : (isReply ? `Resposta de ${esc(r.fromName || 'Colega')}` : `Tarefa de ${esc(r.fromName || 'Colega')}`)}
+                                                <span class="text-[11px] font-extrabold ${isReply ? 'text-emerald-700 dark:text-emerald-300' : 'text-indigo-700 dark:text-indigo-300'}">
+                                                    ${isReply ? `Resposta de ${esc(r.fromName || 'Colega')}` : `Tarefa de ${esc(r.fromName || 'Colega')}`}
                                                 </span>
-                                                <span class="text-[10px] text-slate-400 font-bold tabular-nums">${esc(r.aprData || dtFmt)}</span>
+                                                <span class="text-[10px] text-slate-400 font-semibold tabular-nums">${esc(dtFmt)}</span>
                                             </div>
                                             ${isReply && r.originalTaskText ? `
-                                                <div class="px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-emerald-200/80 dark:border-emerald-800/60 text-[11px] text-slate-500 dark:text-slate-400">
-                                                    <span class="font-black uppercase text-[9px] text-emerald-700 dark:text-emerald-400 mr-1">Demanda original:</span>${esc(r.originalTaskText)}
+                                                <div class="px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/60 border border-emerald-200/70 dark:border-emerald-800/50 text-[11px] text-slate-500 dark:text-slate-400">
+                                                    <span class="font-bold text-emerald-700 dark:text-emerald-400 mr-1">Demanda:</span>${esc(r.originalTaskText)}
                                                 </div>
                                             ` : ''}
-                                            <div class="text-sm font-black text-slate-800 dark:text-white leading-snug">
+                                            <div class="text-xs sm:text-sm font-bold text-slate-800 dark:text-white leading-snug">
                                                 ${esc(r.text || '')}
                                             </div>
-                                            ${!isReply && r.details ? `<div class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">${esc(r.details)}</div>` : ''}
-                                            ${isApr && r.aprId ? `
-                                                <div class="flex flex-wrap items-center gap-2 pt-1.5">
-                                                    <button type="button" onclick="app.notifications.acknowledgeTaskReminders(${idsJson}, false, '${esc(r.aprId)}', 'analise_csv_dinamico')" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black shadow-xs transition flex items-center gap-1.5 cursor-pointer">
-                                                        <i class="fa-solid fa-eye text-[11px]"></i> Visualizar Apresentação
-                                                    </button>
-                                                    <button type="button" onclick="app.notifications.acknowledgeTaskReminders(${idsJson}, false, '${esc(r.aprId)}', 'qualidade_treinamento')" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black shadow-xs transition flex items-center gap-1.5 cursor-pointer">
-                                                        <i class="fa-solid fa-compass-drafting text-[11px]"></i> Abrir Q&amp;T (Ação)
-                                                    </button>
-                                                </div>
-                                            ` : ''}
-                                            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                            ${!isReply && r.details ? `<div class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">${esc(r.details)}</div>` : ''}
+                                            <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                                                 <div class="flex flex-wrap items-center gap-1.5">
-                                                    ${sp ? `<span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${sp.pillIdle}">${esc(sp.label)}</span>` : ''}
-                                                    ${dueFmt ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-[10px] font-bold"><i class="fa-regular fa-calendar mr-1"></i>Prazo: ${esc(dueFmt)}</span>` : ''}
+                                                    ${sp ? `<span class="px-2 py-0.5 rounded-full border text-[10px] font-bold ${sp.pillIdle}">${esc(sp.label)}</span>` : ''}
+                                                    ${dueFmt ? `<span class="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-[10px] font-bold">Prazo: ${esc(dueFmt)}</span>` : ''}
                                                 </div>
                                                 ${canReply ? `
-                                                    <button type="button" onclick="app.ui.toggleInlineReminderReply(${rIdx})" class="px-2.5 py-1 rounded-xl bg-white dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 text-[11px] font-extrabold transition flex items-center gap-1.5 cursor-pointer">
-                                                        <i class="fa-solid fa-reply text-[10px]"></i> Responder para ${esc((r.fromName || '').split(' ')[0] || 'Remetente')}
+                                                    <button type="button" onclick="app.ui.toggleInlineReminderReply(${rIdx})" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer">
+                                                        <i class="fa-solid fa-reply text-[10px]"></i> Responder
                                                     </button>
                                                 ` : ''}
                                             </div>
@@ -26318,24 +26418,24 @@ storage: {
                                                     <div class="flex items-center gap-2">
                                                         <input id="trem-reply-input-${rIdx}" type="text" onkeydown="if(event.key==='Enter'){ event.preventDefault(); app.ui.sendInlineReminderReply(${rIdx}); }" placeholder="Escreva sua resposta para ${esc(r.fromName || 'quem enviou')}..."
                                                             class="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-xs font-semibold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500" />
-                                                        <button id="trem-reply-btn-${rIdx}" type="button" onclick="app.ui.sendInlineReminderReply(${rIdx})" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-xs cursor-pointer transition flex items-center gap-1 shrink-0">
+                                                        <button id="trem-reply-btn-${rIdx}" type="button" onclick="app.ui.sendInlineReminderReply(${rIdx})" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs cursor-pointer transition flex items-center gap-1 shrink-0">
                                                             <i class="fa-solid fa-paper-plane text-[10px]"></i> Enviar
                                                         </button>
                                                     </div>
                                                 </div>
-                                                <div id="trem-reply-status-${rIdx}" class="hidden text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 pt-1"></div>
+                                                <div id="trem-reply-status-${rIdx}" class="hidden text-[11px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 pt-1"></div>
                                             ` : ''}
                                         </div>
                                     `;
                                 }).join('')}
                             </div>
-                            <div class="px-6 py-4 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-end gap-2.5">
-                                <button type="button" onclick="app.notifications.acknowledgeTaskReminders(${idsJson}, false)" class="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white text-xs font-extrabold cursor-pointer transition">
-                                    Ciente
+                            <div class="px-5 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2">
+                                <button type="button" onclick="app.notifications.acknowledgeTaskReminders(${idsJson}, false)" class="px-4 py-2 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer transition">
+                                    Entendi
                                 </button>
                                 ${onlyAprs ? '' : `
-                                    <button type="button" onclick="app.notifications.acknowledgeTaskReminders(${idsJson}, true)" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md cursor-pointer transition flex items-center gap-1.5">
-                                        <i class="fa-solid fa-bullseye"></i> Ciente e Abrir Minhas Tarefas (GTD)
+                                    <button type="button" onclick="app.notifications.acknowledgeTaskReminders(${idsJson}, true)" class="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold cursor-pointer transition flex items-center gap-1.5">
+                                        <i class="fa-solid fa-bullseye text-[11px]"></i> Abrir Tarefas
                                     </button>
                                 `}
                             </div>
@@ -30817,7 +30917,7 @@ storage: {
                 },
 
                 abrirModalOcultosVisaoGeral() {
-                    const ignorados = Array.isArray(app.config.ignoredSetoresRH) ? app.config.ignoredSetoresRH : [];
+                    const ignorados = (Array.isArray(app.config.ignoredSetoresRH) ? app.config.ignoredSetoresRH : []).filter(s => !app._isOperacaoNomeValido || app._isOperacaoNomeValido(s));
                     document.getElementById('modal-title').innerHTML = `<i class="fa-solid fa-eye-slash text-slate-500"></i> Operações Excluídas Permanentemente`;
                     if (ignorados.length === 0) {
                         document.getElementById('modal-content').innerHTML = `<div class="p-6 text-center text-slate-400 text-sm">Nenhuma operação está oculta no momento.</div>`;
@@ -30846,13 +30946,13 @@ storage: {
 
                 abrirModalDeParaVisaoGeral(setorRHPre = '') {
                     app.visaoGeralData = app.storage.normalizeVisaoGeralKeys(app.visaoGeralData || {});
-                    const headcounts = app.config.headcountRH || {};
+                    const headcounts = app._sanitizeHeadcountMap ? app._sanitizeHeadcountMap(app.config.headcountRH || {}) : (app.config.headcountRH || {});
                     const ignorados = Array.isArray(app.config.ignoredSetoresRH) ? app.config.ignoredSetoresRH : [];
                     const dePara = app.config.deParaSetoresVG || {};
                     const qualidade = app.visaoGeralData || {};
 
-                    const setoresRH = Object.keys(headcounts).filter(s => !ignorados.includes(s)).sort();
-                    const setoresQualidade = Object.keys(qualidade).sort();
+                    const setoresRH = Object.keys(headcounts).filter(s => (!app._isOperacaoNomeValido || app._isOperacaoNomeValido(s)) && !ignorados.includes(s)).sort();
+                    const setoresQualidade = Object.keys(qualidade).filter(s => !app._isOperacaoNomeValido || app._isOperacaoNomeValido(s)).sort();
 
                     // Separa apenas os setores AINDA NÃO VINCULADOS para que sumam da lista de pendentes assim que vinculados
                     const orfaosQual = setoresQualidade.filter(sq => !headcounts[sq] && !dePara[sq]);
@@ -31269,7 +31369,7 @@ storage: {
                     // 1. Coleta dados consolidados da Visão Geral
                     const ignorados = Array.isArray(app.config.ignoredSetoresRH) ? app.config.ignoredSetoresRH : [];
                     const dePara = app.config.deParaSetoresVG || {};
-                    const headcounts = app.config.headcountRH || {};
+                    const headcounts = app._sanitizeHeadcountMap ? app._sanitizeHeadcountMap(app.config.headcountRH || {}) : (app.config.headcountRH || {});
                     const qualidadeRaw = app.visaoGeralData || {};
                     const cargoFilter = app.ui.visaoGeralCargoFilter || 'monitor';
 
@@ -31319,6 +31419,7 @@ storage: {
 
                     const relatorio = [];
                     todosSetoresSet.forEach(setor => {
+                        if (app._isOperacaoNomeValido && !app._isOperacaoNomeValido(setor)) return;
                         const safeS = app.storage.sanitizeFirebaseKey(setor);
                         const upperS = String(setor || '').trim().toUpperCase();
                         if (ignorados.includes(setor) || ignorados.includes(safeS) || ignorados.includes(upperS)) return;
@@ -31974,11 +32075,11 @@ storage: {
                         app.admin._ensureHeadcountRHLoaded();
                     }
                     app.visaoGeralData = app.storage.normalizeVisaoGeralKeys(app.visaoGeralData || {});
-                    const ignorados = Array.isArray(app.config.ignoredSetoresRH) ? app.config.ignoredSetoresRH : [];
+                    const ignorados = (Array.isArray(app.config.ignoredSetoresRH) ? app.config.ignoredSetoresRH : []).filter(s => !app._isOperacaoNomeValido || app._isOperacaoNomeValido(s));
                     const dePara = app.config.deParaSetoresVG || {};
-                    const headcounts = app.config.headcountRH || {};
+                    const headcounts = app._sanitizeHeadcountMap ? app._sanitizeHeadcountMap(app.config.headcountRH || {}) : (app.config.headcountRH || {});
                     const qualidadeRaw = app.visaoGeralData || {};
-                    const qtdOrfaosQual = Object.keys(qualidadeRaw).filter(sq => !headcounts[sq] && !dePara[sq]).length;
+                    const qtdOrfaosQual = Object.keys(qualidadeRaw).filter(sq => (!app._isOperacaoNomeValido || app._isOperacaoNomeValido(sq)) && !headcounts[sq] && !dePara[sq]).length;
                     const qtdPendentesOp = Object.keys(app.operadoresPendentesValidacao || {}).length;
 
                     // Filtro de cargo: padrão 'monitor' (inicialmente ver só a do monitor)
@@ -32152,6 +32253,7 @@ storage: {
                         ]);
 
                         todosSetoresSet.forEach(setor => {
+                            if (app._isOperacaoNomeValido && !app._isOperacaoNomeValido(setor)) return;
                             const safeS = app.storage.sanitizeFirebaseKey(setor);
                             const upperS = String(setor || '').trim().toUpperCase();
                             if (ignorados.includes(setor) || ignorados.includes(safeS) || ignorados.includes(upperS)) return; // Ignora permanentemente
@@ -32783,12 +32885,13 @@ storage: {
                     }
 
                     // 2b. Constrói índice unificado de operação (avaliações, apresentações, usuários, outros meses de RH e supervisores)
+                    const isSetorValido = (s) => !app._isOperacaoNomeValido || app._isOperacaoNomeValido(s);
                     const setorHintByKey = new Map();
                     const supOpsCount = new Map();
                     const addSupHint = (supName, secName) => {
                         const sKey = cleanNomeMatch(supName);
                         const sec = normTxt(secName || '');
-                        if (!sKey || !sec || sec.startsWith('SEM OPERAC')) return;
+                        if (!sKey || !sec || sec.startsWith('SEM OPERAC') || !isSetorValido(sec)) return;
                         if (!supOpsCount.has(sKey)) supOpsCount.set(sKey, new Set());
                         supOpsCount.get(sKey).add(dePara[sec] || sec);
                     };
@@ -32796,7 +32899,7 @@ storage: {
                     avalMap.forEach(av => {
                         if (!av || !av.setor) return;
                         const sNorm = normTxt(av.setor);
-                        if (!sNorm || sNorm.startsWith('SEM OPERAC')) return;
+                        if (!sNorm || sNorm.startsWith('SEM OPERAC') || !isSetorValido(sNorm)) return;
                         const m = normMat(av.matricula);
                         const n = cleanNomeMatch(av.nome);
                         if (m) setorHintByKey.set(`M:${m}`, sNorm);
@@ -32808,7 +32911,7 @@ storage: {
                         if (opsObj && typeof opsObj === 'object') {
                             Object.values(opsObj).forEach(op => {
                                 const sec = normTxt(op?.setor || secDef || '');
-                                if (!sec || sec.startsWith('SEM OPERAC')) return;
+                                if (!sec || sec.startsWith('SEM OPERAC') || !isSetorValido(sec)) return;
                                 const m = normMat(op?.matricula);
                                 const n = cleanNomeMatch(op?.nome);
                                 const dest = dePara[sec] || sec;
@@ -32820,7 +32923,7 @@ storage: {
                         if (Array.isArray(rankArr)) {
                             rankArr.forEach(op => {
                                 const sec = normTxt(op?.setor || secDef || '');
-                                if (!sec || sec.startsWith('SEM OPERAC')) return;
+                                if (!sec || sec.startsWith('SEM OPERAC') || !isSetorValido(sec)) return;
                                 const m = normMat(op?.matricula);
                                 const n = cleanNomeMatch(op?.nome);
                                 const dest = dePara[sec] || sec;
@@ -32831,7 +32934,7 @@ storage: {
                     });
                     (app.users || []).forEach(u => {
                         const sec = normTxt(u?.operacao || u?.setor || '');
-                        if (!sec || sec.startsWith('SEM OPERAC')) return;
+                        if (!sec || sec.startsWith('SEM OPERAC') || !isSetorValido(sec)) return;
                         const dest = dePara[sec] || sec;
                         const m = normMat(u?.matricula);
                         const n = cleanNomeMatch(u?.nome);
@@ -32844,7 +32947,7 @@ storage: {
                         if (!Array.isArray(arr)) return;
                         arr.forEach(op => {
                             const sec = normTxt(op?.setor || '');
-                            if (!sec || sec.startsWith('SEM OPERAC')) return;
+                            if (!sec || sec.startsWith('SEM OPERAC') || !isSetorValido(sec)) return;
                             const dest = dePara[sec] || sec;
                             const m = normMat(op?.matricula);
                             const n = cleanNomeMatch(op?.nome);
@@ -32916,9 +33019,9 @@ storage: {
                         if (av) matchedAvalKeys.add(av.key);
 
                         const rawRhSetor = normTxt(rh.setor || '');
-                        const isPlaceholderSetor = !rawRhSetor || rawRhSetor.startsWith('SEM OPERAC');
+                        const isPlaceholderSetor = !rawRhSetor || rawRhSetor.startsWith('SEM OPERAC') || !isSetorValido(rawRhSetor);
                         let setorResolvido = !isPlaceholderSetor ? (dePara[rawRhSetor] || rawRhSetor) : '';
-                        if (!setorResolvido && av && av.setor && !normTxt(av.setor).startsWith('SEM OPERAC')) {
+                        if (!setorResolvido && av && av.setor && !normTxt(av.setor).startsWith('SEM OPERAC') && isSetorValido(av.setor)) {
                             setorResolvido = av.setor;
                         }
                         if (!setorResolvido && matKey) setorResolvido = setorHintByKey.get(`M:${matKey}`) || '';
@@ -32928,6 +33031,7 @@ storage: {
                             const supKey = cleanNomeMatch(rh.supervisor);
                             if (supKey && supToSetorMap.has(supKey)) setorResolvido = supToSetorMap.get(supKey);
                         }
+                        if (setorResolvido && !isSetorValido(setorResolvido)) setorResolvido = '';
                         const setorLimpo = normTxt(setorResolvido || 'SEM OPERAÇÃO');
                         const safeS = app.storage ? app.storage.sanitizeFirebaseKey(setorLimpo) : setorLimpo;
                         if (ignorados.includes(setorLimpo) || ignorados.includes(safeS)) return;
@@ -33200,7 +33304,7 @@ storage: {
                     const cz = this._lastCruzamentoSetorialRH;
                     const ignorados = Array.isArray(app.config.ignoredSetoresRH) ? app.config.ignoredSetoresRH : [];
                     const setores = Object.keys(app.config?.headcountRH || {}).concat(Object.keys(app.visaoGeralData || {}));
-                    const uniq = Array.from(new Set(setores)).filter(s => !ignorados.includes(s)).sort();
+                    const uniq = Array.from(new Set(setores)).filter(s => (!app._isOperacaoNomeValido || app._isOperacaoNomeValido(s)) && !ignorados.includes(s)).sort();
                     const dataRows = uniq.map(s => {
                         const cov = cz?.porSetor?.[s];
                         const vg = app.visaoGeralData?.[s];
@@ -34421,7 +34525,7 @@ storage: {
                                         <div class="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
                                              <div class="relative flex-1 min-w-[200px] max-w-sm">
                                                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                                <input type="text" id="db-turmas-search-input" value="${esc(app.diarioBordo.filtroTurmaBusca || '')}" oninput="app.diarioBordo.filtroTurmaBusca = this.value; app.ui.refreshTabRegionInPlace('diario_bordo', ['db-turmas-count', 'db-turmas-results-wrap']);" placeholder="Buscar por #ID, turma, instrutor ou aluno..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                                                <input type="text" id="db-turmas-search-input" value="${esc(app.diarioBordo.filtroTurmaBusca || '')}" oninput="app.diarioBordo.filtroTurmaBusca = this.value; app.ui.refreshTabRegionInPlace('diario_bordo', ['db-turmas-count', 'db-turmas-results-wrap']);" placeholder="Buscar por #ID, turma, instrutor ou participante..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500">
                                             </div>
                                             ${isQualityOnly ? '' : `
                                             <select onchange="app.diarioBordo.filtroTurmaTipo = this.value; app.ui.renderTab('diario_bordo', true);" class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer">
@@ -34865,7 +34969,7 @@ storage: {
                                             </div>
                                             <div class="flex items-center gap-2">
                                                 <button type="button" onclick="app.diarioBordo.abrirModalColarAlunos('integracao')" class="px-3.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm">
-                                                    <i class="fa-solid fa-file-excel text-emerald-600 text-sm"></i> Colar Alunos do Excel
+                                                    <i class="fa-solid fa-file-excel text-emerald-600 text-sm"></i> Colar Participantes do Excel
                                                 </button>
                                                 <span id="int-badge-total-colabs" class="text-xs font-extrabold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 px-3 py-1 rounded-full border border-sky-200 dark:border-sky-800">
                                                     ${(t.colaboradores || []).length} participante${(t.colaboradores || []).length !== 1 ? 's' : ''}
@@ -35095,8 +35199,8 @@ storage: {
                                             <div class="flex items-center gap-2">
                                                 <i class="fa-solid fa-users text-violet-600"></i>
                                                 <div>
-                                                    <h3 class="font-bold text-sm text-slate-800 dark:text-white uppercase tracking-wider">Controle por Quantidade (Sem Lista Nominal de Alunos)</h3>
-                                                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Na reciclagem não é necessário cadastrar matrícula por aluno — informe apenas a quantidade prevista e anexe a lista assinada.</p>
+                                                    <h3 class="font-bold text-sm text-slate-800 dark:text-white uppercase tracking-wider">Controle por Quantidade (Sem Lista Nominal de Participantes)</h3>
+                                                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Na reciclagem não é necessário cadastrar matrícula por participante — informe apenas a quantidade prevista e anexe a lista assinada.</p>
                                                 </div>
                                             </div>
                                         </div>
@@ -35333,19 +35437,19 @@ storage: {
                                     </div>
                                 </div>
 
-                                <!-- Cadastro de Alunos da Turma -->
+                                <!-- Cadastro de Participantes da Turma -->
                                 <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-slate-200 dark:border-slate-700 space-y-4">
                                     <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-700">
                                         <div class="flex items-center gap-2">
                                             <i class="fa-solid fa-users text-emerald-600"></i>
-                                            <h3 class="font-bold text-sm text-slate-800 dark:text-white uppercase tracking-wider">Alunos / Integrantes da Turma</h3>
+                                            <h3 class="font-bold text-sm text-slate-800 dark:text-white uppercase tracking-wider">Participantes / Integrantes da Turma</h3>
                                         </div>
                                         <div class="flex items-center gap-2">
                                             <button type="button" onclick="app.diarioBordo.abrirModalColarAlunos('treinamento')" class="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm">
-                                                <i class="fa-solid fa-file-excel text-emerald-600 text-sm"></i> Colar Alunos do Excel
+                                                <i class="fa-solid fa-file-excel text-emerald-600 text-sm"></i> Colar Participantes do Excel
                                             </button>
                                             <span id="turma-badge-total-colabs" class="text-xs font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1 rounded-full border border-emerald-200 dark:border-emerald-800">
-                                                ${(t.colaboradores || []).length} aluno${(t.colaboradores || []).length !== 1 ? 's' : ''}
+                                                ${(t.colaboradores || []).length} participante${(t.colaboradores || []).length !== 1 ? 's' : ''}
                                             </span>
                                         </div>
                                     </div>
@@ -35361,7 +35465,7 @@ storage: {
                                                 <input type="text" id="turma-add-colab-mat" onpaste="app.diarioBordo.handleColabInputPaste(event)" oninput="this.value = this.value.toUpperCase(); app.diarioBordo.onMatriculaChange('turma_colab', this.value);" onblur="app.diarioBordo.onMatriculaChange('turma_colab', this.value);" placeholder="Matrícula..." class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold uppercase text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500">
                                             </div>
                                             <div class="sm:col-span-4">
-                                                <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Nome Completo do Aluno:</label>
+                                                <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Nome Completo do Participante:</label>
                                                 <input type="text" id="turma-add-colab-nome" onpaste="app.diarioBordo.handleColabInputPaste(event)" oninput="this.value = this.value.toUpperCase();" placeholder="Nome completo" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold uppercase text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500">
                                             </div>
                                             <div class="sm:col-span-2">
@@ -35374,13 +35478,13 @@ storage: {
                                             </div>
                                             <div class="sm:col-span-2">
                                                 <button type="button" onclick="app.diarioBordo.adicionarColaboradorTurma()" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer active:scale-95">
-                                                    <i class="fa-solid fa-plus"></i> Inserir Aluno
+                                                    <i class="fa-solid fa-plus"></i> Inserir Participante
                                                 </button>
                                             </div>
                                         </div>
                                         <div id="turma-add-colab-subsetor-wrap" class="hidden flex flex-wrap items-center gap-2 pt-1">
                                             <label class="text-[10px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-wider shrink-0">
-                                                <i class="fa-solid fa-sitemap mr-1"></i>Sub-setor do Aluno:
+                                                <i class="fa-solid fa-sitemap mr-1"></i>Sub-setor do Participante:
                                             </label>
                                             <select id="turma-add-colab-subsetor" class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer min-w-[220px]">
                                                 <option value="">Selecionar sub-setor...</option>
@@ -35391,14 +35495,14 @@ storage: {
                                         <div id="turma-colab-feedback-auto" class="min-h-[22px] px-1 mt-1.5"></div>
                                     </div>
 
-                                    <!-- Tabela de Alunos Adicionados -->
+                                    <!-- Tabela de Participantes Adicionados -->
                                     <div class="overflow-x-auto rounded-2xl border border-slate-100 dark:border-slate-700/80">
                                         <table class="w-full text-left border-collapse">
                                             <thead id="turma-thead-colaboradores">
                                                 <tr class="bg-slate-50 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 text-[10px] font-black uppercase tracking-wider border-b border-slate-200 dark:border-slate-700">
                                                     <th class="p-2.5 w-12 text-center">#</th>
                                                     <th class="p-2.5 w-32">Matrícula</th>
-                                                    <th class="p-2.5">Nome do Aluno</th>
+                                                    <th class="p-2.5">Nome do Participante</th>
                                                     <th class="p-2.5 w-36">CPF</th>
                                                     <th class="p-2.5 w-32">Data Admissão</th>
                                                     <th class="p-2.5 w-24 text-right">Ação</th>
@@ -35792,7 +35896,7 @@ storage: {
                                                 </div>
                                                 <div class="relative">
                                                     <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                                    <input type="text" id="db-turma-det-busca" value="${esc(buscaAtual)}" oninput="app.diarioBordo.turmaDetalhesBusca = this.value; app.diarioBordo.filtrarDiariosTurmaDetalheDOM();" placeholder="Buscar no relato, data ou aluno..." class="pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 w-60">
+                                                    <input type="text" id="db-turma-det-busca" value="${esc(buscaAtual)}" oninput="app.diarioBordo.turmaDetalhesBusca = this.value; app.diarioBordo.filtrarDiariosTurmaDetalheDOM();" placeholder="Buscar no relato, data ou participante..." class="pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 w-60">
                                                 </div>
                                             </div>
                                         </div>
@@ -36274,7 +36378,7 @@ storage: {
                                                     const isSelected = (d.turmaBaseId && tc.id === d.turmaBaseId) || (!d.turmaBaseId && turmaSelecionada && tc.id === turmaSelecionada.id);
                                                     const qtdLabel = tc.tipoTurma === 'reciclagem'
                                                         ? `${parseInt(tc.quantidadeAlunos, 10) || 0} part.`
-                                                        : `${app.diarioBordo._toArray(tc.colaboradores).length} alunos`;
+                                                        : `${app.diarioBordo._toArray(tc.colaboradores).length} participantes`;
                                                     const codTagOpt = app.diarioBordo.getTurmaCodigoTag(tc);
                                                     return `
                                                     <option value="${app.diarioBordo._escapeDbHtml(tc.id)}" ${isSelected ? 'selected' : ''}>
@@ -36492,7 +36596,7 @@ storage: {
                                             <table class="w-full text-left border-collapse">
                                                 <thead>
                                                     <tr class="bg-slate-50 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 text-[10px] font-black uppercase tracking-wider border-b border-slate-200 dark:border-slate-700">
-                                                        <th class="p-3">Colaborador / Aluno</th>
+                                                        <th class="p-3">Colaborador / Participante</th>
                                                         <th class="p-3 w-56">Presença / Ocorrência no Dia</th>
                                                         <th class="p-3">Perfil do Colaborador no Dia <span class="text-rose-500">*</span> <span class="normal-case font-semibold text-amber-600 dark:text-amber-400">(obrigatório)</span></th>
                                                         <th class="p-3 w-28 text-center">Status</th>
@@ -36789,7 +36893,7 @@ storage: {
                             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
                                 <div>
                                     <h2 class="text-xl font-black text-slate-800 dark:text-white flex items-center gap-2">
-                                        <i class="fa-solid fa-star text-amber-500"></i> Avaliação de Satisfação CSAT (Visualização do Aluno)
+                                        <i class="fa-solid fa-star text-amber-500"></i> Avaliação de Satisfação CSAT (Visualização do Participante)
                                     </h2>
                                     <p class="text-xs text-slate-500 dark:text-slate-400">Turma ${targetTurma.numeroTurma} - ${targetTurma.operacao} | Instrutor: ${targetTurma.treinadorNome || 'Treinamento'}</p>
                                 </div>
@@ -45714,7 +45818,7 @@ storage: {
                         const spanValor = sp.span !== undefined ? sp.span : (sp.totalOperadores || 0);
                         const nomesOps = sp.detalhes.map(d => app.utils.fixEncoding(d.nome));
                         const opsResumo = cargo === 'Operador'
-                            ? `<span class="text-teal-600 dark:text-teal-400 font-bold">${u.turmaNumero ? 'Turma ' + u.turmaNumero : 'Aluno(a)'} ${u.operacoes && u.operacoes.length > 0 ? ' · ' + u.operacoes.join(', ') : ''}</span>`
+                            ? `<span class="text-teal-600 dark:text-teal-400 font-bold">${u.turmaNumero ? 'Turma ' + u.turmaNumero : 'Participante'} ${u.operacoes && u.operacoes.length > 0 ? ' · ' + u.operacoes.join(', ') : ''}</span>`
                             : (nomesOps.length === 0
                                 ? '<span class="text-slate-400">Sem operações</span>'
                                 : nomesOps.slice(0, 2).join(' · ') + (nomesOps.length > 2 ? ` <span class="text-slate-400">+${nomesOps.length - 2}</span>` : ''));
@@ -64903,9 +65007,7 @@ storage: {
                     app.operadoresPendentesValidacao = {};
                     const classificacoes = app.config.classificacaoOperadoresCargos || {};
 
-                    let totalLidas = 0;
-                    let totalMonitor = 0;
-                    let totalSupervisor = 0;
+                    const setorColVG = (app && typeof app._pickBestOperacaoColumn === 'function') ? app._pickBestOperacaoColumn(linhas) : null;
 
                     linhas.forEach(row => {
                         const getVal = (keywords, exactList = [], exclude = []) => {
@@ -64934,10 +65036,12 @@ storage: {
                             return undefined;
                         };
 
-                        const setor = getVal(
-                            ['OPERACAOSETOR', 'OPERAOSETOR', 'OPERACAO', 'OPERAO', 'ILHA', 'CAMPANHA', 'SETOR'],
-                            ['OPERAÇÃO/SETOR', 'OPERAÇÃO / SETOR', 'OPERACAO/SETOR', 'OPERACAO / SETOR', 'OPERACAO', 'OPERAÇÃO', 'SETOR']
-                        );
+                        const setor = (setorColVG && row[setorColVG] !== undefined && String(row[setorColVG]).trim() !== '')
+                            ? row[setorColVG]
+                            : getVal(
+                                ['OPERACAOSETOR', 'OPERAOSETOR', 'OPERACAO', 'OPERAO', 'ILHA', 'CAMPANHA', 'SETOR'],
+                                ['OPERAÇÃO/SETOR', 'OPERAÇÃO / SETOR', 'OPERACAO/SETOR', 'OPERACAO / SETOR', 'OPERACAO', 'OPERAÇÃO', 'SETOR']
+                            );
                         const notaRaw = getVal(['NOTAMONITORIA', 'NOTA', 'RESULTADO', 'PONTUACAO']);
 
                         // Captura operador avaliado (nome + matrícula) para cruzamento nominal com a Base de RH
@@ -64966,7 +65070,7 @@ storage: {
                             const setorLimpo = app.utils.fixEncoding(String(setor)).toUpperCase().replace(/\//g, ' - ').replace(/[.#$\[\]]/g, '').replace(/\s+/g, ' ').trim();
                             let notaFormatada = typeof notaRaw === 'string' ? parseFloat(notaRaw.replace(',', '.')) : parseFloat(notaRaw);
 
-                            if (!isNaN(notaFormatada) && setorLimpo !== "") {
+                            if (!isNaN(notaFormatada) && setorLimpo !== "" && (!app._isOperacaoNomeValido || app._isOperacaoNomeValido(setorLimpo))) {
                                 const cRawStr = String(cargoRaw || '').trim();
                                 const normC = app.utils.fixEncoding(cRawStr).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
 
@@ -65101,15 +65205,21 @@ storage: {
 
                 _ensureHeadcountRHLoaded() {
                     if (!app.config) app.config = {};
-                    if (app.config.headcountRH && Object.keys(app.config.headcountRH).length > 0) return app.config.headcountRH;
-                    const porMes = app.config.headcountRHPorMes || {};
-                    if (porMes[app.currentMonth] && Object.keys(porMes[app.currentMonth]).length > 0) {
-                        app.config.headcountRH = { ...porMes[app.currentMonth] };
+                    const sanitizeMap = (m) => (app && typeof app._sanitizeHeadcountMap === 'function') ? app._sanitizeHeadcountMap(m) : (m || {});
+                    const curClean = sanitizeMap(app.config.headcountRH);
+                    if (Object.keys(curClean).length > 0) {
+                        app.config.headcountRH = curClean;
                         return app.config.headcountRH;
                     }
-                    const mesFallback = Object.keys(porMes).sort().reverse().find(m => porMes[m] && Object.keys(porMes[m]).length > 0);
+                    const porMes = app.config.headcountRHPorMes || {};
+                    const curMesClean = sanitizeMap(porMes[app.currentMonth]);
+                    if (Object.keys(curMesClean).length > 0) {
+                        app.config.headcountRH = curMesClean;
+                        return app.config.headcountRH;
+                    }
+                    const mesFallback = Object.keys(porMes).sort().reverse().find(m => Object.keys(sanitizeMap(porMes[m])).length > 0);
                     if (mesFallback) {
-                        app.config.headcountRH = { ...porMes[mesFallback] };
+                        app.config.headcountRH = sanitizeMap(porMes[mesFallback]);
                         return app.config.headcountRH;
                     }
                     const rhArr = (app.config.rhOperadoresPorMes && app.config.rhOperadoresPorMes[app.currentMonth]) || app.config.rhOperadores || [];
@@ -65117,7 +65227,7 @@ storage: {
                         const rebuilt = {};
                         rhArr.forEach(op => {
                             const s = String(op?.setor || '').trim().toUpperCase();
-                            if (s) rebuilt[s] = (rebuilt[s] || 0) + 1;
+                            if (s && (!app._isOperacaoNomeValido || app._isOperacaoNomeValido(s))) rebuilt[s] = (rebuilt[s] || 0) + 1;
                         });
                         if (Object.keys(rebuilt).length > 0) {
                             app.config.headcountRH = rebuilt;
@@ -65126,20 +65236,22 @@ storage: {
                     }
                     try {
                         const lsCfg = JSON.parse(localStorage.getItem('soft_config_backup') || '{}');
-                        if (lsCfg.headcountRH && Object.keys(lsCfg.headcountRH).length > 0) {
-                            app.config.headcountRH = { ...lsCfg.headcountRH };
+                        const lsClean = sanitizeMap(lsCfg.headcountRH);
+                        if (Object.keys(lsClean).length > 0) {
+                            app.config.headcountRH = lsClean;
                             return app.config.headcountRH;
                         }
                         const lsPorMes = lsCfg.headcountRHPorMes || {};
-                        const lsMesKey = (lsPorMes[app.currentMonth] && Object.keys(lsPorMes[app.currentMonth]).length > 0)
+                        const lsMesKey = (Object.keys(sanitizeMap(lsPorMes[app.currentMonth])).length > 0)
                             ? app.currentMonth
-                            : Object.keys(lsPorMes).sort().reverse().find(m => lsPorMes[m] && Object.keys(lsPorMes[m]).length > 0);
+                            : Object.keys(lsPorMes).sort().reverse().find(m => Object.keys(sanitizeMap(lsPorMes[m])).length > 0);
                         if (lsMesKey) {
-                            app.config.headcountRH = { ...lsPorMes[lsMesKey] };
+                            app.config.headcountRH = sanitizeMap(lsPorMes[lsMesKey]);
                             return app.config.headcountRH;
                         }
                     } catch (e) {}
-                    return app.config.headcountRH || {};
+                    app.config.headcountRH = {};
+                    return app.config.headcountRH;
                 },
 
                 processarCSVVisaoGeral(input) {
@@ -65181,7 +65293,7 @@ storage: {
                                             <span><i class="fa-solid fa-circle-info mr-1.5 text-sky-500"></i>CSV importado com sucesso! Para atualizar também o efetivo (HC) por operação, importe a planilha de Base RH aqui:</span>
                                             <label class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-xs shrink-0 shadow-sm transition cursor-pointer inline-flex items-center gap-1.5">
                                                 <i class="fa-solid fa-upload"></i><span>Importar Base RH</span>
-                                                <input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
+                                                <input type="file" accept=".xlsx,.xls,.csv" data-rh-scope="global" class="hidden" onchange="app.admin.processarTempoDeCasa(this)" onclick="this.value = null">
                                             </label>
                                         </div>
                                     `;
@@ -65315,7 +65427,10 @@ storage: {
                     reader.onload = (e) => {
                         try {
                             const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+                            const isCsvFile = /\.(csv|txt)$/i.test(String(file.name || ''));
+                            const workbook = (isCsvFile && typeof this._readMonitoriaWorkbook === 'function')
+                                ? this._readMonitoriaWorkbook(e.target.result, file.name)
+                                : XLSX.read(data, { type: 'array', cellDates: true });
                             const firstSheet = workbook.SheetNames[0];
                             const worksheet = workbook.Sheets[firstSheet];
 
@@ -65367,6 +65482,8 @@ storage: {
                                 .replace(/\s+/g, ' ')
                                 .trim();
 
+                            const setorColRH = (app && typeof app._pickBestOperacaoColumn === 'function') ? app._pickBestOperacaoColumn(rows) : null;
+
                             rows.forEach(row => {
                                 const getVal = (keywords, exclude = []) => {
                                     for (const kw of keywords) {
@@ -65402,13 +65519,16 @@ storage: {
                                 const nome = getVal(['NOME', 'COLABORADOR', 'OPERADOR', 'FUNCIONARIO', 'ATENDENTE', 'AGENTE', 'NOMECOMPLETO'], ['SUPERVISOR', 'MONITOR', 'COORDENADOR', 'GESTOR', 'CLIENTE']);
                                 const diasRaw = getVal(['DIASDEEMPRESA', 'DIASEMPRESA', 'DIAS', 'EMPRESA', 'TEMPO', 'TEMPODECASA', 'TEMPOCASA']);
                                 const admissaoRaw = getVal(['ADMISSAO', 'DATAADMISSAO', 'DTADMISSAO', 'CONTRATACAO', 'INICIO']);
-                                const setor = getVal(['OPERACAOSETOR', 'OPERAOSETOR', 'OPERACAO', 'OPERAO', 'SETOR', 'CARTEIRA', 'CELULA', 'ILHA', 'CAMPANHA', 'SEGMENTO', 'EQUIPE', 'CENTRODECUSTO', 'CENTROCUSTO', 'DESCCUSTO', 'LOTACAO', 'CONTRATO', 'PROJETO', 'CLIENTE', 'UNIDADE', 'DEPARTAMENTO', 'AREA'], ['SUBSETOR']);
+                                const setor = (setorColRH && row[setorColRH] !== undefined && String(row[setorColRH]).trim() !== '')
+                                    ? row[setorColRH]
+                                    : getVal(['DESCCUSTO', 'DESCRICAOCENTROCUSTO', 'DESCRICAOCCUSTO', 'NOMESETOR', 'OPERACAOSETOR', 'OPERAOSETOR', 'OPERACAO', 'OPERAO', 'SETOR', 'CARTEIRA', 'CELULA', 'ILHA', 'CAMPANHA', 'SEGMENTO', 'EQUIPE', 'LOTACAO', 'CONTRATO', 'PROJETO', 'CLIENTE', 'UNIDADE', 'DEPARTAMENTO', 'AREA', 'DESCRICAO', 'CENTRODECUSTO', 'CENTROCUSTO'], ['SUBSETOR']);
                                 const supRh = getVal(['SUPERVISOR', 'LIDER', 'GESTOR', 'COORDENADOR']);
 
                                 let setorLimpo = '';
                                 if (isGlobalRH && setor !== undefined && setor !== null && String(setor).trim() !== '') {
-                                    setorLimpo = cleanFirebaseKey(setor);
-                                    if (setorLimpo !== "") {
+                                    const setorCand = cleanFirebaseKey(setor);
+                                    if (setorCand !== "" && (!app._isOperacaoNomeValido || app._isOperacaoNomeValido(setorCand))) {
+                                        setorLimpo = setorCand;
                                         app.config.headcountRH[setorLimpo] = (app.config.headcountRH[setorLimpo] || 0) + 1;
                                     }
                                 }
@@ -65494,14 +65614,23 @@ storage: {
                             }
 
                             if (isGlobalRH) {
-                                if (Object.keys(app.config.headcountRH).length === 0 && Object.keys(prevHeadcountRH).length > 0) {
-                                    app.config.headcountRH = prevHeadcountRH;
+                                const prevClean = (app && typeof app._sanitizeHeadcountMap === 'function') ? app._sanitizeHeadcountMap(prevHeadcountRH) : prevHeadcountRH;
+                                if (Object.keys(app.config.headcountRH).length === 0 && Object.keys(prevClean).length > 0) {
+                                    app.config.headcountRH = prevClean;
                                 }
                                 app.config.rhOperadores = Array.from(rhOpsDedup.values());
                                 if (!app.config.headcountRHPorMes) app.config.headcountRHPorMes = {};
                                 app.config.headcountRHPorMes[app.currentMonth] = { ...app.config.headcountRH };
                                 if (!app.config.rhOperadoresPorMes) app.config.rhOperadoresPorMes = {};
                                 app.config.rhOperadoresPorMes[app.currentMonth] = app.config.rhOperadores;
+                                if (Object.keys(app.config.headcountRH).length > 0 && typeof app.syncOperacoesFromSetorial === 'function') {
+                                    try {
+                                        app.syncOperacoesFromSetorial();
+                                        if (app.storage && typeof app.storage.saveOperacoes === 'function') {
+                                            app.storage.saveOperacoes().catch(() => {});
+                                        }
+                                    } catch (eSync) {}
+                                }
                                 try {
                                     localStorage.setItem('soft_rh_matricula_por_nome', JSON.stringify(app.config.rhMatriculaPorNome));
                                     localStorage.setItem('soft_rh_nome_por_matricula', JSON.stringify(app.config.rhNomePorMatricula));
@@ -65587,7 +65716,10 @@ storage: {
                     reader.onload = (e) => {
                         try {
                             const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+                            const isCsvFile = /\.(csv|txt)$/i.test(String(file.name || ''));
+                            const workbook = (isCsvFile && typeof this._readMonitoriaWorkbook === 'function')
+                                ? this._readMonitoriaWorkbook(e.target.result, file.name)
+                                : XLSX.read(data, { type: 'array', cellDates: true });
                             const firstSheet = workbook.SheetNames[0];
                             const worksheet = workbook.Sheets[firstSheet];
 
@@ -66499,7 +66631,10 @@ storage: {
                     reader.onload = (e) => {
                         try {
                             const data = new Uint8Array(e.target.result);
-                            const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+                            const isCsvFile = /\.(csv|txt)$/i.test(String(file.name || ''));
+                            const workbook = (isCsvFile && typeof this._readMonitoriaWorkbook === 'function')
+                                ? this._readMonitoriaWorkbook(e.target.result, file.name)
+                                : XLSX.read(data, { type: 'array', cellDates: true });
                             const firstSheet = workbook.SheetNames[0];
                             const worksheet = workbook.Sheets[firstSheet];
 
@@ -67342,6 +67477,7 @@ storage: {
                     const addOp = (raw) => {
                         const clean = String(raw || '').replace(/\s+/g, ' ').trim();
                         if (!clean) return;
+                        if (app._isOperacaoNomeValido ? !app._isOperacaoNomeValido(clean) : !/[A-Za-zÀ-ÿ]/.test(clean)) return;
                         const k = normKey(clean);
                         if (!k || k === '[OBJECT OBJECT]') return;
                         // Prefere versão em MAIÚSCULAS ou com acento se já existir sem
@@ -91739,6 +91875,7 @@ app.pdcaTeste = {
         const addOp = (raw) => {
             const clean = String(raw || '').trim();
             if (!clean || clean === 'Sessão Ativa' || clean === 'Geral') return;
+            if (app._isOperacaoNomeValido ? !app._isOperacaoNomeValido(clean) : !/[A-Za-zÀ-ÿ]/.test(clean)) return;
             const k = this._normTxt(clean);
             if (!map.has(k)) map.set(k, clean.toUpperCase());
         };
@@ -101701,7 +101838,7 @@ app.visaoGerencialExec = {
                     </div>
                     <div class="p-5 overflow-y-auto space-y-5 flex-1 text-xs tabular-nums">
                         <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.alunosUnicos} aluno(s) previsto(s) em turma • ${opRow.diariosCount} diário(s) lançado(s)"><div class="text-base font-bold text-slate-900 dark:text-white">${opRow.alunosUnicos}</div><div class="text-[10px] text-slate-500">Previstos (${opRow.diariosCount}d)</div></div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.alunosUnicos} participante(s) previsto(s) em turma • ${opRow.diariosCount} diário(s) lançado(s)"><div class="text-base font-bold text-slate-900 dark:text-white">${opRow.alunosUnicos}</div><div class="text-[10px] text-slate-500">Previstos (${opRow.diariosCount}d)</div></div>
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold ${(opRow.presPct ?? 0) >= 85 ? 'text-emerald-600' : 'text-amber-600'}">${opRow.presPct !== null ? this._fmtPct(opRow.presPct) : '--'}</div><div class="text-[10px] text-slate-500">Presença</div></div>
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.A} ${this._pl(opRow.A, 'falta', 'faltas')}"><div class="text-base font-bold ${(opRow.absPct ?? 0) > 5 ? 'text-rose-600' : 'text-amber-600'}">${opRow.absPct !== null ? this._fmtPct(opRow.absPct) : '--'}</div><div class="text-[10px] text-slate-500">ABS</div></div>
                             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.D} ${this._pl(opRow.D, 'desligamento', 'desligamentos')}"><div class="text-base font-bold ${(opRow.toPct ?? 0) > 5 ? 'text-rose-600' : 'text-slate-700 dark:text-slate-200'}">${opRow.toPct !== null ? this._fmtPct(opRow.toPct) : '--'}</div><div class="text-[10px] text-slate-500">T.O</div></div>
@@ -101878,7 +102015,7 @@ app.visaoGerencialExec = {
 
                 <!-- Camada 2: 5 KPIs Estrategicos em Linha Unica (inclui Tempo em Sala) -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                    ${renderKpiMeta('Taxa de Presença', st.presPct !== null ? this._fmtPct(st.presPct) : '--', td.matriculadosUnicos > 0 ? `(${td.matriculadosUnicos} alunos • ${td.diariosCurCount} ${this._pl(td.diariosCurCount, 'diário', 'diários')})` : '', st.presPct, 85, false, td.deltaPresPp, 'Assiduidade diária', 85)}
+                    ${renderKpiMeta('Taxa de Presença', st.presPct !== null ? this._fmtPct(st.presPct) : '--', td.matriculadosUnicos > 0 ? `(${td.matriculadosUnicos} participantes • ${td.diariosCurCount} ${this._pl(td.diariosCurCount, 'diário', 'diários')})` : '', st.presPct, 85, false, td.deltaPresPp, 'Assiduidade diária', 85)}
                     <div class="exec-surface bg-white dark:bg-slate-800/95 rounded-2xl p-3.5 border-l-4 border-l-indigo-500 flex flex-col justify-between gap-2" title="Média de dias em Treinamento em Sala por turma">
                         <div>
                             <div class="flex items-center justify-between gap-1.5">
@@ -101923,7 +102060,7 @@ app.visaoGerencialExec = {
                                     <button type="button" onclick="app.visaoGerencialExec.openTreinDrawer('${e(r.operacao)}')" class="w-full text-left px-3 py-2 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 hover:border-indigo-300 transition flex items-center justify-between gap-2 cursor-pointer">
                                         <div class="min-w-0 flex items-center gap-2">
                                             <span class="text-xs font-bold text-slate-800 dark:text-white truncate">${i + 1}. ${e(r.operacao)}</span>
-                                            <span class="text-[11px] text-slate-500 shrink-0">${r.alunosUnicos} ${this._pl(r.alunosUnicos, 'aluno', 'alunos')} (${r.diariosCount}d) &bull; ${r.A} ABS &bull; ${r.D} T.O</span>
+                                            <span class="text-[11px] text-slate-500 shrink-0">${r.alunosUnicos} ${this._pl(r.alunosUnicos, 'participante', 'participantes')} (${r.diariosCount}d) &bull; ${r.A} ABS &bull; ${r.D} T.O</span>
                                         </div>
                                         <div class="flex items-center gap-2 shrink-0">
                                             ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold" title="Dias úteis sem lançamento de diário">${r.duSemDiario} ${this._pl(r.duSemDiario, 'dia útil', 'dias úteis')} s/ diário</span>` : ''}
@@ -101978,7 +102115,7 @@ app.visaoGerencialExec = {
                             `).join('')}
                         </div>
                         <div class="pt-2 border-t border-slate-100 dark:border-slate-700 text-[11px] text-slate-500 flex items-center justify-between">
-                            <span>Assiduidade média em ${td.diariosCurCount} ${this._pl(td.diariosCurCount, 'diário', 'diários')}: <strong>${st.presPct !== null ? this._fmtPct(st.presPct) : '--'}</strong> (${td.matriculadosUnicos} alunos)</span>
+                            <span>Assiduidade média em ${td.diariosCurCount} ${this._pl(td.diariosCurCount, 'diário', 'diários')}: <strong>${st.presPct !== null ? this._fmtPct(st.presPct) : '--'}</strong> (${td.matriculadosUnicos} participantes)</span>
                             <span>ABS diário: <strong>${st.absPct !== null ? this._fmtPct(st.absPct) : '--'}</strong></span>
                         </div>
                     </div>
@@ -102010,7 +102147,7 @@ app.visaoGerencialExec = {
                                     <th class="py-2 pr-3 cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('nome')">Treinador(a)${sortInstrArrow('nome')}</th>
                                     <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('turmas')">Turmas (Ativas)${sortInstrArrow('turmas')}</th>
                                     <th class="py-2 px-2 cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('operacoes')">Operações${sortInstrArrow('operacoes')}</th>
-                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('prev')" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)${sortInstrArrow('prev')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('prev')" title="Total único de participantes previstos nas turmas (sem multiplicar por dia de diário)">Participantes (Prev.)${sortInstrArrow('prev')}</th>
                                     <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('tempo_sala')" title="Média de dias em sala por turma (total sala / alô)">Tempo Sala${sortInstrArrow('tempo_sala')}</th>
                                     <th class="py-2 px-3 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('presenca')">Presença${sortInstrArrow('presenca')}</th>
                                     <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinInstrSort('abs')">ABS${sortInstrArrow('abs')}</th>
@@ -102027,7 +102164,7 @@ app.visaoGerencialExec = {
                                                 <td class="py-2.5 pr-3 font-bold text-slate-800 dark:text-white">${e(tr.nome)}</td>
                                                 <td class="py-2.5 px-2 text-center font-semibold">${tr.turmasTotal} <span class="text-slate-400">(${tr.ativasCount})</span></td>
                                                 <td class="py-2.5 px-2 text-slate-600 dark:text-slate-300 max-w-[180px] truncate" title="${e(tr.operacoes.join(', '))}">${e(tr.operacoes.slice(0, 2).join(', '))}${tr.operacoes.length > 2 ? ` +${tr.operacoes.length - 2}` : ''}</td>
-                                                <td class="py-2.5 px-2 text-right font-semibold" title="${tr.alunosUnicos} alunos previstos em turma • ${tr.P} registros de chamada em ${tr.diariosCount} dia(s)">${tr.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${tr.diariosCount}d)</span></td>
+                                                <td class="py-2.5 px-2 text-right font-semibold" title="${tr.alunosUnicos} participantes previstos em turma • ${tr.P} registros de chamada em ${tr.diariosCount} dia(s)">${tr.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${tr.diariosCount}d)</span></td>
                                                 <td class="py-2.5 px-2 text-center font-bold text-indigo-600 dark:text-indigo-400" title="${tr.diasSalaTotal}d sala • ${tr.diasAloTotal}d alô">${tr.mediaDiasSala !== null ? `${this._fmtNum(tr.mediaDiasSala)}d <span class="text-[10px] font-normal text-slate-400">(${tr.diasSalaTotal}d)</span>` : '--'}</td>
                                                 <td class="py-2.5 px-3 text-right">
                                                     <div class="font-bold ${(tr.presPct ?? 0) >= 85 ? 'text-emerald-600' : (tr.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${tr.presPct !== null ? this._fmtPct(tr.presPct) : '--'}</div>
@@ -102060,7 +102197,7 @@ app.visaoGerencialExec = {
                             <thead>
                                 <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] font-bold uppercase text-slate-400">
                                     <th class="py-2 pr-3 cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('operacao')">Operação${sortArrow('operacao')}</th>
-                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('prev')" title="Total único de alunos previstos nas turmas (sem multiplicar por dia de diário)">Alunos (Prev.)${sortArrow('prev')}</th>
+                                    <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('prev')" title="Total único de participantes previstos nas turmas (sem multiplicar por dia de diário)">Participantes (Prev.)${sortArrow('prev')}</th>
                                     <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('tempo_sala')" title="Média de dias em Treinamento em Sala por turma">Tempo Sala${sortArrow('tempo_sala')}</th>
                                     <th class="py-2 px-3 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('presenca')">Presença${sortArrow('presenca')}</th>
                                     <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600 select-none" onclick="app.visaoGerencialExec.setTreinSort('abs')">ABS${sortArrow('abs')}</th>
@@ -102079,7 +102216,7 @@ app.visaoGerencialExec = {
                                                     ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold" title="Dias úteis sem lançamento de diário — pode mascarar evasões">${r.duSemDiario > 0 ? `${r.duSemDiario} ${this._pl(r.duSemDiario, 'dia útil', 'dias úteis')} s/ diário` : 'Sem diário'}</span>` : ''}
                                                 </div>
                                             </td>
-                                            <td class="py-2.5 px-2 text-right font-semibold" title="${r.alunosUnicos} alunos previstos em turma • ${r.P} registros de chamada em ${r.diariosCount} dia(s)">${r.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${r.diariosCount}d)</span></td>
+                                            <td class="py-2.5 px-2 text-right font-semibold" title="${r.alunosUnicos} participantes previstos em turma • ${r.P} registros de chamada em ${r.diariosCount} dia(s)">${r.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${r.diariosCount}d)</span></td>
                                             <td class="py-2.5 px-2 text-center font-bold text-indigo-600 dark:text-indigo-400" title="${r.diasSalaTotal}d sala • ${r.diasAloTotal}d alô">${r.mediaDiasSala !== null ? `${this._fmtNum(r.mediaDiasSala)}d <span class="text-[10px] font-normal text-slate-400">(${r.diasSalaTotal}d)</span>` : '--'}</td>
                                             <td class="py-2.5 px-3 text-right">
                                                 <div class="font-bold ${(r.presPct ?? 0) >= 85 ? 'text-emerald-600' : (r.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${r.presPct !== null ? this._fmtPct(r.presPct) : '--'}</div>

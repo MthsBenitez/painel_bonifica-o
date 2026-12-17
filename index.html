@@ -852,15 +852,15 @@
         </div>
     </div>
 
-    <!-- MODAL: COLAR ALUNOS DO EXCEL / PLANILHA -->
+    <!-- MODAL: COLAR PARTICIPANTES DO EXCEL / PLANILHA -->
     <div id="turma-colar-alunos-modal" class="fixed inset-0 z-[85] hidden flex items-center justify-center bg-slate-900/80 dark:bg-black/80 backdrop-blur-md transition-opacity p-4" onclick="if(event.target === this) this.classList.add('hidden')">
         <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 max-w-2xl w-full border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col max-h-[90vh]">
             <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700 shrink-0">
                 <div class="flex items-center gap-2.5">
                     <i class="fa-solid fa-file-excel text-emerald-600 text-lg"></i>
                     <div>
-                        <h3 class="text-sm font-extrabold text-slate-800 dark:text-white">Colar Alunos do Excel / Planilha</h3>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Importe vários alunos de uma vez copiando as linhas da sua planilha</p>
+                        <h3 class="text-sm font-extrabold text-slate-800 dark:text-white">Colar Participantes do Excel / Planilha</h3>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Importe vários participantes de uma vez copiando as linhas da sua planilha</p>
                     </div>
                 </div>
                 <button type="button" onclick="document.getElementById('turma-colar-alunos-modal').classList.add('hidden')" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-white flex items-center justify-center cursor-pointer transition">
@@ -880,10 +880,10 @@
                     <textarea id="turma-colar-alunos-textarea" oninput="app.diarioBordo.atualizarPreviewColarAlunos()" rows="6" placeholder="40104&#9;GHABRIEL PHELIPE DOS SANTOS&#9;123.456.789-00&#9;27/10/2026&#10;39981&#9;WESLEY WILLIAN CARDOZO&#9;&#9;28/10/2026" class="w-full p-3 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 resize-none font-sans"></textarea>
                 </div>
 
-                <!-- Preview dos Alunos Detectados -->
+                <!-- Preview dos Participantes Detectados -->
                 <div id="turma-colar-alunos-preview-container" class="hidden space-y-2">
                     <div class="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-                        <span id="turma-colar-alunos-preview-count">0 alunos detectados</span>
+                        <span id="turma-colar-alunos-preview-count">0 participantes detectados</span>
                     </div>
                     <div id="turma-colar-alunos-preview-list" class="max-h-40 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-2 space-y-1 text-[11px]"></div>
                 </div>
@@ -892,7 +892,7 @@
             <div class="pt-3 border-t border-slate-100 dark:border-slate-700 flex justify-end gap-2 shrink-0">
                 <button type="button" onclick="document.getElementById('turma-colar-alunos-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold transition">Cancelar</button>
                 <button type="button" onclick="app.diarioBordo.processarAlunosColados()" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md transition flex items-center gap-1.5 cursor-pointer">
-                    <i class="fa-solid fa-check"></i> Importar Alunos
+                    <i class="fa-solid fa-check"></i> Importar Participantes
                 </button>
             </div>
         </div>
@@ -908,7 +908,7 @@
                     </div>
                     <div>
                         <h3 class="text-base font-extrabold text-slate-800 dark:text-white" id="turma-csat-modal-titulo">Pesquisa de Satisfação CSAT da Turma</h3>
-                        <p class="text-xs text-slate-500 dark:text-slate-400" id="turma-csat-modal-subtitulo">Relatório consolidado e anônimo de avaliações dos alunos</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400" id="turma-csat-modal-subtitulo">Relatório consolidado e anônimo de avaliações dos participantes</p>
                     </div>
                 </div>
                 <button type="button" onclick="document.getElementById('turma-csat-consolidado-modal').classList.add('hidden')" class="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-500 flex items-center justify-center transition cursor-pointer">
@@ -1372,7 +1372,7 @@
     <!-- Toast Container para Ações com Desfazer (Undo) -->
     <div id="undo-toast-container" class="fixed bottom-6 right-6 z-[120] flex flex-col gap-2 pointer-events-none"></div>
 
-    <script src="script.js?v=20261216_v356"></script>
+    <script src="script.js?v=20261216_v360"></script>
 </body>
 </html>
 
