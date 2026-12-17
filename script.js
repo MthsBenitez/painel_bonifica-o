@@ -65007,6 +65007,9 @@ storage: {
                     app.operadoresPendentesValidacao = {};
                     const classificacoes = app.config.classificacaoOperadoresCargos || {};
 
+                    let totalLidas = 0;
+                    let totalMonitor = 0;
+                    let totalSupervisor = 0;
                     const setorColVG = (app && typeof app._pickBestOperacaoColumn === 'function') ? app._pickBestOperacaoColumn(linhas) : null;
 
                     linhas.forEach(row => {
