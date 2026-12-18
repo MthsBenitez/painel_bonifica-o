@@ -41274,17 +41274,24 @@ storage: {
                     const currentNome = String(app.currentUser?.nome || '').trim().toLowerCase();
                     const normCurrentNome = currentNome.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
                     const isSuperOrDev = app.isSuperAdmin() || ['Dev', 'Gerente', 'Gestor'].includes(app.currentUser?.tipoAcesso);
+                    const rawAbasLiberadas = Array.isArray(app.currentUser?.abasLiberadas)
+                        ? app.currentUser.abasLiberadas
+                        : (app.currentUser?.abasLiberadas && typeof app.currentUser.abasLiberadas === 'object' ? Object.values(app.currentUser.abasLiberadas) : []);
+                    const hasSharedGanttAccess = rawAbasLiberadas.includes('implantacao_ia') || app.hasAdminAccess('hierarquia');
+                    const canViewAllGantt = isSuperOrDev || hasSharedGanttAccess;
                     const deploys = app.harmonyDeployList || {};
 
                     // Helper universal para verificar se a conta atual tem vínculo com o plano
+                    const normMatClean = (m) => String(m || '').trim().toUpperCase().replace(/^0+/, '');
+                    const currentMatNorm = normMatClean(currentMat);
                     const isUserVinculadoAoPlano = (p) => {
                         if (!p) return false;
-                        const monMat = String(p.monitorMatricula || '').trim();
-                        const treMat = String(p.treinadorMatricula || '').trim();
+                        const monMat = normMatClean(p.monitorMatricula);
+                        const treMat = normMatClean(p.treinadorMatricula);
                         const monNome = normStr(p.monitorNome);
                         const treNome = normStr(p.treinadorNome);
 
-                        if (currentMat && (monMat === currentMat || treMat === currentMat)) return true;
+                        if (currentMatNorm && currentMatNorm !== '-' && (monMat === currentMatNorm || treMat === currentMatNorm)) return true;
                         if (normCurrentNome && (monNome === normCurrentNome || treNome === normCurrentNome)) return true;
                         
                         // Também verifica vínculo direto pelas etapas cadastradas
@@ -41476,8 +41483,8 @@ storage: {
                         return b.hc - a.hc;
                     });
 
-                    // REGRA DE VISUALIZAÇÃO: Se não for SuperAdmin/Gestor/Dev/Gerente, exibe APENAS os planos da conta responsável
-                    const planosExibicao = isSuperOrDev
+                    // REGRA DE VISUALIZAÇÃO: SuperAdmin/Gestor/Dev/Gerente ou usuário com a aba Gantt compartilhada visualizam todos os planos
+                    const planosExibicao = canViewAllGantt
                         ? planosAtivos
                         : planosAtivos.filter(p => isUserVinculadoAoPlano(p));
 
@@ -42200,7 +42207,7 @@ storage: {
                             </div>
                         </div>
 
-                        ${!isSuperOrDev ? `
+                        ${!canViewAllGantt ? `
                             <div class="p-4 mb-6 rounded-2xl bg-gradient-to-r from-indigo-50 to-blue-50 dark:from-indigo-950/40 dark:to-blue-950/40 border border-indigo-200 dark:border-indigo-800/60 text-xs text-indigo-900 dark:text-indigo-200 flex items-center justify-between gap-3 shadow-xs">
                                 <div class="flex items-center gap-2.5">
                                     <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 text-sm">
@@ -42262,8 +42269,8 @@ storage: {
                                 ? planosExibicao.map(renderPlanoCard).join('') 
                                 : `<div class="p-12 text-center text-slate-400 glass-card rounded-3xl border-2 border-dashed border-slate-200 dark:border-slate-800 my-4">
                                     <i class="fa-solid fa-robot text-4xl mb-3 text-indigo-400 opacity-60"></i>
-                                    <h4 class="text-base font-bold text-slate-700 dark:text-slate-200">${isSuperOrDev ? 'Nenhum plano de implantação cadastrado' : 'Nenhuma operação atribuída à sua conta'}</h4>
-                                    <p class="text-xs text-slate-500 mt-1 max-w-md mx-auto">${isSuperOrDev ? 'Inicie uma nova implantação do Harmony para as operações do setorial usando o botão acima.' : 'Assim que sua conta for selecionada como Monitor ou Treinador Responsável em uma operação, o cronograma Gantt será liberado aqui automaticamente.'}</p>
+                                    <h4 class="text-base font-bold text-slate-700 dark:text-slate-200">${canViewAllGantt ? 'Nenhum plano de implantação cadastrado' : 'Nenhuma operação atribuída à sua conta'}</h4>
+                                    <p class="text-xs text-slate-500 mt-1 max-w-md mx-auto">${canViewAllGantt ? (isSuperOrDev ? 'Inicie uma nova implantação do Harmony para as operações do setorial usando o botão acima.' : 'Nenhum plano de implantação foi cadastrado até o momento.') : 'Assim que sua conta for selecionada como Monitor ou Treinador Responsável em uma operação, o cronograma Gantt será liberado aqui automaticamente.'}</p>
                                    </div>`
                             }
                         </div>
