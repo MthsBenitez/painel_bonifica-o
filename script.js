@@ -4966,7 +4966,6 @@ storage: {
                         let scorePesqNorm = null;
                         let pesqAlta = false;
                         let pesqFaixa = 'neutra';
-                        let pesqAmostra = 0;
 
                         const npsNorm = (npsObj && typeof npsObj.score === 'number' && !isNaN(npsObj.score)) ? Math.max(0, Math.min(100, (npsObj.score + 100) / 2)) : null;
                         const csatNorm = (csatObj && typeof csatObj.pct === 'number' && !isNaN(csatObj.pct)) ? Math.max(0, Math.min(100, csatObj.pct)) : null;
@@ -4975,32 +4974,27 @@ storage: {
                         if (metricaAtiva === 'nps' && npsObj) {
                             pesqValorExibido = npsObj.score;
                             scorePesqNorm = npsNorm;
-                            pesqAmostra = npsObj.total;
                             pesqAlta = npsObj.score >= metaNPS;
                             pesqFaixa = npsObj.score >= metaNPS ? 'alta' : (npsObj.score >= Math.min(0, metaNPS - 25) ? 'neutra' : 'baixa');
                         } else if (metricaAtiva === 'csat' && csatObj) {
                             pesqValorExibido = csatObj.pct;
                             scorePesqNorm = csatNorm;
-                            pesqAmostra = csatObj.total;
                             pesqAlta = csatObj.pct >= metaCSAT;
                             pesqFaixa = csatObj.pct >= metaCSAT ? 'alta' : (csatObj.pct >= Math.max(50, metaCSAT - 15) ? 'neutra' : 'baixa');
                         } else if (metricaAtiva === 'combinado') {
                             if (csatObj && npsObj) {
                                 scorePesqNorm = parseFloat(((csatNorm + npsNorm) / 2).toFixed(1));
                                 pesqValorExibido = scorePesqNorm;
-                                pesqAmostra = csatObj.total + npsObj.total;
                                 pesqAlta = scorePesqNorm >= metaCombinado;
                                 pesqFaixa = pesqAlta ? 'alta' : (scorePesqNorm >= Math.max(45, metaCombinado - 15) ? 'neutra' : 'baixa');
                             } else if (csatObj) {
                                 pesqValorExibido = csatObj.pct;
                                 scorePesqNorm = csatNorm;
-                                pesqAmostra = csatObj.total;
                                 pesqAlta = csatObj.pct >= metaCSAT;
                                 pesqFaixa = csatObj.pct >= metaCSAT ? 'alta' : (csatObj.pct >= Math.max(50, metaCSAT - 15) ? 'neutra' : 'baixa');
                             } else if (npsObj) {
                                 pesqValorExibido = npsObj.score;
                                 scorePesqNorm = npsNorm;
-                                pesqAmostra = npsObj.total;
                                 pesqAlta = npsObj.score >= metaNPS;
                                 pesqFaixa = npsObj.score >= metaNPS ? 'alta' : (npsObj.score >= Math.min(0, metaNPS - 25) ? 'neutra' : 'baixa');
                             }
@@ -5030,7 +5024,6 @@ storage: {
                             nps: npsObj,
                             pesqValorExibido: parseFloat(Number(pesqValorExibido).toFixed(1)),
                             scorePesqNorm: parseFloat(Number(scorePesqNorm).toFixed(1)),
-                            pesqAmostra,
                             pesqAlta,
                             pesqFaixa,
                             quadSatisfacao: quad,
@@ -5120,7 +5113,7 @@ storage: {
                         const elegivelBonusTma = !tmaAtipico && notaOk && pesqOk;
                         const tmaAderencia = elegivelBonusTma ? tmaAderenciaBruta : 0;
                         const ier = parseFloat((0.40 * satOp.mediaNota + 0.40 * satOp.scorePesqNorm + 0.20 * tmaAderencia).toFixed(1));
-                        const volumeTotal = Math.max(1, satOp.qtdMonitorias + satOp.pesqAmostra);
+                        const volumeTotal = Math.max(1, satOp.qtdMonitorias || 1);
 
                         const rowObj = {
                             ...satOp,
@@ -25010,12 +25003,11 @@ storage: {
                                 const ptsQ = listQ.map(o => ({
                                     x: o.pesqValorExibido,
                                     y: o.mediaNota,
-                                    r: parseFloat(Math.max(4.5, Math.min(13.5, 3.4 + Math.sqrt(Math.max(1, (o.qtdMonitorias || 1) + (o.pesqAmostra || 1))) * 1.6)).toFixed(1)),
+                                    r: parseFloat(Math.max(4.5, Math.min(13.5, 3.4 + Math.sqrt(Math.max(1, o.qtdMonitorias || 1)) * 1.85)).toFixed(1)),
                                     nome: o.nome,
                                     matricula: o.matricula,
                                     perfil: o.quadSatisfacao?.titulo || colorsSatQ[qid].label,
                                     qtdMon: o.qtdMonitorias || 0,
-                                    pesqAmostra: o.pesqAmostra || 0,
                                     csatPct: o.csat ? o.csat.pct : null,
                                     npsScore: o.nps ? o.nps.score : null
                                 }));
@@ -25067,7 +25059,6 @@ storage: {
                                                     ];
                                                     if (pt.csatPct !== null) res.push(` CSAT: ${String(pt.csatPct).replace('.', ',')}%`);
                                                     if (pt.npsScore !== null) res.push(` NPS: ${pt.npsScore}`);
-                                                    res.push(` Amostra Pesquisa: ${pt.pesqAmostra} resp.`);
                                                     return res;
                                                 }
                                             }
@@ -48854,7 +48845,7 @@ storage: {
                             <div onclick="document.getElementById('global-modal').classList.add('hidden'); setTimeout(() => app.ui.openOperadorAnaliseModal('${encodeURIComponent(o.nome)}'), 200)" class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-violet-400 transition flex items-center justify-between gap-3">
                                 <div class="min-w-0">
                                     <div class="font-black text-slate-800 dark:text-white text-xs truncate">${esc(o.nome)}</div>
-                                    <div class="text-[11px] text-slate-500 tabular-nums">${o.qtdMonitorias} mon. &bull; ${o.pesqAmostra} resp.</div>
+                                    <div class="text-[11px] text-slate-500 tabular-nums">${o.qtdMonitorias} mon.</div>
                                 </div>
                                 <div class="flex items-center gap-2 shrink-0 tabular-nums">
                                     <span class="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-xs font-black text-slate-700 dark:text-slate-200">Nota ${String(o.mediaNota).replace('.', ',')}</span>
@@ -49773,8 +49764,8 @@ storage: {
                                     <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
                                         <div class="flex flex-wrap items-center gap-2 text-xs">
                                             <span class="px-2.5 py-1 rounded-lg bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300 font-black">${escMod(satOpModal.quadSatisfacao.titulo)}</span>
-                                            ${satOpModal.csat ? `<span class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-bold tabular-nums">CSAT: ${satOpModal.csat.pct}% (${satOpModal.csat.total} resp.)</span>` : ''}
-                                            ${satOpModal.nps ? `<span class="px-2.5 py-1 rounded-lg bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 font-bold tabular-nums">NPS: ${satOpModal.nps.score} (${satOpModal.nps.total} resp.)</span>` : ''}
+                                            ${satOpModal.csat ? `<span class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-bold tabular-nums">CSAT: ${satOpModal.csat.pct}%</span>` : ''}
+                                            ${satOpModal.nps ? `<span class="px-2.5 py-1 rounded-lg bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 font-bold tabular-nums">NPS: ${satOpModal.nps.score}</span>` : ''}
                                             ${triOpModal ? `<span class="px-2.5 py-1 rounded-lg border text-[11px] font-bold ${triOpModal.arquetipo.badge}">${escMod(triOpModal.arquetipo.titulo)}</span>` : ''}
                                         </div>
                                         ${triOpModal ? `<div class="text-xs font-black text-indigo-600 dark:text-indigo-400 tabular-nums">IER: ${triOpModal.ier} pts</div>` : ''}
@@ -57971,7 +57962,7 @@ storage: {
                                             <div class="flex flex-wrap items-center justify-between gap-2">
                                                 <div class="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400">
                                                     <span>Dispersão: Nota de Qualidade &times; ${satStats.metricaAtiva === 'nps' ? 'NPS' : (satStats.metricaAtiva === 'csat' ? 'CSAT (%)' : 'Satisfação Combinada')}</span>
-                                                    <span class="w-4 h-4 rounded-full bg-slate-200/80 dark:bg-slate-700 text-slate-500 dark:text-slate-300 inline-flex items-center justify-center text-[10px] cursor-help normal-case" title="Tamanho da bolha proporcional ao volume (monitorias + pesquisas). Clique em um operador para abrir o detalhamento.">
+                                                    <span class="w-4 h-4 rounded-full bg-slate-200/80 dark:bg-slate-700 text-slate-500 dark:text-slate-300 inline-flex items-center justify-center text-[10px] cursor-help normal-case" title="Tamanho da bolha proporcional às monitorias de qualidade avaliadas. Clique em um operador para abrir o detalhamento.">
                                                         <i class="fa-regular fa-circle-question"></i>
                                                     </span>
                                                 </div>
@@ -101308,59 +101299,280 @@ app.visaoGerencialExec = {
         });
         const convIntegracaoPct = previstosInt > 0 ? (integradosTotal / previstosInt) * 100 : null;
 
-        // 2. Funil de Headcount (100% Pessoas Unicas por Turma de Formacao - nunca soma diarias!)
-        const diariosByTurmaKey = {};
-        diariosCur.forEach(d => {
-            const tk = d.turmaBaseId || `${this._norm(d.operacao)}::${this._norm(d.turma)}`;
-            if (!diariosByTurmaKey[tk]) diariosByTurmaKey[tk] = [];
-            diariosByTurmaKey[tk].push(d);
+        // 2. Funil de Headcount (100% Pessoas Unicas por Turma de Formacao - nunca soma diarias nem duplica orfaos!)
+        const normTurmaNum = (val) => {
+            let s = this._norm(val);
+            if (!s) return '';
+            s = s.replace(/^(?:TURMA|TRM)\s*[-_#:º°.]*\s*/i, '')
+                .replace(/^T(?=\s*[-_#:º°.]*\d)\s*[-_#:º°.]*\s*/i, '')
+                .trim();
+            if (/^\d+$/.test(s)) s = String(parseInt(s, 10));
+            return s;
+        };
+        const getCanonicalTurmaKey = (op, num) => {
+            const no = this._norm(op);
+            const nn = normTurmaNum(num);
+            return (no && nn) ? `${no}::${nn}` : '';
+        };
+        const getUniqueColabs = (arr) => {
+            const list = Array.isArray(arr) ? arr.filter(Boolean) : [];
+            if (list.length === 0) return [];
+            const seen = new Set();
+            const out = [];
+            list.forEach((c, idx) => {
+                const matRaw = String(c.matricula || '').trim().toUpperCase();
+                const mat = matRaw.replace(/^0+/, '');
+                const nome = this._norm(c.nome || '');
+                const validMat = mat && mat !== '-' && matRaw !== '-';
+                const key = validMat ? `M:${mat}` : (nome ? `N:${nome}` : `I:${idx}`);
+                if (seen.has(key)) return;
+                seen.add(key);
+                out.push(c);
+            });
+            return out;
+        };
+        const getUniqueDiarioP = (d) => {
+            const ch = Array.isArray(d?.chamada) ? d.chamada.filter(Boolean) : [];
+            if (ch.length > 0 && d?.tipoTurma !== 'reciclagem') {
+                const seen = new Set();
+                let ativos = 0;
+                ch.forEach((c, idx) => {
+                    const matRaw = String(c.matricula || '').trim().toUpperCase();
+                    const mat = matRaw.replace(/^0+/, '');
+                    const nome = this._norm(c.nome || '');
+                    const validMat = mat && mat !== '-' && matRaw !== '-';
+                    const k = validMat ? `M:${mat}` : (nome ? `N:${nome}` : `I:${idx}`);
+                    if (seen.has(k)) return;
+                    seen.add(k);
+                    const st = c.statusDia || '';
+                    if (st !== 'T.O' && st !== 'Declínio' && !c.riscado) ativos++;
+                });
+                return ativos;
+            }
+            return getDiarioVals(d).P;
+        };
+
+        const allTurmaById = new Map();
+        const allTurmasByCanon = new Map();
+        turmas.forEach(t => {
+            if (t.id) allTurmaById.set(t.id, t);
+            const ck = getCanonicalTurmaKey(t.operacao, t.numeroTurma);
+            if (ck) {
+                if (!allTurmasByCanon.has(ck)) allTurmasByCanon.set(ck, []);
+                allTurmasByCanon.get(ck).push(t);
+            }
         });
 
-        const formTurmas = turmas.filter(t => !isInt(t));
+        const resolveTurmaForDiario = (d, candidatesList = null) => {
+            if (!d) return null;
+            if (d.turmaBaseId && allTurmaById.has(d.turmaBaseId)) {
+                const direct = allTurmaById.get(d.turmaBaseId);
+                if (!candidatesList || candidatesList.includes(direct)) return direct;
+            }
+            const ck = getCanonicalTurmaKey(d.operacao, d.turma);
+            if (ck && allTurmasByCanon.has(ck)) {
+                let cands = allTurmasByCanon.get(ck);
+                if (candidatesList) cands = cands.filter(t => candidatesList.includes(t));
+                if (cands.length === 1) return cands[0];
+                if (cands.length > 1) {
+                    const dDt = String(d.data || '').slice(0, 10);
+                    const realCands = cands.filter(t => !t._recuperadaDeDiario);
+                    const pool = realCands.length > 0 ? realCands : cands;
+                    const inWin = dDt ? pool.find(t => {
+                        const ini = String(t.dataInicio || '').slice(0, 10);
+                        const fim = String(t.dataEntregaEfetiva || t.previsaoEntrega || '').slice(0, 10);
+                        return ini && (!fim ? dDt >= ini : (dDt >= ini && dDt <= fim));
+                    }) : null;
+                    if (inWin) return inWin;
+                    return pool.sort((a, b) => Number(b.atualizadoEm || 0) - Number(a.atualizadoEm || 0))[0];
+                }
+            }
+            return null;
+        };
+
+        const isDiarioIntegracao = (d) => {
+            if (!d) return false;
+            if (d.tipoTurma === 'integracao') return true;
+            const tRef = resolveTurmaForDiario(d);
+            return Boolean(tRef && isInt(tRef));
+        };
+
+        const formTurmasRaw = turmas.filter(t => !isInt(t));
+        // Remove duplicatas de turmas recuperadas automaticamente quando ja existe turma real com mesma operacao + numero
+        const realCanonSet = new Set();
+        formTurmasRaw.forEach(t => {
+            if (!t._recuperadaDeDiario) {
+                const ck = getCanonicalTurmaKey(t.operacao, t.numeroTurma);
+                if (ck) realCanonSet.add(ck);
+            }
+        });
+        const seenTurmaIds = new Set();
+        const seenRecupCanon = new Set();
+        const formTurmas = formTurmasRaw.filter(t => {
+            if (t.id) {
+                if (seenTurmaIds.has(t.id)) return false;
+                seenTurmaIds.add(t.id);
+            }
+            const ck = getCanonicalTurmaKey(t.operacao, t.numeroTurma);
+            if (t._recuperadaDeDiario && ck) {
+                if (realCanonSet.has(ck) || seenRecupCanon.has(ck)) return false;
+                seenRecupCanon.add(ck);
+            }
+            return true;
+        });
+
+        const getDiarioGroupKey = (d) => {
+            const resolved = resolveTurmaForDiario(d, formTurmas);
+            if (resolved) return `T:${resolved.id || getCanonicalTurmaKey(resolved.operacao, resolved.numeroTurma)}`;
+            const ck = getCanonicalTurmaKey(d.operacao, d.turma);
+            if (ck) return `K:${ck}`;
+            return `I:${d.turmaBaseId || d.id || Math.random()}`;
+        };
+
+        const diariosFormAllByTurmaKey = {};
+        diarios.forEach(d => {
+            if (isDiarioIntegracao(d)) return;
+            const gk = getDiarioGroupKey(d);
+            if (!diariosFormAllByTurmaKey[gk]) diariosFormAllByTurmaKey[gk] = [];
+            diariosFormAllByTurmaKey[gk].push(d);
+        });
+
+        const diariosByTurmaKey = {};
+        diariosCur.forEach(d => {
+            if (isDiarioIntegracao(d)) return;
+            const gk = getDiarioGroupKey(d);
+            if (!diariosByTurmaKey[gk]) diariosByTurmaKey[gk] = [];
+            diariosByTurmaKey[gk].push(d);
+        });
+
+        const computeTurmaHeadcount = (t, tDiariosPeriodo = [], tDiariosAll = []) => {
+            const uColabs = getUniqueColabs(t.colaboradores);
+            const refDiarios = tDiariosAll.length > 0 ? tDiariosAll : tDiariosPeriodo;
+            const maxDiarioP = tDiariosPeriodo.reduce((mx, d) => Math.max(mx, getUniqueDiarioP(d)), 0);
+            let tPrev = 0;
+            let tTo = 0;
+            if (uColabs.length > 0) {
+                tPrev = uColabs.length;
+                uColabs.forEach(c => {
+                    let isTO = (c.statusGeral === 'T.O' || c.statusGeral === 'Declínio');
+                    if (!isTO && refDiarios.length > 0) {
+                        const cMat = String(c.matricula || '').trim().toUpperCase().replace(/^0+/, '');
+                        const cNome = this._norm(c.nome || '');
+                        for (let i = 0; i < refDiarios.length; i++) {
+                            const d = refDiarios[i];
+                            const hitCham = (Array.isArray(d.chamada) ? d.chamada : []).some(item =>
+                                item && (item.statusDia === 'T.O' || item.statusDia === 'Declínio' || item.riscado) && (
+                                    (cMat && cMat !== '-' && String(item.matricula || '').trim().toUpperCase().replace(/^0+/, '') === cMat) ||
+                                    (cNome && this._norm(item.nome || '') === cNome)
+                                )
+                            );
+                            const hitDesl = !hitCham && (Array.isArray(d.desligamentos) ? d.desligamentos : []).some(item =>
+                                item && (
+                                    (cMat && cMat !== '-' && String(item.matricula || '').trim().toUpperCase().replace(/^0+/, '') === cMat) ||
+                                    (cNome && this._norm(item.nome || '') === cNome)
+                                )
+                            );
+                            if (hitCham || hitDesl) { isTO = true; break; }
+                        }
+                    }
+                    if (isTO) tTo++;
+                });
+            } else {
+                const qtdCfg = parseInt(t.quantidadeAlunos, 10) || 0;
+                tPrev = qtdCfg > 0 ? qtdCfg : maxDiarioP;
+                const deslSet = new Set();
+                let deslAnon = 0;
+                refDiarios.forEach(d => {
+                    const deslArr = Array.isArray(d.desligamentos) ? d.desligamentos : [];
+                    if (deslArr.length > 0) {
+                        deslArr.forEach(item => {
+                            if (!item) return;
+                            const dm = String(item.matricula || '').trim().toUpperCase().replace(/^0+/, '');
+                            const dn = this._norm(item.nome || '');
+                            const dk = (dm && dm !== '-') ? `M:${dm}` : (dn ? `N:${dn}` : '');
+                            if (dk) deslSet.add(dk);
+                            else deslAnon++;
+                        });
+                    } else {
+                        deslAnon += getDiarioVals(d).D;
+                    }
+                });
+                tTo = Math.min(tPrev, deslSet.size + deslAnon);
+            }
+            const tAtivos = Math.max(0, tPrev - tTo);
+            const isDone = isConcluida(t);
+            return {
+                prev: tPrev,
+                to: tTo,
+                ativos: tAtivos,
+                entregues: isDone ? tAtivos : 0,
+                ativosEmAndamento: isDone ? 0 : tAtivos,
+                isDone
+            };
+        };
+
+        const computeOrphanGroupHeadcount = (list) => {
+            const maxP = list.reduce((mx, d) => Math.max(mx, getUniqueDiarioP(d)), 0);
+            const deslSet = new Set();
+            let deslAnon = 0;
+            list.forEach(d => {
+                const deslArr = Array.isArray(d.desligamentos) ? d.desligamentos : [];
+                const chDesl = (Array.isArray(d.chamada) ? d.chamada : []).filter(c => c && (c.statusDia === 'T.O' || c.statusDia === 'Declínio' || c.riscado));
+                if (chDesl.length > 0 || deslArr.length > 0) {
+                    [...deslArr, ...chDesl].forEach(item => {
+                        if (!item) return;
+                        const dm = String(item.matricula || '').trim().toUpperCase().replace(/^0+/, '');
+                        const dn = this._norm(item.nome || '');
+                        const dk = (dm && dm !== '-') ? `M:${dm}` : (dn ? `N:${dn}` : '');
+                        if (dk) deslSet.add(dk);
+                        else deslAnon++;
+                    });
+                } else {
+                    deslAnon += getDiarioVals(d).D;
+                }
+            });
+            return { prev: maxP, to: Math.min(maxP, deslSet.size + deslAnon) };
+        };
+
+        const getTurmaGroupKey = (t) => `T:${t.id || getCanonicalTurmaKey(t.operacao, t.numeroTurma)}`;
+
         const formTurmasPeriodo = formTurmas.filter(t => {
             if (periodo === 'historico') return true;
             if (!isClosedMonth && !isConcluida(t)) return true;
-            if (inPeriodo(t.dataInicio || t.previsaoEntrega || t.dataEntregaReal, periodo)) return true;
-            const tkId = t.id || '';
-            const tkKey = `${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`;
-            return Boolean((tkId && diariosByTurmaKey[tkId]) || diariosByTurmaKey[tkKey]);
+            if (inPeriodo(t.dataInicio || t.previsaoEntrega || t.dataEntregaEfetiva || t.dataEntregaReal, periodo)) return true;
+            return Boolean(diariosByTurmaKey[getTurmaGroupKey(t)]);
         });
 
         let matriculadosUnicos = 0;
         let matriculadosAnteriores = 0;
         let desligadosUnicos = 0;
         const formMatchedTurmas = new Set();
+        const turmaStatsCache = new Map();
         formTurmasPeriodo.forEach(t => {
-            if (t.id) formMatchedTurmas.add(t.id);
-            formMatchedTurmas.add(`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`);
-            const colabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
-            const tDiarios = diariosByTurmaKey[t.id] || diariosByTurmaKey[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] || [];
-            const maxDiarioP = tDiarios.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
-            const sumDiarioD = tDiarios.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
+            const gk = getTurmaGroupKey(t);
+            formMatchedTurmas.add(gk);
+            const tDiarios = diariosByTurmaKey[gk] || [];
+            const tDiariosAll = diariosFormAllByTurmaKey[gk] || tDiarios;
+            const stats = computeTurmaHeadcount(t, tDiarios, tDiariosAll);
+            turmaStatsCache.set(t, stats);
 
-            const tPrev = colabs.length > 0 ? colabs.length : ((parseInt(t.quantidadeAlunos, 10) || 0) || maxDiarioP);
-            const tTo = colabs.length > 0
-                ? colabs.filter(c => c && (c.statusGeral === 'T.O' || c.statusGeral === 'Declínio')).length
-                : Math.min(tPrev, sumDiarioD);
-
-            matriculadosUnicos += tPrev;
+            matriculadosUnicos += stats.prev;
             if (periodo !== 'historico' && !inPeriodo(t.dataInicio || t.criadoEm, periodo)) {
-                matriculadosAnteriores += tPrev;
+                matriculadosAnteriores += stats.prev;
             }
-            desligadosUnicos += tTo;
+            desligadosUnicos += stats.to;
         });
 
-        // Diarios orfaos (ex: reciclagem sem objeto em turmas) entram pelo maior P diario por turma, sem multiplicar dias
+        // Diarios orfaos (ex: reciclagem sem objeto em turmas) entram pelo maior P diario unico por turma, sem multiplicar dias
         Object.entries(diariosByTurmaKey).forEach(([tk, list]) => {
             if (formMatchedTurmas.has(tk)) return;
-            const maxP = list.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
-            const sumD = list.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
-            matriculadosUnicos += maxP;
+            const og = computeOrphanGroupHeadcount(list);
+            matriculadosUnicos += og.prev;
             const firstDt = list.reduce((mn, d) => (!mn || (d.data && d.data < mn)) ? (d.data || mn) : mn, '');
             if (periodo !== 'historico' && firstDt && !inPeriodo(firstDt, periodo)) {
-                matriculadosAnteriores += maxP;
+                matriculadosAnteriores += og.prev;
             }
-            desligadosUnicos += Math.min(maxP, sumD);
+            desligadosUnicos += og.to;
         });
         const ativosUnicos = Math.max(0, matriculadosUnicos - desligadosUnicos);
         const matriculadosNovos = Math.max(0, matriculadosUnicos - matriculadosAnteriores);
@@ -101370,37 +101582,30 @@ app.visaoGerencialExec = {
         if (toUniquePct !== null && (periodo === 'mes' && prevYm)) {
             const diariosPrevByTurmaKey = {};
             diariosPrev.forEach(d => {
-                const tk = d.turmaBaseId || `${this._norm(d.operacao)}::${this._norm(d.turma)}`;
-                if (!diariosPrevByTurmaKey[tk]) diariosPrevByTurmaKey[tk] = [];
-                diariosPrevByTurmaKey[tk].push(d);
+                if (isDiarioIntegracao(d)) return;
+                const gk = getDiarioGroupKey(d);
+                if (!diariosPrevByTurmaKey[gk]) diariosPrevByTurmaKey[gk] = [];
+                diariosPrevByTurmaKey[gk].push(d);
             });
             const formTurmasPrev = formTurmas.filter(t => {
-                if (inPrevPeriodo(t.dataInicio || t.previsaoEntrega || t.dataEntregaReal, periodo)) return true;
-                const tkId = t.id || '';
-                const tkKey = `${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`;
-                return Boolean((tkId && diariosPrevByTurmaKey[tkId]) || diariosPrevByTurmaKey[tkKey]);
+                if (inPrevPeriodo(t.dataInicio || t.previsaoEntrega || t.dataEntregaEfetiva || t.dataEntregaReal, periodo)) return true;
+                return Boolean(diariosPrevByTurmaKey[getTurmaGroupKey(t)]);
             });
             let prevMatUnicos = 0;
             let prevDeslUnicos = 0;
             const prevMatched = new Set();
             formTurmasPrev.forEach(t => {
-                if (t.id) prevMatched.add(t.id);
-                prevMatched.add(`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`);
-                const colabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
-                const tDiarios = diariosPrevByTurmaKey[t.id] || diariosPrevByTurmaKey[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] || [];
-                const maxP = tDiarios.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
-                const sumD = tDiarios.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
-                const pCnt = colabs.length > 0 ? colabs.length : ((parseInt(t.quantidadeAlunos, 10) || 0) || maxP);
-                const dCnt = colabs.length > 0 ? colabs.filter(c => c && (c.statusGeral === 'T.O' || c.statusGeral === 'Declínio')).length : Math.min(pCnt, sumD);
-                prevMatUnicos += pCnt;
-                prevDeslUnicos += dCnt;
+                const gk = getTurmaGroupKey(t);
+                prevMatched.add(gk);
+                const stats = computeTurmaHeadcount(t, diariosPrevByTurmaKey[gk] || [], diariosFormAllByTurmaKey[gk] || []);
+                prevMatUnicos += stats.prev;
+                prevDeslUnicos += stats.to;
             });
             Object.entries(diariosPrevByTurmaKey).forEach(([tk, list]) => {
                 if (prevMatched.has(tk)) return;
-                const maxP = list.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
-                const sumD = list.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
-                prevMatUnicos += maxP;
-                prevDeslUnicos += Math.min(maxP, sumD);
+                const og = computeOrphanGroupHeadcount(list);
+                prevMatUnicos += og.prev;
+                prevDeslUnicos += og.to;
             });
             if (prevMatUnicos > 0) {
                 deltaToUniquePp = toUniquePct - ((prevDeslUnicos / prevMatUnicos) * 100);
@@ -101493,6 +101698,12 @@ app.visaoGerencialExec = {
                     operacao: String(opNome || 'Geral').trim().toUpperCase(),
                     turmas: [], diarios: [], instrutores: new Set(),
                     salaDayKeys: new Set(), aloDayKeys: new Set(), turmasSalaSet: new Set(),
+                    turmasOrfasCount: 0,
+                    turmasConcluidasCount: 0,
+                    previstosConcluidas: 0,
+                    entreguesTotal: 0,
+                    ativosEmAndamento: 0,
+                    turmaStatsMap: new Map(),
                     P: 0, PR: 0, A: 0, D: 0,
                     alunosUnicos: 0, toUnicos: 0,
                     ativasCount: 0, qdPendentes: 0
@@ -101510,6 +101721,9 @@ app.visaoGerencialExec = {
                     key: k,
                     nome: raw,
                     turmas: [],
+                    turmasOrfasCount: 0,
+                    turmasConcluidasCount: 0,
+                    entreguesTotal: 0,
                     operacoes: new Set(),
                     salaDayKeys: new Set(), aloDayKeys: new Set(), turmasSalaSet: new Set(),
                     ativasCount: 0,
@@ -101531,26 +101745,33 @@ app.visaoGerencialExec = {
         formTurmasPeriodo.forEach(t => {
             const tNomeInst = String(t.treinadorNome || '').trim() || 'Sem instrutor';
             if (t.id) turmaIdToInst[t.id] = tNomeInst;
-            turmaKeyToInst[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] = tNomeInst;
+            const ckT = getCanonicalTurmaKey(t.operacao, t.numeroTurma);
+            if (ckT) turmaKeyToInst[ckT] = tNomeInst;
 
-            const colabs = Array.isArray(t.colaboradores) ? t.colaboradores : [];
-            const tDiarios = diariosByTurmaKey[t.id] || diariosByTurmaKey[`${this._norm(t.operacao)}::${this._norm(t.numeroTurma)}`] || [];
-            const maxP = tDiarios.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
-            const sumD = tDiarios.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
-            const tPrev = colabs.length > 0 ? colabs.length : ((parseInt(t.quantidadeAlunos, 10) || 0) || maxP);
-            const tTo = colabs.length > 0
-                ? colabs.filter(c => c && (c.statusGeral === 'T.O' || c.statusGeral === 'Declínio')).length
-                : Math.min(tPrev, sumD);
+            const gk = getTurmaGroupKey(t);
+            const stats = turmaStatsCache.get(t) || computeTurmaHeadcount(t, diariosByTurmaKey[gk] || [], diariosFormAllByTurmaKey[gk] || []);
 
             const o = ensureOp(t.operacao);
             o.turmas.push(t);
-            o.alunosUnicos += tPrev;
-            o.toUnicos += tTo;
+            o.turmaStatsMap.set(t, stats);
+            o.alunosUnicos += stats.prev;
+            o.toUnicos += stats.to;
+            if (stats.isDone) {
+                o.turmasConcluidasCount++;
+                o.previstosConcluidas += stats.prev;
+                o.entreguesTotal += stats.entregues;
+            } else {
+                o.ativosEmAndamento += stats.ativosEmAndamento;
+            }
 
             const inst = ensureInst(tNomeInst);
             inst.turmas.push(t);
-            inst.alunosUnicos += tPrev;
-            inst.toUnicos += tTo;
+            inst.alunosUnicos += stats.prev;
+            inst.toUnicos += stats.to;
+            if (stats.isDone) {
+                inst.turmasConcluidasCount++;
+                inst.entreguesTotal += stats.entregues;
+            }
             if (t.operacao) inst.operacoes.add(String(t.operacao).trim().toUpperCase());
 
             if (!isConcluida(t)) {
@@ -101574,16 +101795,17 @@ app.visaoGerencialExec = {
         Object.entries(diariosByTurmaKey).forEach(([tk, list]) => {
             if (formMatchedTurmas.has(tk) || !Array.isArray(list) || list.length === 0) return;
             const sample = list[0];
-            const maxP = list.reduce((mx, d) => Math.max(mx, getDiarioVals(d).P), 0);
-            const sumD = list.reduce((acc, d) => acc + getDiarioVals(d).D, 0);
-            const tTo = Math.min(maxP, sumD);
+            const og = computeOrphanGroupHeadcount(list);
             const o = ensureOp(sample.operacao);
-            o.alunosUnicos += maxP;
-            o.toUnicos += tTo;
+            o.alunosUnicos += og.prev;
+            o.toUnicos += og.to;
+            o.turmasOrfasCount++;
+            o.ativosEmAndamento += Math.max(0, og.prev - og.to);
             const tInstName = String(sample.treinadorNome || '').trim() || 'Sem instrutor';
             const inst = ensureInst(tInstName);
-            inst.alunosUnicos += maxP;
-            inst.toUnicos += tTo;
+            inst.alunosUnicos += og.prev;
+            inst.toUnicos += og.to;
+            inst.turmasOrfasCount++;
         });
 
         const globSalaDayKeys = new Set();
@@ -101599,7 +101821,7 @@ app.visaoGerencialExec = {
             const tkRef = d.turmaBaseId || `${this._norm(d.operacao)}::${this._norm(d.turma || d.id || dIdx)}`;
             const dayRef = `${tkRef}::${d.data || d.id || dIdx}`;
 
-            const tInstName = String(d.treinadorNome || '').trim() || turmaIdToInst[d.turmaBaseId] || turmaKeyToInst[`${this._norm(d.operacao)}::${this._norm(d.turma)}`] || 'Sem instrutor';
+            const tInstName = String(d.treinadorNome || '').trim() || turmaIdToInst[d.turmaBaseId] || turmaKeyToInst[getCanonicalTurmaKey(d.operacao, d.turma)] || 'Sem instrutor';
             const inst = ensureInst(tInstName);
             inst.diariosCount++;
             inst.P += v.P; inst.PR += v.PR; inst.A += v.A; inst.D += v.D;
@@ -101656,6 +101878,13 @@ app.visaoGerencialExec = {
                 return {
                     operacao: o.operacao,
                     alunosUnicos: prevUnicos,
+                    turmasCount: o.turmas.length + o.turmasOrfasCount,
+                    turmasOrfasCount: o.turmasOrfasCount,
+                    turmasConcluidasCount: o.turmasConcluidasCount,
+                    previstosConcluidas: o.previstosConcluidas,
+                    entreguesTotal: o.entreguesTotal,
+                    ativosEmAndamento: o.ativosEmAndamento,
+                    turmaStatsMap: o.turmaStatsMap,
                     diariosCount: o.diarios.length,
                     diasSalaTotal: o.salaDayKeys.size,
                     diasAloTotal: o.aloDayKeys.size,
@@ -101699,7 +101928,9 @@ app.visaoGerencialExec = {
                 const allActiveStale = r.ativasCount > 0 && r.defasadas5Du >= r.ativasCount;
                 return {
                     nome: r.nome,
-                    turmasTotal: r.turmas.length,
+                    turmasTotal: r.turmas.length + r.turmasOrfasCount,
+                    turmasConcluidasCount: r.turmasConcluidasCount,
+                    entreguesTotal: r.entreguesTotal,
                     ativasCount: r.ativasCount,
                     operacoes: Array.from(r.operacoes).sort(),
                     alunosUnicos: prevUnicos,
@@ -101840,12 +102071,37 @@ app.visaoGerencialExec = {
                         <button type="button" onclick="app.visaoGerencialExec.closeTreinDrawer()" class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                     <div class="p-5 overflow-y-auto space-y-5 flex-1 text-xs tabular-nums">
-                        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.alunosUnicos} participante(s) previsto(s) em turma • ${opRow.diariosCount} diário(s) lançado(s)"><div class="text-base font-bold text-slate-900 dark:text-white">${opRow.alunosUnicos}</div><div class="text-[10px] text-slate-500">Previstos (${opRow.diariosCount}d)</div></div>
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"><div class="text-base font-bold ${(opRow.presPct ?? 0) >= 85 ? 'text-emerald-600' : 'text-amber-600'}">${opRow.presPct !== null ? this._fmtPct(opRow.presPct) : '--'}</div><div class="text-[10px] text-slate-500">Presença</div></div>
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.A} ${this._pl(opRow.A, 'falta', 'faltas')}"><div class="text-base font-bold ${(opRow.absPct ?? 0) > 5 ? 'text-rose-600' : 'text-amber-600'}">${opRow.absPct !== null ? this._fmtPct(opRow.absPct) : '--'}</div><div class="text-[10px] text-slate-500">ABS</div></div>
-                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.D} ${this._pl(opRow.D, 'desligamento', 'desligamentos')}"><div class="text-base font-bold ${(opRow.toPct ?? 0) > 5 ? 'text-rose-600' : 'text-slate-700 dark:text-slate-200'}">${opRow.toPct !== null ? this._fmtPct(opRow.toPct) : '--'}</div><div class="text-[10px] text-slate-500">T.O</div></div>
-                            <div class="col-span-2 sm:col-span-1 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="Total: ${opRow.diasSalaTotal} dias em sala • ${opRow.diasAloTotal}d alô"><div class="text-base font-bold text-indigo-600 dark:text-indigo-400">${opRow.diasSalaTotal}d</div><div class="text-[10px] text-slate-500">Tempo em Sala</div></div>
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-center">
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="Soma de participantes previstos únicos por turma (${opRow.turmasCount} ${this._pl(opRow.turmasCount, 'turma', 'turmas')}, sem multiplicar por dias de diário) • ${opRow.diariosCount} diário(s) lançado(s)">
+                                <div class="text-base font-bold text-slate-900 dark:text-white">${opRow.alunosUnicos}</div>
+                                <div class="text-[10px] font-semibold text-slate-500">Previstos</div>
+                                <div class="text-[9px] text-slate-400 mt-0.5">${opRow.turmasCount} ${this._pl(opRow.turmasCount, 'turma', 'turmas')}${opRow.turmasCount > 0 ? ` • méd. ${this._fmtNum(opRow.alunosUnicos / opRow.turmasCount, 1)}/t` : ''}</div>
+                            </div>
+                            <div class="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/70" title="Participantes entregues ao final das turmas concluídas${opRow.ativosEmAndamento > 0 ? ` • ${opRow.ativosEmAndamento} ativo(s) em turmas ainda em andamento` : ''}">
+                                <div class="text-base font-bold text-emerald-700 dark:text-emerald-400">${opRow.entreguesTotal}</div>
+                                <div class="text-[10px] font-semibold text-emerald-700/80 dark:text-emerald-300/80">Entregues</div>
+                                <div class="text-[9px] text-emerald-700/70 dark:text-emerald-400/70 mt-0.5">${opRow.turmasConcluidasCount > 0 ? `de ${opRow.previstosConcluidas} (${this._fmtPct(opRow.previstosConcluidas > 0 ? (opRow.entreguesTotal / opRow.previstosConcluidas) * 100 : 0, 0)})${opRow.ativosEmAndamento > 0 ? ` • +${opRow.ativosEmAndamento} at.` : ''}` : (opRow.ativosEmAndamento > 0 ? `${opRow.ativosEmAndamento} em andam.` : '0 concl.')}</div>
+                            </div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700">
+                                <div class="text-base font-bold ${(opRow.presPct ?? 0) >= 85 ? 'text-emerald-600' : 'text-amber-600'}">${opRow.presPct !== null ? this._fmtPct(opRow.presPct) : '--'}</div>
+                                <div class="text-[10px] font-semibold text-slate-500">Presença</div>
+                                <div class="text-[9px] text-slate-400 mt-0.5">${opRow.diariosCount} ${this._pl(opRow.diariosCount, 'diário', 'diários')}</div>
+                            </div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.A} ${this._pl(opRow.A, 'falta', 'faltas')}">
+                                <div class="text-base font-bold ${(opRow.absPct ?? 0) > 5 ? 'text-rose-600' : 'text-amber-600'}">${opRow.absPct !== null ? this._fmtPct(opRow.absPct) : '--'}</div>
+                                <div class="text-[10px] font-semibold text-slate-500">ABS</div>
+                                <div class="text-[9px] text-slate-400 mt-0.5">${opRow.A} ${this._pl(opRow.A, 'falta', 'faltas')}</div>
+                            </div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="${opRow.D} ${this._pl(opRow.D, 'desligamento', 'desligamentos')}">
+                                <div class="text-base font-bold ${(opRow.toPct ?? 0) > 5 ? 'text-rose-600' : 'text-slate-700 dark:text-slate-200'}">${opRow.toPct !== null ? this._fmtPct(opRow.toPct) : '--'}</div>
+                                <div class="text-[10px] font-semibold text-slate-500">T.O</div>
+                                <div class="text-[9px] text-slate-400 mt-0.5">${opRow.D} deslig.</div>
+                            </div>
+                            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700" title="Total: ${opRow.diasSalaTotal} dias em sala • ${opRow.diasAloTotal}d alô">
+                                <div class="text-base font-bold text-indigo-600 dark:text-indigo-400">${opRow.diasSalaTotal}d</div>
+                                <div class="text-[10px] font-semibold text-slate-500">Tempo em Sala</div>
+                                <div class="text-[9px] text-slate-400 mt-0.5">Total (${opRow.diasAloTotal}d alô)</div>
+                            </div>
                         </div>
 
                         <div>
@@ -101854,14 +102110,25 @@ app.visaoGerencialExec = {
                                 <div class="space-y-2">
                                     ${opRow.turmas.map(t => {
                                         const isDone = t.status === 'Entregue' || t.status === 'Integrados';
+                                        const tStat = opRow.turmaStatsMap ? opRow.turmaStatsMap.get(t) : null;
+                                        const tPrev = tStat ? tStat.prev : (Array.isArray(t.colaboradores) && t.colaboradores.length > 0 ? t.colaboradores.length : (parseInt(t.quantidadeAlunos, 10) || 0));
+                                        const tTo = tStat ? tStat.to : 0;
+                                        const tAtivos = tStat ? tStat.ativos : Math.max(0, tPrev - tTo);
+                                        const tEntregues = tStat ? tStat.entregues : (isDone ? tAtivos : 0);
+                                        const dtEntrega = isDone ? (t.dataEntregaEfetiva || t.dataEntregaReal || t.previsaoEntrega) : t.previsaoEntrega;
                                         const qdCount = (app.diarioBordo && typeof app.diarioBordo.getAnexosQualityDay === 'function') ? app.diarioBordo.getAnexosQualityDay(t).length : this._toArr(t.anexosQualityDay).length;
                                         return `
                                             <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
-                                                <div class="min-w-0">
+                                                <div class="min-w-0 space-y-0.5">
                                                     <div class="font-bold text-slate-800 dark:text-white truncate">Turma ${e(t.numeroTurma || '-')} &bull; ${e(t.treinadorNome || 'Sem instrutor')}</div>
-                                                    <div class="text-[11px] text-slate-500 mt-0.5">Entrega: ${this._formatDataBr(t.previsaoEntrega)} &bull; QD: ${qdCount > 0 ? `<span class="text-emerald-600 font-semibold">${qdCount} anexo</span>` : '<span class="text-amber-600">Pendente</span>'}</div>
+                                                    <div class="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                        Previstos: <strong>${tPrev}</strong> &bull; ${isDone
+                                                            ? `<span class="text-emerald-700 dark:text-emerald-400">Entregues: <strong>${tEntregues}</strong></span>`
+                                                            : `<span class="text-indigo-600 dark:text-indigo-400">Ativos: <strong>${tAtivos}</strong></span>`}${tTo > 0 ? ` &bull; <span class="text-rose-600 dark:text-rose-400">${tTo} T.O</span>` : ''}
+                                                    </div>
+                                                    <div class="text-[11px] text-slate-500">Entrega: ${this._formatDataBr(dtEntrega)} &bull; QD: ${qdCount > 0 ? `<span class="text-emerald-600 font-semibold">${qdCount} anexo</span>` : '<span class="text-amber-600">Pendente</span>'}</div>
                                                 </div>
-                                                <span class="px-2 py-0.5 rounded text-[10px] font-bold ${isDone ? 'bg-slate-200 text-slate-700' : 'bg-indigo-50 text-indigo-700'} shrink-0">${e(t.status || 'Em Andamento')}</span>
+                                                <span class="px-2 py-0.5 rounded text-[10px] font-bold ${isDone ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800' : 'bg-indigo-50 text-indigo-700 border border-indigo-200/70 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800'} shrink-0">${e(t.status || 'Em Andamento')}</span>
                                             </div>
                                         `;
                                     }).join('')}
@@ -102063,7 +102330,7 @@ app.visaoGerencialExec = {
                                     <button type="button" onclick="app.visaoGerencialExec.openTreinDrawer('${e(r.operacao)}')" class="w-full text-left px-3 py-2 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 hover:border-indigo-300 transition flex items-center justify-between gap-2 cursor-pointer">
                                         <div class="min-w-0 flex items-center gap-2">
                                             <span class="text-xs font-bold text-slate-800 dark:text-white truncate">${i + 1}. ${e(r.operacao)}</span>
-                                            <span class="text-[11px] text-slate-500 shrink-0">${r.alunosUnicos} ${this._pl(r.alunosUnicos, 'participante', 'participantes')} (${r.diariosCount}d) &bull; ${r.A} ABS &bull; ${r.D} T.O</span>
+                                            <span class="text-[11px] text-slate-500 shrink-0">${r.alunosUnicos} prev.${r.turmasConcluidasCount > 0 ? ` &bull; ${r.entreguesTotal} entr.` : ''} (${r.turmasCount} ${this._pl(r.turmasCount, 'turma', 'turmas')}) &bull; ${r.A} ABS &bull; ${r.D} T.O</span>
                                         </div>
                                         <div class="flex items-center gap-2 shrink-0">
                                             ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold" title="Dias úteis sem lançamento de diário">${r.duSemDiario} ${this._pl(r.duSemDiario, 'dia útil', 'dias úteis')} s/ diário</span>` : ''}
@@ -102167,7 +102434,10 @@ app.visaoGerencialExec = {
                                                 <td class="py-2.5 pr-3 font-bold text-slate-800 dark:text-white">${e(tr.nome)}</td>
                                                 <td class="py-2.5 px-2 text-center font-semibold">${tr.turmasTotal} <span class="text-slate-400">(${tr.ativasCount})</span></td>
                                                 <td class="py-2.5 px-2 text-slate-600 dark:text-slate-300 max-w-[180px] truncate" title="${e(tr.operacoes.join(', '))}">${e(tr.operacoes.slice(0, 2).join(', '))}${tr.operacoes.length > 2 ? ` +${tr.operacoes.length - 2}` : ''}</td>
-                                                <td class="py-2.5 px-2 text-right font-semibold" title="${tr.alunosUnicos} participantes previstos em turma • ${tr.P} registros de chamada em ${tr.diariosCount} dia(s)">${tr.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${tr.diariosCount}d)</span></td>
+                                                <td class="py-2.5 px-2 text-right font-semibold" title="${tr.alunosUnicos} participantes previstos em ${tr.turmasTotal} ${this._pl(tr.turmasTotal, 'turma', 'turmas')}${tr.turmasTotal > 0 ? ` (méd. ${this._fmtNum(tr.alunosUnicos / tr.turmasTotal, 1)}/turma)` : ''}${tr.turmasConcluidasCount > 0 ? ` • ${tr.entreguesTotal} entregues` : ''} • ${tr.P} registros de chamada em ${tr.diariosCount} dia(s)">
+                                                    <div>${tr.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${tr.turmasTotal}t)</span></div>
+                                                    ${tr.turmasConcluidasCount > 0 ? `<div class="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">${tr.entreguesTotal} entr.</div>` : ''}
+                                                </td>
                                                 <td class="py-2.5 px-2 text-center font-bold text-indigo-600 dark:text-indigo-400" title="${tr.diasSalaTotal}d sala • ${tr.diasAloTotal}d alô">${tr.mediaDiasSala !== null ? `${this._fmtNum(tr.mediaDiasSala)}d <span class="text-[10px] font-normal text-slate-400">(${tr.diasSalaTotal}d)</span>` : '--'}</td>
                                                 <td class="py-2.5 px-3 text-right">
                                                     <div class="font-bold ${(tr.presPct ?? 0) >= 85 ? 'text-emerald-600' : (tr.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${tr.presPct !== null ? this._fmtPct(tr.presPct) : '--'}</div>
@@ -102219,7 +102489,10 @@ app.visaoGerencialExec = {
                                                     ${r.isDiarioDefasado ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold" title="Dias úteis sem lançamento de diário — pode mascarar evasões">${r.duSemDiario > 0 ? `${r.duSemDiario} ${this._pl(r.duSemDiario, 'dia útil', 'dias úteis')} s/ diário` : 'Sem diário'}</span>` : ''}
                                                 </div>
                                             </td>
-                                            <td class="py-2.5 px-2 text-right font-semibold" title="${r.alunosUnicos} participantes previstos em turma • ${r.P} registros de chamada em ${r.diariosCount} dia(s)">${r.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${r.diariosCount}d)</span></td>
+                                            <td class="py-2.5 px-2 text-right font-semibold" title="${r.alunosUnicos} participantes previstos em ${r.turmasCount} ${this._pl(r.turmasCount, 'turma', 'turmas')}${r.turmasCount > 0 ? ` (méd. ${this._fmtNum(r.alunosUnicos / r.turmasCount, 1)}/turma)` : ''}${r.turmasConcluidasCount > 0 ? ` • ${r.entreguesTotal} entregues (${r.turmasConcluidasCount} concl.)` : ''} • ${r.P} registros de chamada em ${r.diariosCount} dia(s)">
+                                                <div>${r.alunosUnicos} <span class="text-[10px] text-slate-400 font-normal">(${r.turmasCount}t)</span></div>
+                                                ${r.turmasConcluidasCount > 0 ? `<div class="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">${r.entreguesTotal} entr.</div>` : ''}
+                                            </td>
                                             <td class="py-2.5 px-2 text-center font-bold text-indigo-600 dark:text-indigo-400" title="${r.diasSalaTotal}d sala • ${r.diasAloTotal}d alô">${r.mediaDiasSala !== null ? `${this._fmtNum(r.mediaDiasSala)}d <span class="text-[10px] font-normal text-slate-400">(${r.diasSalaTotal}d)</span>` : '--'}</td>
                                             <td class="py-2.5 px-3 text-right">
                                                 <div class="font-bold ${(r.presPct ?? 0) >= 85 ? 'text-emerald-600' : (r.presPct !== null ? 'text-amber-600' : 'text-slate-400')}">${r.presPct !== null ? this._fmtPct(r.presPct) : '--'}</div>
